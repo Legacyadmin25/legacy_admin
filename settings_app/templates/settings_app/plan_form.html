@@ -29,6 +29,40 @@
 
     {# ─── Plan Sections ─────────────────────────────────────────────── #}
     <div class="bg-white p-6 rounded-lg shadow space-y-8">
+      <!-- Pull Central Plan & Rules by Plan Code -->
+      <div class="rounded-xl border border-indigo-200 bg-indigo-50/70 p-4">
+        <div class="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
+          <div class="flex-1">
+            <label for="central-plan-code-input" class="block text-xs font-bold uppercase tracking-wide text-indigo-800 mb-1">
+              Pull Plan &amp; Rules from Central Plan Code
+            </label>
+            <div class="flex flex-wrap gap-2">
+              <select id="central-plan-select" class="w-full max-w-md px-3 py-2 border border-indigo-300 rounded-lg bg-white text-sm">
+                <option value="">— Pick a Branch / Global Master Plan (by Underwriter &amp; Code) —</option>
+                {% for cp in central_plan_codes %}
+                  <option value="{{ cp.pk }}" data-code="{{ cp.template_code }}">
+                    {{ cp.template_code }} — {{ cp.name }} [{{ cp.underwriter|default:"No UW" }} &middot; {% if cp.catalog_scope == 'global' %}Global{% elif cp.effective_branch %}{{ cp.effective_branch.name }}{% else %}Branch{% endif %}]
+                  </option>
+                {% endfor %}
+              </select>
+              <input type="text" id="central-plan-code-input"
+                     placeholder="Or type Plan Code (e.g. CNTFAM1864R10K)"
+                     class="w-full max-w-xs px-3 py-2 border border-indigo-300 rounded-lg bg-white text-sm font-mono uppercase">
+              <button type="button" id="pull-central-code-btn"
+                      class="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 whitespace-nowrap">
+                <i class="fa-solid fa-download mr-1"></i> Pull Rules
+              </button>
+            </div>
+            <p id="central-code-status" class="mt-1 text-xs text-indigo-700">
+              Auto-fills cover, age limits, waiting/lapse periods, member allowances, and role-safe pricing from the central catalog.
+            </p>
+          </div>
+          <a href="{% url 'schemes:plan_catalog' %}" class="text-xs font-semibold text-indigo-700 hover:underline whitespace-nowrap">
+            Open Central Plan Catalog &rarr;
+          </a>
+        </div>
+      </div>
+
       <h2 class="text-xl font-semibold mb-4">Plan Information</h2>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
         {% for fname in plan_info_fields %}
@@ -47,7 +81,166 @@
         {% endfor %}
       </div>
 
-      <h2 class="text-xl font-semibold mb-4">Policy Details</h2>
+      <h2 class="text-xl font-semibold mb-2">Policy Details &amp; 4-Tier Pricing Ladder</h2>
+      <!-- Live 4-Tier Pricing Ladder Preview (role-gated) -->
+      <div id="pricing-ladder-card" class="rounded-xl border border-indigo-200 bg-indigo-50/50 p-4 mb-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <div class="text-xs font-bold uppercase tracking-wide text-indigo-800">Live Pricing &amp; Markup Ladder</div>
+          <div class="text-xs text-indigo-700">Confidential tiers are automatically hidden based on your role.</div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-sm">
+          {% if can_see_net_risk %}
+          <div class="rounded-lg bg-white border border-indigo-200 p-3">
+            <div class="text-[11px] font-semibold uppercase text-indigo-600">1. Net Risk Rate (Insurer)</div>
+            <div class="text-lg font-bold text-indigo-800" id="ladder-net-risk">R0.00</div>
+            <div class="text-[11px] text-gray-500">Executive &amp; Finance only</div>
+          </div>
+          {% endif %}
+          {% if can_see_binder %}
+          <div class="rounded-lg bg-white border border-sky-200 p-3">
+            <div class="text-[11px] font-semibold uppercase text-sky-700">{% if can_see_net_risk %}2. Binder / Branch Buy Rate{% else %}1. Underwriting Rate (Branch Cost){% endif %}</div>
+            <div class="text-lg font-bold text-sky-900" id="ladder-binder">R0.00</div>
+            {% if can_see_net_risk %}
+              <div class="text-[11px] text-emerald-700">Exec Spread: <strong id="ladder-exec-spread">R0.00</strong></div>
+            {% else %}
+              <div class="text-[11px] text-gray-500">Cost payable by branch</div>
+            {% endif %}
+          </div>
+          {% endif %}
+          <div class="rounded-lg bg-white border border-amber-200 p-3">
+            <div class="text-[11px] font-semibold uppercase text-amber-700">Wholesale Rate (Scheme Cost)</div>
+            <div class="text-lg font-bold text-amber-900" id="ladder-wholesale">R0.00</div>
+            {% if can_see_binder %}
+              <div class="text-[11px] text-emerald-700">Branch Markup: <strong id="ladder-branch-markup">R0.00</strong></div>
+            {% else %}
+              <div class="text-[11px] text-gray-500">Payable by scheme to branch</div>
+            {% endif %}
+          </div>
+          <div class="rounded-lg bg-white border border-emerald-200 p-3">
+            <div class="text-[11px] font-semibold uppercase text-emerald-700">Retail Rate (Client Premium)</div>
+            <div class="text-lg font-bold text-emerald-900" id="ladder-retail">R0.00</div>
+            <div class="text-[11px] text-emerald-700">Scheme Markup: <strong id="ladder-scheme-markup">R0.00</strong></div>
+          </div>
+        </div>
+      </div>
+      <script>
+        document.addEventListener('DOMContentLoaded', function() {
+          function numVal(id) {
+            const el = document.getElementById(id);
+            return el ? (parseFloat(el.value) || 0) : 0;
+          }
+          function fmt(v) { return 'R' + v.toFixed(2); }
+          function updateLadder() {
+            const netRisk = numVal('main_uw_premium');
+            const rawBinder = numVal('binder_rate');
+            const binder = rawBinder > 0 ? rawBinder : netRisk;
+            const rawWholesale = numVal('wholesale_rate');
+            const retail = numVal('main_premium');
+            const wholesale = rawWholesale > 0 ? rawWholesale : binder;
+
+            const elNet = document.getElementById('ladder-net-risk');
+            const elBinder = document.getElementById('ladder-binder');
+            const elExec = document.getElementById('ladder-exec-spread');
+            const elWholesale = document.getElementById('ladder-wholesale');
+            const elBranch = document.getElementById('ladder-branch-markup');
+            const elRetail = document.getElementById('ladder-retail');
+            const elScheme = document.getElementById('ladder-scheme-markup');
+
+            if (elNet) elNet.textContent = fmt(netRisk);
+            if (elBinder) elBinder.textContent = fmt(binder);
+            if (elExec) elExec.textContent = fmt(binder - netRisk);
+            if (elWholesale) elWholesale.textContent = fmt(wholesale);
+            if (elBranch) elBranch.textContent = fmt(wholesale - binder);
+            if (elRetail) elRetail.textContent = fmt(retail);
+            if (elScheme) elScheme.textContent = fmt(retail - wholesale);
+          }
+          ['main_uw_premium', 'binder_rate', 'wholesale_rate', 'main_premium'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.addEventListener('input', updateLadder);
+          });
+          updateLadder();
+
+          // Pull Plan & Rules from Central Plan Code (exact master_plan_id or code)
+          const pullBtn = document.getElementById('pull-central-code-btn');
+          const selectEl = document.getElementById('central-plan-select');
+          const codeInput = document.getElementById('central-plan-code-input');
+          const statusEl = document.getElementById('central-code-status');
+          if (pullBtn && (codeInput || selectEl)) {
+            pullBtn.addEventListener('click', async function() {
+              const selectedId = selectEl ? (selectEl.value || '').trim() : '';
+              const code = codeInput ? (codeInput.value || '').trim().toUpperCase() : '';
+              if (!selectedId && !code) {
+                statusEl.textContent = 'Please pick a master plan or enter a Plan Code first.';
+                statusEl.className = 'mt-1 text-xs text-rose-700 font-medium';
+                return;
+              }
+              statusEl.textContent = 'Looking up central plan rules...';
+              statusEl.className = 'mt-1 text-xs text-indigo-700';
+              try {
+                const params = new URLSearchParams();
+                if (selectedId) params.set('plan_id', selectedId);
+                if (code) params.set('code', code);
+                const resp = await fetch(`{% url 'settings:plan_lookup_code' %}?${params.toString()}`);
+                const data = await resp.json();
+                if (!resp.ok || data.status !== 'success') {
+                  statusEl.textContent = data.message || 'Plan code not found.';
+                  statusEl.className = 'mt-1 text-xs text-rose-700 font-medium';
+                  return;
+                }
+                const p = data.plan;
+                const setField = (id, val) => {
+                  if (val === undefined || val === null) return;
+                  const el = document.getElementById(id) || document.querySelector(`[name="${id}"]`);
+                  if (el) {
+                    if (el.type === 'checkbox') {
+                      el.checked = Boolean(val);
+                    } else {
+                      el.value = val;
+                    }
+                    el.dispatchEvent(new Event('input', { bubbles: true }));
+                  }
+                };
+                setField('template_code', p.template_code);
+                setField('plan_type_group', p.plan_type_group);
+                if (!document.getElementById('name')?.value) setField('name', p.name);
+                setField('description', p.description);
+                setField('policy_type', p.policy_type);
+                if (p.underwriter !== undefined) setField('underwriter', p.underwriter);
+                setField('main_cover', p.main_cover);
+                setField('main_uw_cover', p.main_uw_cover);
+                if (p.main_uw_premium !== undefined) setField('main_uw_premium', p.main_uw_premium);
+                if (p.binder_rate !== undefined) setField('binder_rate', p.binder_rate);
+                setField('wholesale_rate', p.wholesale_rate);
+                setField('main_premium', p.main_premium);
+                setField('main_age_from', p.main_age_from);
+                setField('main_age_to', p.main_age_to);
+                setField('waiting_period', p.waiting_period);
+                setField('lapse_period', p.lapse_period);
+                setField('spouses_allowed', p.spouses_allowed);
+                setField('children_allowed', p.children_allowed);
+                setField('extended_allowed', p.extended_allowed);
+                setField('spouse_counts_as_extended', p.spouse_counts_as_extended);
+                setField('total_extended_and_spouse_allowed', p.total_extended_and_spouse_allowed);
+                if (p.admin_fee !== undefined) setField('admin_fee', p.admin_fee);
+                if (p.cash_payout !== undefined) setField('cash_payout', p.cash_payout);
+                if (p.agent_commission !== undefined) setField('agent_commission', p.agent_commission);
+                if (p.office_fee !== undefined) setField('office_fee', p.office_fee);
+                if (p.scheme_fee !== undefined) setField('scheme_fee', p.scheme_fee);
+                if (p.manager_fee !== undefined) setField('manager_fee', p.manager_fee);
+                if (p.loyalty_programme !== undefined) setField('loyalty_programme', p.loyalty_programme);
+                if (p.other_fees !== undefined) setField('other_fees', p.other_fees);
+                setField('terms_text', p.terms_text);
+                updateLadder();
+                statusEl.textContent = `Loaded rules from ${p.template_code} ("${p.name}" · ${p.underwriter || 'No UW'} · ${p.branch_name}) — ${p.tiers.length} dependent tier(s) defined.`;
+                statusEl.className = 'mt-1 text-xs text-emerald-700 font-semibold';
+              } catch (err) {
+                statusEl.textContent = 'Error looking up plan code.';
+                statusEl.className = 'mt-1 text-xs text-rose-700 font-medium';
+              }
+            });
+          }
+        });
+      </script>
       <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
         {% for fname in policy_fields %}
           {% if fname != 'spouses_allowed' and fname != 'children_allowed' and fname != 'extended_allowed' %}
@@ -92,6 +285,19 @@
                  class="w-full px-4 py-2 border rounded focus:ring" min="0" />
           {% if form.extended_allowed.errors %}<div class="text-sm text-red-600 mt-1">{{ form.extended_allowed.errors.0 }}</div>{% endif %}
         </div>
+        {% if form.spouse_counts_as_extended %}
+        <div class="flex items-center gap-2 pt-4">
+          {% render_field form.spouse_counts_as_extended class="h-4 w-4 text-amber-600" %}
+          <label class="font-medium text-sm">Spouse counts toward Extended pool</label>
+        </div>
+        {% endif %}
+        {% if form.total_extended_and_spouse_allowed %}
+        <div>
+          <label class="block font-medium mb-1">Combined Spouse + Extended Cap</label>
+          <input type="number" name="total_extended_and_spouse_allowed" value="{{ form.total_extended_and_spouse_allowed.value|default:0 }}"
+                 class="w-full px-4 py-2 border rounded focus:ring" min="0" />
+        </div>
+        {% endif %}
       </div>
 
       <h2 class="text-xl font-semibold mb-4">Fee Distribution</h2>
@@ -137,6 +343,22 @@
           {% if form.is_diy_visible.errors %}<div class="text-sm text-red-600 mt-1">{{ form.is_diy_visible.errors.0 }}</div>{% endif %}
           <p class="text-sm text-gray-500 mt-1">Whether this plan is visible in the DIY application flow.</p>
         </div>
+        {% if form.is_master_template %}
+        <div>
+          <label class="block font-medium mb-1">Central Master Plan Template</label>
+          {% render_field form.is_master_template class="h-4 w-4 text-indigo-600" %}
+          {% if form.is_master_template.errors %}<div class="text-sm text-red-600 mt-1">{{ form.is_master_template.errors.0 }}</div>{% endif %}
+          <p class="text-sm text-gray-500 mt-1">Publish this Plan Code in the Central Catalog so schemes can pull its rules &amp; tiers.</p>
+        </div>
+        {% endif %}
+        {% if form.catalog_scope %}
+        <div>
+          <label class="block font-medium mb-1">Master Plan Visibility Scope</label>
+          {% render_field form.catalog_scope class="w-full px-3 py-2 border rounded" %}
+          {% if form.catalog_scope.errors %}<div class="text-sm text-red-600 mt-1">{{ form.catalog_scope.errors.0 }}</div>{% endif %}
+          <p class="text-sm text-gray-500 mt-1">Branch-Specific keeps binder rates private to this branch; Global shares across all branches.</p>
+        </div>
+        {% endif %}
       </div>
     </div>
 

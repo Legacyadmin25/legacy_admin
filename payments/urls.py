@@ -3,6 +3,7 @@ from . import views
 from . import views_detail
 from . import views_import
 from . import views_logs
+from . import views_paid_policies
 
 app_name = 'payments'
 
@@ -13,11 +14,14 @@ urlpatterns = [
     path('history/',              views.payment_history,            name='payment_history'),
     path('unpaid/',               views.unpaid_policies,            name='unpaid_policies'),
     
-    # Payment detail, update, delete
-    path('<int:pk>/',             views_detail.payment_detail,       name='detail'),
-    path('<int:pk>/update/',      views_detail.PaymentUpdateView.as_view(), name='update'),
-    path('<int:pk>/delete/',      views_detail.PaymentDeleteView.as_view(), name='delete'),
-    path('detail/<int:payment_id>/', views.payment_detail,          name='payment_detail'),
+    # Payment detail, reversal, receipts, update, delete
+    path('<int:pk>/',                views_detail.payment_detail,       name='detail'),
+    path('<int:pk>/reverse/',        views_detail.reverse_payment,      name='reverse_payment'),
+    path('<int:pk>/receipt/pdf/',    views_detail.download_receipt_pdf, name='receipt_pdf'),
+    path('<int:pk>/receipt/email/',  views_detail.email_receipt_pdf,    name='receipt_email'),
+    path('<int:pk>/update/',         views_detail.PaymentUpdateView.as_view(), name='update'),
+    path('<int:pk>/delete/',         views_detail.PaymentDeleteView.as_view(), name='delete'),
+    path('detail/<int:payment_id>/', views.payment_detail,              name='payment_detail'),
     
     # Export functionality
     path('export/csv/',           views.export_payments_csv,         name='export_csv'),
@@ -40,4 +44,9 @@ urlpatterns = [
     path('imports/',              views_logs.import_log_list,     name='import_log_list'),
     path('imports/<int:log_id>/download-errors/', 
                                  views_logs.download_error_csv,    name='download_error_csv'),
+
+    # Paid Policies Monthly Reconciliation (Step 1)
+    path('paid-policies/', views_paid_policies.paid_policies_input, name='paid_policies_input'),
+    path('paid-policies/<int:batch_id>/', views_paid_policies.paid_policies_input, name='paid_policies_batch'),
+    path('paid-policies/<int:batch_id>/apply/', views_paid_policies.apply_paid_policy_batch, name='apply_paid_policy_batch'),
 ]

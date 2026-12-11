@@ -1,485 +1,516 @@
-# dashboard/views.py
-
-from datetime import date, datetime, time
-import calendar
-from collections import OrderedDict
-from branches.models import Branch
-
-import os
-from django.shortcuts import render, get_object_or_404
-from django.utils import timezone
-from django.contrib.auth.decorators import login_required
-from django.db.models import Count, Q
-from django.db.models.functions import TruncMonth, TruncDay
-from django.http import HttpResponse
-from django.template.loader import render_to_string
-from django.contrib.auth.models import Group
-from django.shortcuts import render, redirect
-from django.contrib.auth.decorators import login_required
-from django.core.serializers.json import DjangoJSONEncoder
+"""
+Role-based Dashboards for Legacyadmin with 4-tier pricing confidentiality:
+  - Tier 1 (Net Risk / Insurer Cost): Executive / Superuser / Finance / Compliance ONLY
+  - Tier 2 (Binder / Branch Buy Rate + Branch Markup): Executive + Branch Owner ONLY
+  - Tier 3 (Wholesale / Scheme Cost + Scheme Markup): Executive + Branch + Scheme Manager
+  - Tier 4 (Retail / Client Premium): Everyone
+"""
+import io
 import json
-from openpyxl import Workbook 
-from members.models import Member, Policy, DiySignupLog
-from schemes.models import Plan, Scheme
+
+from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
+from django.db.models import Count, Q
+from django.http import HttpResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
+from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill
+
+from branches.models import Branch
+from config.permissions import (
+    filter_by_user_scope,
+    get_user_branches,
+    get_user_schemes,
+    is_read_only_user,
+    user_has_role,
+)
+from dashboard.services import build_financial_snapshot, parse_dashboard_month
+from members.models import Policy
+from payments.models import PaymentAllocation
+from reports.services import get_plan_rate_breakdown
+from schemes.models import Plan, RetailMarkupRequest, Scheme
 from settings_app.models import Agent, Underwriter
-from reports.models import Report
-from config.permissions import filter_by_user_scope, get_user_schemes, get_user_branches
 
 
 def get_active_policies_queryset(queryset=None):
     if queryset is None:
         queryset = Policy.objects.all()
-
     today = timezone.now().date()
-    return queryset.exclude(lapse_warning='lapsed').filter(
+    return queryset.exclude(status__in=['lapsed', 'cancelled', 'claimed']).exclude(lapse_warning='lapsed').filter(
         Q(cover_date__isnull=True) | Q(cover_date__gte=today)
     )
 
 
-def normalize_activity_date(value):
-    if isinstance(value, datetime):
-        return value
-    if isinstance(value, date):
-        return datetime.combine(value, time.min)
-    return datetime.min
+def _can_see_net_risk(user):
+    """Confidential Insurer Net Risk Rate & Executive Spread — Executive / Finance / Auditor ONLY."""
+    return user.is_superuser or user_has_role(
+        user, 'Administrator', 'Finance Officer', 'Compliance Auditor'
+    )
 
 
-# ─── MAIN DASHBOARD ───────────────────────────────────────────────────────────
+def _can_see_binder_rate(user):
+    """Branch Buy / Binder Rate & Branch Markup — Executive + Branch Owner ONLY."""
+    return _can_see_net_risk(user) or user_has_role(user, 'Branch Owner')
+
+
+def _is_executive_role(user):
+    return user.is_superuser or user_has_role(
+        user, 'Administrator', 'Finance Officer', 'Compliance Auditor', 'Claims Officer'
+    )
+
+
+# ─── ROLE ROUTER (/) ──────────────────────────────────────────────────────────
 @login_required
 def index(request):
     user = request.user
-    is_superuser = user.is_superuser
 
-    selected_scheme = request.GET.get('scheme', '')
-    selected_month = request.GET.get('month', '')
+    if _is_executive_role(user):
+        return admin_dashboard(request)
 
-    # Get user's accessible schemes using multi-tenancy helper
-    accessible_schemes = get_user_schemes(user)
-    
-    # Base querysets with multi-tenancy filtering
-    schemes = filter_by_user_scope(Plan.objects.all(), user, Plan)
-    members_qs = filter_by_user_scope(Member.objects.all(), user, Member)
+    if user_has_role(user, 'Branch Owner'):
+        return redirect('dashboard:branch_dashboard')
 
-    # Filter by scheme if provided
-    if selected_scheme.isdigit():
-        members_qs = members_qs.filter(
-            pk__in=Policy.objects.filter(plan_id=int(selected_scheme))
-                                   .values_list('member_id', flat=True)
-        )
+    if user_has_role(user, 'Scheme Manager', 'Internal Admin'):
+        first_scheme = get_user_schemes(user).order_by('name').first()
+        if first_scheme:
+            return redirect('dashboard:scheme_dashboard', scheme_id=first_scheme.pk)
+        return render(request, 'dashboard/scheme_dashboard.html', {
+            'error': 'No scheme has been assigned to your account yet. Please contact an administrator.',
+        })
 
-    # Filter by signup month if provided (based on Policy.inception_date)
-    if selected_month.isdigit() and 1 <= int(selected_month) <= 12:
-        members_qs = members_qs.filter(
-            pk__in=Policy.objects.filter(inception_date__month=int(selected_month))
-                                   .values_list('member_id', flat=True)
-        )
+    if user_has_role(user, 'Agent'):
+        return redirect('settings:agent_dashboard')
 
-    total_members = members_qs.count()
-    total_schemes = schemes.count()
-    this_month = timezone.now().month
+    if user.is_staff:
+        return admin_dashboard(request)
 
-    # Policies this month
-    monthly_signup = Policy.objects.filter(
-        member__in=members_qs,
-        inception_date__month=this_month
-    ).count()
+    return render(request, 'dashboard/branch_dashboard.html', {
+        'error': 'Your account does not have a dashboard role assigned yet. Please contact an administrator.',
+    })
 
-    total_policies = Policy.objects.filter(member__in=members_qs).count()
 
-    # Monthly aggregation of policies
-    monthly_agg = (
-        Policy.objects.filter(member__in=members_qs)
-        .annotate(month=TruncMonth('inception_date'))
-        .values('month')
-        .annotate(count=Count('id'))
-        .order_by('month')
+# ─── EXECUTIVE ADMIN DASHBOARD ────────────────────────────────────────────────
+@login_required
+def admin_dashboard(request):
+    user = request.user
+    if not (_is_executive_role(user) or user.is_staff):
+        return redirect('dashboard:index')
+
+    cover_month = parse_dashboard_month(request.GET.get('month'))
+    filter_branch = (request.GET.get('branch') or '').strip()
+
+    all_branches = get_user_branches(user).order_by('name')
+    scoped_branches = all_branches.filter(pk=filter_branch) if filter_branch.isdigit() else all_branches
+    scoped_schemes = filter_by_user_scope(
+        Scheme.objects.select_related('branch').order_by('branch__name', 'name'),
+        user,
+        Scheme,
     )
-    monthly_labels = [entry['month'].strftime('%b') for entry in monthly_agg]
-    monthly_data = [entry['count'] for entry in monthly_agg]
+    if filter_branch.isdigit():
+        scoped_schemes = scoped_schemes.filter(branch_id=int(filter_branch))
 
-    # Plan distribution (number of policies per plan)
-    plan_labels = [plan.name for plan in schemes]
-    plan_data = [
-        Policy.objects.filter(plan=plan, member__in=members_qs).count()
-        for plan in schemes
-    ]
+    scoped_policies = filter_by_user_scope(Policy.objects.all(), user, Policy).filter(scheme__in=scoped_schemes)
+    scoped_allocations = PaymentAllocation.objects.filter(scheme__in=scoped_schemes)
 
-    # Scheme distribution (number of policies per scheme)
-    distinct_schemes = Scheme.objects.filter(plans__in=schemes).distinct()
-    scheme_labels = [s.name for s in distinct_schemes]
-    scheme_data = [
-        Policy.objects.filter(plan__scheme=scheme, member__in=members_qs).count()
-        for scheme in distinct_schemes
-    ]
-
-    # Branch distribution (number of policies per branch)
-    branches = Branch.objects.all()
-    branch_names = [b.name for b in branches]
-    branch_data = []
-    for b in branches:
-        branch_data.append(Policy.objects.filter(plan__scheme__branch=b).count())
-
-    # Daily signups for this month
-    start_month = timezone.now().replace(day=1)
-    agent_signup_data = (
-        Policy.objects.filter(inception_date__gte=start_month, member__in=members_qs)
-        .annotate(day=TruncDay('inception_date'))
-        .values('day')
-        .annotate(total=Count('id'))
-        .order_by('day')
+    snapshot = build_financial_snapshot(
+        cover_month=cover_month,
+        branches_qs=scoped_branches,
+        schemes_qs=scoped_schemes,
+        policies_qs=scoped_policies,
+        allocations_qs=scoped_allocations,
     )
-    agent_signup_labels = [x['day'].strftime('%d %b') for x in agent_signup_data]
-    agent_signup_counts = [x['total'] for x in agent_signup_data]
 
-    # Schemes with zero policies this month (for tracking empty schemes)
-    empty_schemes = Scheme.objects.annotate(
-        mcount=Count(
-            'plans__policy',
-            filter=Q(plans__policy__inception_date__month=this_month)
-        )
-    ).filter(mcount=0)
-
-    # Top agents based on the number of policies they've underwritten
-    agent_stats = (
-        Policy.objects.filter(member__in=members_qs)
-        .values('underwritten_by')
-        .annotate(total=Count('id'))
-        .order_by('-total')[:5]
+    plans_qs = Plan.objects.filter(scheme__in=scoped_schemes)
+    agents_qs = Agent.objects.filter(scheme__in=scoped_schemes)
+    top_agents = (
+        scoped_policies.filter(underwritten_by__isnull=False)
+        .values('underwritten_by__id', 'underwritten_by__full_name', 'underwritten_by__scheme__name')
+        .annotate(policy_count=Count('id'))
+        .order_by('-policy_count')[:6]
     )
-    agent_ids = [x['underwritten_by'] for x in agent_stats]
-    agent_map = {a.id: a for a in Agent.objects.filter(id__in=agent_ids)}
-    top_agents = []
-    for stat in agent_stats:
-        aid = stat['underwritten_by']
-        agent = agent_map.get(aid)
-        if agent:
-            top_agents.append({
-                'name': agent.full_name,
-                'scheme': agent.scheme.name if agent.scheme else '—',
-                'total': stat['total'],
+    recent_policies = (
+        scoped_policies.select_related('member', 'scheme', 'scheme__branch', 'plan')
+        .order_by('-created_at', '-id')[:8]
+    )
+
+    branch_chart_json = json.dumps({
+        'labels': [b['branch_name'] for b in snapshot['branch_rows']],
+        'potential_wholesale': [float(b['potential_wholesale']) for b in snapshot['branch_rows']],
+        'potential_uw': [float(b['potential_uw']) for b in snapshot['branch_rows']],
+        'potential_binder': [float(b['potential_binder']) for b in snapshot['branch_rows']],
+        'actual_allocated': [float(b['actual_allocated']) for b in snapshot['branch_rows']],
+        'actual_lg': [float(b['actual_lg_portion']) for b in snapshot['branch_rows']],
+    })
+    trend_chart_json = json.dumps(snapshot['trend'])
+
+    return render(request, 'dashboard/admin_dashboard.html', {
+        'kpis': snapshot['kpis'],
+        'branch_rows': snapshot['branch_rows'],
+        'scheme_rows': snapshot['scheme_rows'],
+        'underwriter_rows': snapshot['underwriter_rows'],
+        'all_branches': all_branches,
+        'filter_branch': filter_branch,
+        'cover_month': cover_month,
+        'total_plans': plans_qs.count(),
+        'active_plans': plans_qs.filter(is_active=True).count(),
+        'total_agents': agents_qs.count(),
+        'total_underwriters': Underwriter.objects.count(),
+        'top_agents': top_agents,
+        'recent_policies': recent_policies,
+        'branch_chart_json': branch_chart_json,
+        'trend_chart_json': trend_chart_json,
+        'pending_markup_requests_count': RetailMarkupRequest.objects.filter(
+            scheme__in=scoped_schemes, status='pending'
+        ).count(),
+        'can_see_net_risk': _can_see_net_risk(user),
+        'can_see_binder': _can_see_binder_rate(user),
+    })
+
+
+# ─── BRANCH OPERATIONS DASHBOARD ──────────────────────────────────────────────
+@login_required
+def branch_dashboard(request, branch_id=None):
+    user = request.user
+    if not (user.is_superuser or user_has_role(user, 'Administrator', 'Branch Owner', 'Finance Officer', 'Compliance Auditor')):
+        raise PermissionDenied('You do not have permission to view the branch dashboard.')
+
+    accessible_branches = get_user_branches(user).order_by('name')
+    if branch_id is not None:
+        branch = get_object_or_404(Branch, pk=branch_id)
+        if not accessible_branches.filter(pk=branch.pk).exists():
+            raise PermissionDenied('You do not have access to this branch.')
+    elif user_has_role(user, 'Branch Owner') and not _is_executive_role(user):
+        branch = user.branch
+        if not branch:
+            return render(request, 'dashboard/branch_dashboard.html', {
+                'error': 'No branch is assigned to your user profile yet. Please contact an administrator.',
+            })
+    else:
+        branch = accessible_branches.first()
+        if not branch:
+            return render(request, 'dashboard/branch_dashboard.html', {
+                'error': 'No branches exist yet. Create a branch in Settings → Branch Setup to get started.',
             })
 
-    # Recent members by policy inception date with safe attribute access
-    recent_members = []
-    recent_policies = Policy.objects.select_related('member', 'plan__scheme__branch').order_by('-inception_date')[:5]
-    
-    for policy in recent_policies:
-        member = policy.member
-        if hasattr(member, 'policy'):
-            member.branch_name = getattr(policy.plan.scheme.branch, "name", "N/A")
-        else:
-            member.branch_name = "N/A"
-        recent_members.append(member)
+    cover_month = parse_dashboard_month(request.GET.get('month'))
+    branch_qs = Branch.objects.filter(pk=branch.pk)
+    schemes_qs = Scheme.objects.filter(branch=branch).select_related('branch').order_by('name')
+    policies_qs = Policy.objects.filter(scheme__branch=branch)
+    allocations_qs = PaymentAllocation.objects.filter(Q(branch=branch) | Q(scheme__branch=branch))
 
-    months = [(str(i), calendar.month_name[i]) for i in range(1, 13)]
-
-    context = {
-        'schemes': schemes,
-        'selected_scheme': selected_scheme,
-        'months': months,
-        'selected_month': selected_month,
-        'total_members': total_members,
-        'total_schemes': total_schemes,
-        'monthly_signups': monthly_signup,
-        'total_policies': total_policies,
-        'monthly_labels': monthly_labels,
-        'monthly_data': monthly_data,
-        'plan_labels': plan_labels,
-        'plan_data': plan_data,
-        'scheme_labels': scheme_labels,
-        'scheme_data': scheme_data,
-        'branch_labels': branch_names,
-        'branch_data': branch_data,
-        'agent_signup_labels': agent_signup_labels,
-        'agent_signup_counts': agent_signup_counts,
-        'recent_members': recent_members,
-        'top_agents': top_agents,
-        'inactive_schemes': empty_schemes,
-        'is_superuser': is_superuser,
-        'is_branch_owner': is_branch_owner,
-        'is_scheme_admin': is_scheme_admin,
-    }
-
-    # Corrected template path
-    template_path = 'dashboard/index.html'
-    return render(request, template_path, context)
-
-
-# ─── BRANCH DASHBOARD ─────────────────────────────────────────────────────────
-from django.shortcuts import render
-from django.contrib.auth.decorators import login_required
-from django.utils import timezone
-from django.db.models import Count
-from members.models import Policy, Member
-from settings_app.models import Agent
-from branches.models import Branch
-from schemes.models import Scheme
-
-@login_required
-def branch_dashboard(request):
-    user = request.user
-
-    # Only superuser or Branch Owner allowed
-    if not user.is_superuser and not user.groups.filter(name="Branch Owner").exists():
-        return render(request, "403.html")
-
-    # Superuser sees all
-    if user.is_superuser:
-        branch = None
-        schemes = Scheme.objects.all()
-        policies = Policy.objects.all()
-        members = Member.objects.all()
-        agents = Agent.objects.all()
-    else:
-        branch = getattr(user.userprofile, "branch", None)
-        if not branch:
-            return render(request, "dashboard/branch_dashboard.html", {"error": "No branch assigned."})
-
-        # Filter schemes and related data for the branch
-        schemes = Scheme.objects.all() if user.is_superuser else Scheme.objects.filter(branch=branch)
-        policies = Policy.objects.filter(plan__scheme__in=schemes)
-        members = Member.objects.filter(policy__in=policies)
-        agents = Agent.objects.filter(scheme__in=schemes)
-
-    # Ensure there's data to display
-    if not schemes.exists() or not policies.exists() or not members.exists() or not agents.exists():
-        return render(request, "dashboard/branch_dashboard.html", {"error": "No data available."})
-
-    # Top agents based on the number of policies they've underwritten
-    top_agents = (
-        policies.values('agent__full_name')  # Accessing the 'full_name' field of Agent
-        .annotate(count=Count('id'))
-        .order_by('-count')[:5]
+    snapshot = build_financial_snapshot(
+        cover_month=cover_month,
+        branches_qs=branch_qs,
+        schemes_qs=schemes_qs,
+        policies_qs=policies_qs,
+        allocations_qs=allocations_qs,
     )
 
-    # Correct the `new_signups` line: filter on `inception_date` of the related `Policy` model
-    new_signups = Member.objects.filter(
-        policies__in=policies,  # Ensure we are filtering based on related Policy objects
-        policies__inception_date__month=timezone.now().month  # Now using the `inception_date` from `Policy`
-    ).count()
+    can_see_net_risk = _can_see_net_risk(user)
+    can_see_binder = _can_see_binder_rate(user)
 
-    context = {
+    agents = Agent.objects.filter(scheme__branch=branch).select_related('scheme').order_by('full_name')
+    top_agents = (
+        policies_qs.filter(underwritten_by__isnull=False)
+        .values('underwritten_by__id', 'underwritten_by__full_name', 'underwritten_by__scheme__name')
+        .annotate(policy_count=Count('id'))
+        .order_by('-policy_count')[:6]
+    )
+    recent_policies = (
+        policies_qs.select_related('member', 'scheme', 'plan')
+        .order_by('-created_at', '-id')[:8]
+    )
+
+    # Confidentiality-filtered chart JSON: Branch Owner sees Binder & Branch Markup, NEVER Net Risk / Exec Spread
+    scheme_chart_json = json.dumps({
+        'labels': [s['scheme_name'] for s in snapshot['scheme_rows']],
+        'potential_wholesale': [float(s['potential_wholesale']) for s in snapshot['scheme_rows']],
+        'potential_binder': [float(s['potential_binder']) for s in snapshot['scheme_rows']],
+        'actual_allocated': [float(s['actual_allocated']) for s in snapshot['scheme_rows']],
+        'actual_branch_markup': [float(s['actual_branch_markup']) for s in snapshot['scheme_rows']],
+    })
+    trend_payload = {
+        'labels': snapshot['trend']['labels'],
+        'actual_paid': snapshot['trend']['actual_paid'],
+        'actual_binder': snapshot['trend']['actual_binder'],
+        'actual_branch_markup': snapshot['trend']['actual_branch_markup'],
+        'new_policies': snapshot['trend']['new_policies'],
+    }
+    if can_see_net_risk:
+        trend_payload['actual_uw'] = snapshot['trend']['actual_uw']
+        trend_payload['actual_lg'] = snapshot['trend']['actual_lg']
+
+    return render(request, 'dashboard/branch_dashboard.html', {
         'branch': branch,
-        'total_members': members.count(),
-        'total_policies': policies.count(),
-        'new_signups': new_signups,
-        'scheme_count': schemes.count(),
+        'accessible_branches': accessible_branches,
+        'cover_month': cover_month,
+        'kpis': snapshot['kpis'],
+        'scheme_rows': snapshot['scheme_rows'],
+        'underwriter_rows': snapshot['underwriter_rows'],
         'agents': agents,
         'top_agents': top_agents,
-        'schemes': schemes,
-    }
+        'recent_policies': recent_policies,
+        'scheme_chart_json': scheme_chart_json,
+        'trend_chart_json': json.dumps(trend_payload),
+        'pending_markup_requests_count': RetailMarkupRequest.objects.filter(
+            scheme__branch=branch, status='pending'
+        ).count(),
+        'can_see_net_risk': can_see_net_risk,
+        'can_see_binder': can_see_binder,
+        'can_see_internal_margins': can_see_binder,
+    })
 
-    return HttpResponse(render_to_string("dashboard/branch_dashboard.html", context, request=request))
 
-
-# ─── SCHEME DASHBOARD ─────────────────────────────────────────────────────────
+# ─── SCHEME OPERATIONS DASHBOARD ──────────────────────────────────────────────
 @login_required
 def scheme_dashboard(request, scheme_id):
     user = request.user
-    scheme = get_object_or_404(Scheme, pk=scheme_id)
-    if not user.is_superuser and scheme.admin_user != user:
-        return render(request, "403.html")
+    scheme = get_object_or_404(Scheme.objects.select_related('branch'), pk=scheme_id)
 
-    policies    = Policy.objects.filter(plan__scheme=scheme)
-    members     = Member.objects.filter(policy__in=policies)
-    top_agents  = (
-        policies.values('underwritten_by__full_name')
-        .annotate(count=Count('id'))
-        .order_by('-count')[:5]
+    accessible_schemes = get_user_schemes(user).select_related('branch').order_by('name')
+    if not accessible_schemes.filter(pk=scheme.pk).exists():
+        raise PermissionDenied('You do not have permission to view this scheme dashboard.')
+
+    cover_month = parse_dashboard_month(request.GET.get('month'))
+    branch_qs = Branch.objects.filter(pk=scheme.branch_id) if scheme.branch_id else Branch.objects.none()
+    schemes_qs = Scheme.objects.filter(pk=scheme.pk)
+    policies_qs = Policy.objects.filter(scheme=scheme)
+    allocations_qs = PaymentAllocation.objects.filter(scheme=scheme)
+
+    snapshot = build_financial_snapshot(
+        cover_month=cover_month,
+        branches_qs=branch_qs,
+        schemes_qs=schemes_qs,
+        policies_qs=policies_qs,
+        allocations_qs=allocations_qs,
     )
 
-    context = {
-        'scheme':       scheme,
-        'policy_count': policies.count(),
-        'member_count': members.count(),
-        'new_signups':  members.filter(inception_date__month=timezone.now().month).count(),
-        'top_agents':   top_agents,
+    can_see_net_risk = _can_see_net_risk(user)
+    can_see_binder = _can_see_binder_rate(user)
+
+    # Plan-level 4-tier breakdown (pulled from Plan Creator setup)
+    plans_qs = Plan.objects.filter(scheme=scheme).order_by('name')
+    plan_counts = {
+        row['plan_id']: row['total']
+        for row in policies_qs.exclude(status__in=['cancelled', 'claimed', 'lapsed'])
+        .values('plan_id')
+        .annotate(total=Count('id'))
     }
-    template_path = os.path.join('templates', 'dashboard', 'scheme_dashboard.html')
-    return render(request, template_path, context)
+    plan_rows = []
+    for plan in plans_qs:
+        rates = get_plan_rate_breakdown(plan)
+        active_cnt = plan_counts.get(plan.pk, 0)
+        plan_rows.append({
+            'plan': plan,
+            'active_policies': active_cnt,
+            'underwriter': rates['underwriter'],
+            'retail_premium': rates['retail_premium'],
+            'wholesale_amount': rates['wholesale_amount'],
+            'scheme_markup': rates['scheme_markup'],
+            'scheme_margin_pct': rates['scheme_margin_pct'],
+            'binder_rate': rates['binder_rate'],
+            'branch_markup': rates['branch_markup'],
+            'uw_premium': rates['net_risk_rate'],
+            'exec_spread': rates['executive_spread'],
+            'lg_portion': rates['legacy_guard_portion'],
+            'margin_pct': rates['net_margin_pct'],
+            'potential_retail': rates['retail_premium'] * active_cnt,
+            'potential_wholesale': rates['wholesale_amount'] * active_cnt,
+            'potential_scheme_markup': rates['scheme_markup'] * active_cnt,
+            'potential_binder': rates['binder_rate'] * active_cnt,
+            'potential_uw': rates['net_risk_rate'] * active_cnt,
+        })
+
+    agents = (
+        Agent.objects.filter(scheme=scheme)
+        .annotate(policy_count=Count('policy', filter=Q(policy__scheme=scheme)))
+        .order_by('-policy_count', 'full_name')
+    )
+    recent_policies = (
+        policies_qs.select_related('member', 'plan', 'underwritten_by')
+        .order_by('-created_at', '-id')[:10]
+    )
+
+    # Confidentiality-filtered trend JSON for Scheme Dashboard
+    trend_payload = {
+        'labels': snapshot['trend']['labels'],
+        'actual_paid': snapshot['trend']['actual_paid'],
+        'actual_wholesale': snapshot['trend']['actual_wholesale'],
+        'actual_scheme_markup': snapshot['trend']['actual_scheme_markup'],
+        'new_policies': snapshot['trend']['new_policies'],
+    }
+    if can_see_binder:
+        trend_payload['actual_binder'] = snapshot['trend']['actual_binder']
+        trend_payload['actual_branch_markup'] = snapshot['trend']['actual_branch_markup']
+    if can_see_net_risk:
+        trend_payload['actual_uw'] = snapshot['trend']['actual_uw']
+        trend_payload['actual_lg'] = snapshot['trend']['actual_lg']
+
+    scheme_markup_requests = (
+        RetailMarkupRequest.objects.filter(scheme=scheme)
+        .select_related('plan', 'requested_by', 'reviewed_by')
+        .order_by('-created_at', '-id')[:10]
+    )
+    pending_markup_requests_count = RetailMarkupRequest.objects.filter(
+        scheme=scheme, status='pending'
+    ).count()
+    can_request_retail_markup = (
+        not is_read_only_user(user)
+        and (
+            user.is_superuser
+            or user_has_role(user, 'Administrator', 'Branch Owner', 'Scheme Manager')
+        )
+    )
+
+    return render(request, 'dashboard/scheme_dashboard.html', {
+        'scheme': scheme,
+        'accessible_schemes': accessible_schemes,
+        'cover_month': cover_month,
+        'kpis': snapshot['kpis'],
+        'plan_rows': plan_rows,
+        'underwriter_rows': snapshot['underwriter_rows'],
+        'agents': agents,
+        'recent_policies': recent_policies,
+        'scheme_markup_requests': scheme_markup_requests,
+        'pending_markup_requests_count': pending_markup_requests_count,
+        'can_request_retail_markup': can_request_retail_markup,
+        'trend_chart_json': json.dumps(trend_payload),
+        'can_see_net_risk': can_see_net_risk,
+        'can_see_binder': can_see_binder,
+        'can_see_internal_margins': can_see_binder,
+    })
 
 
-# ─── EXPORT PDF ───────────────────────────────────────────────────────────────
-from django.shortcuts import render
-from django.http import HttpResponse
-from django.template.loader import render_to_string
-from reports.models import Report  # Ensure you import your Report model if needed
+# ─── DASHBOARD EXPORTS ────────────────────────────────────────────────────────
+@login_required
+def export_dashboard_excel(request):
+    user = request.user
+    cover_month = parse_dashboard_month(request.GET.get('month'))
+    branches_qs = get_user_branches(user)
+    schemes_qs = get_user_schemes(user)
+    policies_qs = filter_by_user_scope(Policy.objects.all(), user, Policy)
+    allocations_qs = PaymentAllocation.objects.filter(scheme__in=schemes_qs)
+
+    snapshot = build_financial_snapshot(
+        cover_month=cover_month,
+        branches_qs=branches_qs,
+        schemes_qs=schemes_qs,
+        policies_qs=policies_qs,
+        allocations_qs=allocations_qs,
+    )
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = 'Branch-Scheme Summary'
+    header_fill = PatternFill(fill_type='solid', fgColor='D9EAF7')
+    bold = Font(bold=True)
+
+    can_see_net_risk = _can_see_net_risk(user)
+    can_see_binder = _can_see_binder_rate(user)
+
+    if can_see_net_risk:
+        headers = [
+            'Branch', 'Scheme', 'Active Policies', 'Paid Policies', 'Collection %',
+            'Potential Retail', 'Potential Wholesale', 'Potential Binder', 'Potential Net Risk (UW)',
+            'Actual Paid', 'Actual Binder', 'Actual Net Risk Payable',
+            'Executive Spread', 'Branch Markup', 'Scheme Markup', 'Legacy Guard Portion', 'Net Margin %',
+        ]
+    elif can_see_binder:
+        headers = [
+            'Branch', 'Scheme', 'Active Policies', 'Paid Policies', 'Collection %',
+            'Potential Retail', 'Potential Wholesale', 'Potential Underwriting (Binder)',
+            'Actual Paid', 'Actual Underwriting Payable', 'Branch Markup', 'Branch Margin %', 'Scheme Markup',
+        ]
+    else:
+        headers = [
+            'Branch', 'Scheme', 'Active Policies', 'Paid Policies', 'Collection %',
+            'Potential Retail', 'Wholesale Cost (to Branch)', 'Potential Scheme Markup',
+            'Actual Paid', 'Actual Wholesale', 'Actual Scheme Markup', 'Scheme Markup %',
+        ]
+
+    for col_idx, h in enumerate(headers, start=1):
+        cell = ws.cell(row=1, column=col_idx, value=h)
+        cell.fill = header_fill
+        cell.font = bold
+
+    for row_idx, r in enumerate(snapshot['scheme_rows'], start=2):
+        if can_see_net_risk:
+            vals = [
+                r['branch_name'], r['scheme_name'], r['active_policies'], r['paid_policies'],
+                float(r['collection_rate_pct']), float(r['potential_retail']), float(r['potential_wholesale']),
+                float(r['potential_binder']), float(r['potential_uw']),
+                float(r['actual_allocated']), float(r['actual_binder']), float(r['actual_uw']),
+                float(r['actual_exec_spread']), float(r['actual_branch_markup']), float(r['actual_scheme_markup']),
+                float(r['actual_lg_portion']), float(r['actual_margin_pct']),
+            ]
+        elif can_see_binder:
+            vals = [
+                r['branch_name'], r['scheme_name'], r['active_policies'], r['paid_policies'],
+                float(r['collection_rate_pct']), float(r['potential_retail']), float(r['potential_wholesale']),
+                float(r['potential_binder']), float(r['actual_allocated']), float(r['actual_binder']),
+                float(r['actual_branch_markup']), float(r['branch_margin_pct']), float(r['actual_scheme_markup']),
+            ]
+        else:
+            vals = [
+                r['branch_name'], r['scheme_name'], r['active_policies'], r['paid_policies'],
+                float(r['collection_rate_pct']), float(r['potential_retail']), float(r['potential_wholesale']),
+                float(r['potential_scheme_markup']), float(r['actual_allocated']), float(r['actual_wholesale']),
+                float(r['actual_scheme_markup']), float(r['scheme_margin_pct']),
+            ]
+        for col_idx, val in enumerate(vals, start=1):
+            ws.cell(row=row_idx, column=col_idx, value=val)
+
+    output = io.BytesIO()
+    wb.save(output)
+    output.seek(0)
+    resp = HttpResponse(
+        output.read(),
+        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    )
+    resp['Content-Disposition'] = f'attachment; filename="dashboard-summary-{cover_month:%Y-%m}.xlsx"'
+    return resp
+
 
 @login_required
 def export_dashboard_pdf(request):
-    return HttpResponse("PDF export is temporarily disabled.")
+    from weasyprint import HTML
+    from django.utils.html import escape
 
-
-# ─── ENHANCED ADMIN DASHBOARD ────────────────────────────────────────────────
-@login_required
-def admin_dashboard(request):
-    """Enhanced admin dashboard with visualizations and metrics"""
-    # Check if user is admin/superuser
-    if not request.user.is_superuser:
-        return redirect('dashboard:index')
-    
-    today = timezone.now().date()
-    current_month = today.month
-    current_year = today.year
-    
-    # Summary counts
-    total_plans = Plan.objects.count()
-    active_plans = Plan.objects.filter(is_active=True).count()
-    inactive_plans = total_plans - active_plans
-    
-    total_policies = Policy.objects.count()
-    active_policies = get_active_policies_queryset().count()
-    inactive_policies = total_policies - active_policies
-    
-    total_members = Member.objects.count()
-    total_agents = Agent.objects.count()
-    total_underwriters = Underwriter.objects.count() if 'Underwriter' in globals() else 0
-    
-    # Monthly premium data for chart (last 6 months)
-    months = []
-    premium_data = []
-    policy_counts = []
-    
-    for i in range(5, -1, -1):  # Last 6 months
-        # Calculate month and year
-        month = current_month - i
-        year = current_year
-        if month <= 0:
-            month += 12
-            year -= 1
-        
-        # Get month name
-        month_name = calendar.month_name[month][:3] + f" '{str(year)[2:]}"  # e.g. Jan '23
-        months.append(month_name)
-        
-        # Get premium sum for this month
-        month_policies = Policy.objects.filter(
-            created_at__year=year,
-            created_at__month=month
-        )
-        monthly_premium = sum(policy.premium_amount or 0 for policy in month_policies)
-        premium_data.append(monthly_premium)
-        
-        # Count policies created this month
-        policy_counts.append(month_policies.count())
-    
-    # Recent activity - new policies, plan changes, etc.
-    recent_policies = Policy.objects.select_related('member', 'plan').order_by('-created_at')[:10]
-    recent_plans = Plan.objects.select_related('scheme').order_by('-modified')[:10]
-    
-    # Combine and sort by date
-    recent_activities = [
-        {'type': 'policy', 'item': policy, 'date': policy.created_at, 'action': 'created'}
-        for policy in recent_policies
-    ] + [
-        {'type': 'plan', 'item': plan, 'date': plan.modified, 'action': 'modified'}
-        for plan in recent_plans
-    ]
-    
-    # Sort by date (newest first) and limit to 10
-    recent_activities.sort(key=lambda x: normalize_activity_date(x['date']), reverse=True)
-    recent_activities = recent_activities[:10]
-    
-    context = {
-        'total_plans': total_plans,
-        'active_plans': active_plans,
-        'inactive_plans': inactive_plans,
-        'total_policies': total_policies,
-        'active_policies': active_policies,
-        'inactive_policies': inactive_policies,
-        'total_members': total_members,
-        'total_agents': total_agents,
-        'total_underwriters': total_underwriters,
-        'months_json': json.dumps(months, cls=DjangoJSONEncoder),
-        'premium_data_json': json.dumps(premium_data, cls=DjangoJSONEncoder),
-        'policy_counts_json': json.dumps(policy_counts, cls=DjangoJSONEncoder),
-        'recent_activities': recent_activities,
-    }
-    
-    return render(request, 'dashboard/admin_dashboard.html', context)
-
-
-# ─── EXPORT EXCEL ─────────────────────────────────────────────────────────────
-@login_required
-def export_dashboard_excel(request):
-    """Export dashboard data to Excel file"""
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "Dashboard Data"
-    
-    # Add headers
-    headers = ['Category', 'Metric', 'Value']
-    for col_num, header in enumerate(headers, 1):
-        ws.cell(row=1, column=col_num, value=header)
-    
-    # Get data similar to the dashboard view
     user = request.user
-    is_superuser = user.is_superuser
-    
-    # Add summary data
-    row = 2
-    
-    # Plans data
-    total_plans = Plan.objects.count()
-    active_plans = Plan.objects.filter(is_active=True).count()
-    inactive_plans = total_plans - active_plans
-    
-    ws.cell(row=row, column=1, value="Plans")
-    ws.cell(row=row, column=2, value="Total")
-    ws.cell(row=row, column=3, value=total_plans)
-    row += 1
-    
-    ws.cell(row=row, column=1, value="Plans")
-    ws.cell(row=row, column=2, value="Active")
-    ws.cell(row=row, column=3, value=active_plans)
-    row += 1
-    
-    ws.cell(row=row, column=1, value="Plans")
-    ws.cell(row=row, column=2, value="Inactive")
-    ws.cell(row=row, column=3, value=inactive_plans)
-    row += 1
-    
-    # Policies data
-    total_policies = Policy.objects.count()
-    active_policies = get_active_policies_queryset().count()
-    inactive_policies = total_policies - active_policies
-    
-    ws.cell(row=row, column=1, value="Policies")
-    ws.cell(row=row, column=2, value="Total")
-    ws.cell(row=row, column=3, value=total_policies)
-    row += 1
-    
-    ws.cell(row=row, column=1, value="Policies")
-    ws.cell(row=row, column=2, value="Active")
-    ws.cell(row=row, column=3, value=active_policies)
-    row += 1
-    
-    ws.cell(row=row, column=1, value="Policies")
-    ws.cell(row=row, column=2, value="Inactive")
-    ws.cell(row=row, column=3, value=inactive_policies)
-    row += 1
-    
-    # Members data
-    total_members = Member.objects.count()
-    ws.cell(row=row, column=1, value="Members")
-    ws.cell(row=row, column=2, value="Total")
-    ws.cell(row=row, column=3, value=total_members)
-    
-    # Prepare response
-    response = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-    response['Content-Disposition'] = 'attachment; filename=dashboard_data.xlsx'
-    wb.save(response)
-    return response
-
-
-# ─── AGENT DIY DASHBOARD ─────────────────────────────────────────────────────
-@login_required
-def dashboard(request):
-    total_policies   = Policy.objects.count()
-    diy_signups_count= DiySignupLog.objects.filter(agent=request.user.agent).count()
-    pending_otp_count= Policy.objects.filter(otp_sent=True, otp_verified=False).count()
-    return render(request, 'dashboard.html', {
-        'total_policies':     total_policies,
-        'diy_signups_count':  diy_signups_count,
-        'pending_otp_count':  pending_otp_count,
-    })
+    cover_month = parse_dashboard_month(request.GET.get('month'))
+    snapshot = build_financial_snapshot(
+        cover_month=cover_month,
+        branches_qs=get_user_branches(user),
+        schemes_qs=get_user_schemes(user),
+        policies_qs=filter_by_user_scope(Policy.objects.all(), user, Policy),
+        allocations_qs=PaymentAllocation.objects.filter(scheme__in=get_user_schemes(user)),
+    )
+    k = snapshot['kpis']
+    rows_html = ''.join(
+        f"<tr><td>{escape(r['branch_name'])}</td><td>{escape(r['scheme_name'])}</td>"
+        f"<td>{r['active_policies']}</td><td>{r['paid_policies']}</td><td>{r['collection_rate_pct']}%</td>"
+        f"<td>R{r['potential_retail']:.2f}</td><td>R{r['potential_wholesale']:.2f}</td><td>R{r['actual_allocated']:.2f}</td></tr>"
+        for r in snapshot['scheme_rows']
+    )
+    html = f"""
+    <html><head><style>
+      body {{ font-family: Arial, sans-serif; font-size: 10px; }}
+      table {{ width: 100%; border-collapse: collapse; margin-top: 12px; }}
+      th, td {{ border: 1px solid #cbd5e1; padding: 6px; text-align: left; }}
+      th {{ background: #d9eaf7; }}
+    </style></head><body>
+      <h1>Legacy Core Dashboard Summary ({cover_month:%B %Y})</h1>
+      <p>Active Policies: {k['active_policies']} | Paid: {k['paid_policies']} ({k['collection_rate_pct']}%) |
+         Potential Retail: R{k['potential_retail']:.2f} | Potential Wholesale: R{k['potential_wholesale']:.2f} |
+         Actual Paid: R{k['actual_allocated']:.2f}</p>
+      <table>
+        <thead><tr><th>Branch</th><th>Scheme</th><th>Active</th><th>Paid</th><th>Collection %</th><th>Potential Retail</th><th>Potential Wholesale</th><th>Actual Paid</th></tr></thead>
+        <tbody>{rows_html}</tbody>
+      </table>
+    </body></html>
+    """
+    pdf = HTML(string=html).write_pdf()
+    resp = HttpResponse(pdf, content_type='application/pdf')
+    resp['Content-Disposition'] = f'attachment; filename="dashboard-summary-{cover_month:%Y-%m}.pdf"'
+    return resp

@@ -169,6 +169,7 @@ class PolicyDetailsForm(forms.ModelForm):
         model = Policy
         fields = [
             'scheme', 'plan', 'membership_number', 'uw_membership_number',
+            'underwriter_policy_number',
             'start_date', 'inception_date', 'cover_date',
             'underwritten_by', 'premium_amount', 'cover_amount',
         ]
@@ -176,6 +177,7 @@ class PolicyDetailsForm(forms.ModelForm):
             'start_date': forms.DateInput(attrs={'type': 'date'}),
             'inception_date': forms.DateInput(attrs={'type': 'date'}),
             'cover_date': forms.DateInput(attrs={'type': 'date'}),
+            'underwriter_policy_number': forms.TextInput(attrs={'placeholder': 'Optional underwriter policy no.'}),
         }
 
 
@@ -457,7 +459,31 @@ class CommunicationForm(forms.Form):
 
 
 class NotesForm(forms.Form):
-    content = forms.CharField(label=_('New Note'), widget=forms.Textarea)
+    content = forms.CharField(
+        label=_('New Note'),
+        widget=forms.Textarea(attrs={'rows': 4, 'placeholder': 'Type your policy servicing note here...'}),
+    )
+    category = forms.ChoiceField(
+        label=_('Category'),
+        choices=[
+            ('general', 'General'),
+            ('servicing', 'Servicing'),
+            ('underwriting', 'Underwriting'),
+            ('billing', 'Billing / Payment'),
+            ('follow_up', 'Follow Up'),
+        ],
+        required=False,
+        initial='general',
+    )
+    priority = forms.ChoiceField(
+        label=_('Priority'),
+        choices=[('low', 'Low'), ('medium', 'Medium'), ('high', 'High')],
+        required=False,
+        initial='medium',
+    )
+    tags = forms.CharField(label=_('Tags'), max_length=255, required=False)
+    is_important = forms.BooleanField(label=_('Mark as important'), required=False)
+    needs_follow_up = forms.BooleanField(label=_('Needs follow up'), required=False)
 
 
 # ——— Edit forms reuse the above behavior ————————————————
@@ -483,11 +509,19 @@ class PolicyEditForm(forms.ModelForm):
         model = Policy
         fields = [
             'scheme', 'plan',
-            'membership_number', 'uw_membership_number',
-            'start_date', 'inception_date', 'cover_date'
+            'membership_number', 'uw_membership_number', 'underwriter_policy_number',
+            'member_branch',
+            'start_date', 'inception_date', 'cover_date',
+            'status', 'servicing_notes',
         ]
         widgets = {
-            'start_date': forms.DateInput(attrs={'type': 'date'}),
+            'start_date': forms.DateInput(format='%Y-%m-%d', attrs={'type': 'date'}),
+            'inception_date': forms.DateInput(format='%Y-%m-%d', attrs={'type': 'date'}),
+            'cover_date': forms.DateInput(format='%Y-%m-%d', attrs={'type': 'date'}),
+            'underwriter_policy_number': forms.TextInput(
+                attrs={'placeholder': 'e.g. CL-2026-009481 (Underwriter issued)'}
+            ),
+            'servicing_notes': forms.Textarea(attrs={'rows': 3}),
         }
 
 

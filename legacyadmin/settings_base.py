@@ -8,8 +8,17 @@ env = environ.Env()
 # ─── Base directory ───────────────────────────────────────────────────────────
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+# ─── Feature Flags ────────────────────────────────────────────────────────────
+FEATURE_FLAGS = {
+    'SCHEME_SELF_ONBOARDING': env.bool('ENABLE_SCHEME_SELF_ONBOARDING', default=False),
+    'EASYPAY_INTEGRATION': env.bool('ENABLE_EASYPAY_INTEGRATION', default=False),
+}
+
 # ─── Installed apps ──────────────────────────────────────────────────────────
 INSTALLED_APPS = [
+    # Accounts must come first as it defines the custom user model
+    'accounts.apps.AccountsConfig',
+
     # Django Core Apps
     'django.contrib.admin',
     'django.contrib.auth',
@@ -18,25 +27,39 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'django.contrib.humanize',
-    
+
     # Third-Party Apps
     'crispy_forms',
     'crispy_bootstrap5',
     'widget_tweaks',
+    'encrypted_model_fields',
     'import_export',
     'django_filters',
     'storages',
     'rest_framework',
     'corsheaders',
     'django_celery_beat',
-    
+
     # Local Apps
-    'schemes',
+    'import_data',
     'members',
+    'dashboard',
+    'users',
+    'schemes',
     'settings_app',
+    'reports',
+    'theme',
     'supplements',
     'sms_templates',
+    'payments',
+    'claims',
+    'branches',
+    'members.communications',
+    'audit',
 ]
+
+AUTH_USER_MODEL = 'accounts.User'
+FIELD_ENCRYPTION_KEY = env('FIELD_ENCRYPTION_KEY', default='AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')
 
 # ─── Middleware ──────────────────────────────────────────────────────────────
 MIDDLEWARE = [
@@ -73,7 +96,10 @@ TEMPLATES = [
                 'django.template.context_processors.request',
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
+                'settings_app.context_processors.settings_context',
+                'accounts.context_processors.user_permissions',
                 'django.template.context_processors.media',
+                'django.template.context_processors.static',
             ],
         },
     },
@@ -135,9 +161,9 @@ MEDIA_ROOT = BASE_DIR / 'media'
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 # ─── Login/Logout URLS ──────────────────────────────────────────────────────
-LOGIN_URL = 'login'
-LOGIN_REDIRECT_URL = 'dashboard'
-LOGOUT_REDIRECT_URL = 'login'
+LOGIN_URL = '/accounts/login/'
+LOGIN_REDIRECT_URL = '/'
+LOGOUT_REDIRECT_URL = '/accounts/login/'
 
 # ─── Crispy Forms ───────────────────────────────────────────────────────────
 CRISPY_ALLOWED_TEMPLATE_PACKS = "bootstrap5"
@@ -188,21 +214,58 @@ REST_FRAMEWORK = {
 CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOWED_ORIGINS = env.list('CORS_ALLOWED_ORIGINS', default=[])
 
-# ─── Twilio settings ────────────────────────────────────────────────────────
+# ─── SMS / BulkSMS & Twilio settings ────────────────────────────────────────
 TWILIO_ACCOUNT_SID = env('TWILIO_ACCOUNT_SID', default='')
 TWILIO_AUTH_TOKEN = env('TWILIO_AUTH_TOKEN', default='')
 TWILIO_PHONE_NUMBER = env('TWILIO_PHONE_NUMBER', default='')
+SMS_API_KEY = env('SMS_API_KEY', default='')
+SMS_API_SECRET = env('SMS_API_SECRET', default='')
+BULKSMS_API_TOKEN = env('BULKSMS_API_TOKEN', default='')
+BULKSMS_USERNAME = env('BULKSMS_USERNAME', default='')
+BULKSMS_PASSWORD = env('BULKSMS_PASSWORD', default='')
 
-# ─── OpenAI settings ────────────────────────────────────────────────────────
+# ─── AI Providers (Google Gemini, OpenAI, Local Open-Source LLM) ──────────────
 OPENAI_API_KEY = env('OPENAI_API_KEY', default='')
+DEFAULT_OPENAI_MODEL = env('DEFAULT_OPENAI_MODEL', default='gpt-4o')
+GEMINI_API_KEY = env('GEMINI_API_KEY', default='') or env('GOOGLE_API_KEY', default='')
+AI_DEFAULT_PROVIDER = env('AI_DEFAULT_PROVIDER', default='gemini')
+AI_DEFAULT_GEMINI_MODEL = env('AI_DEFAULT_GEMINI_MODEL', default='gemini-4-hydrogen')
+AI_LOCAL_BASE_URL = env('AI_LOCAL_BASE_URL', default='http://localhost:11434/v1')
+AI_LOCAL_MODEL = env('AI_LOCAL_MODEL', default='llama3.1')
+
+# ─── Brand & Site Settings ──────────────────────────────────────────────────
+BRAND_NAME = env('BRAND_NAME', default='Legacy Core')
+COMPANY_NAME = env('COMPANY_NAME', default=BRAND_NAME)
+COMPANY_LOGO = env('COMPANY_LOGO', default='/static/images/legacy-core-logo.svg')
+COMPANY_LOGO_URL = env('COMPANY_LOGO_URL', default=COMPANY_LOGO)
+SITE_URL = env('SITE_URL', default='https://legacyadmin.example.com')
 
 # ─── Security settings ──────────────────────────────────────────────────────
 SECRET_KEY = env('SECRET_KEY')
+CSRF_TRUSTED_ORIGINS = env.list('CSRF_TRUSTED_ORIGINS', default=[])
 SECURE_SSL_REDIRECT = env.bool('SECURE_SSL_REDIRECT', default=False)
 SESSION_COOKIE_SECURE = env.bool('SESSION_COOKIE_SECURE', default=False)
+SESSION_COOKIE_HTTPONLY = True
 CSRF_COOKIE_SECURE = env.bool('CSRF_COOKIE_SECURE', default=False)
 SECURE_HSTS_SECONDS = env.int('SECURE_HSTS_SECONDS', default=0)
 SECURE_HSTS_INCLUDE_SUBDOMAINS = env.bool('SECURE_HSTS_INCLUDE_SUBDOMAINS', default=False)
 SECURE_CONTENT_TYPE_NOSNIFF = env.bool('SECURE_CONTENT_TYPE_NOSNIFF', default=True)
 SECURE_BROWSER_XSS_FILTER = env.bool('SECURE_BROWSER_XSS_FILTER', default=True)
-X_FRAME_OPTIONS = env('X_FRAME_OPTIONS', default='DENY')
+SECURE_REFERRER_POLICY = env('SECURE_REFERRER_POLICY', default='same-origin')
+X_FRAME_OPTIONS = env('X_FRAME_OPTIONS', default='SAMEORIGIN')
+
+# ─── Audit Logging Configuration ────────────────────────────────────────────
+AUDIT_EXCLUDED_MODELS = [
+    'audit.AuditLog',
+    'audit.DataAccess',
+    'admin.LogEntry',
+    'sessions.Session',
+]
+AUDIT_SENSITIVE_MODELS = [
+    'auth.User',
+    'members.Member',
+    'members.Policy',
+    'claims.Claim',
+    'payments.Payment',
+]
+AUDIT_LOG_RETENTION_DAYS = 365

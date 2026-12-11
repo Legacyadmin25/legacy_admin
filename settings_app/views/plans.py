@@ -10,7 +10,15 @@ from django.views import View
 from django.contrib import messages
 from django.db import transaction
 from django.forms import forms
+from django.core.exceptions import PermissionDenied
+from django.urls import reverse
+from config.permissions import get_user_schemes, user_has_role
 from schemes.models import Plan as SchemePlan, Scheme
+from schemes.services_plan_catalog import (
+    get_central_catalog_plans,
+    get_plan_rules_payload,
+    resolve_plan_by_code,
+)
 from settings_app.models import PlanMemberTier, Underwriter
 from settings_app.forms import PlanForm, PlanImportForm, PlanMemberTierFormSet
 from decimal import Decimal
@@ -27,14 +35,33 @@ from settings_app.utils.openai_helper import suggest_tiers_from_description, for
 from django.views.generic import ListView
 from schemes.models import Plan
 
-class PlanListView(ListView):
+def _can_manage_plans(user):
+    """Only Executive (Superuser/Administrator) and Branch Owners may create/edit/import plans."""
+    return user.is_superuser or user_has_role(user, 'Administrator', 'Branch Owner')
+
+
+def _require_plan_management_access(user, scheme=None):
+    if not _can_manage_plans(user):
+        raise PermissionDenied('Only Branch Owners and Administrators can create or manage plans.')
+    if scheme is not None and not (user.is_superuser or user_has_role(user, 'Administrator')):
+        if not getattr(user, 'branch_id', None) or scheme.branch_id != user.branch_id:
+            raise PermissionDenied('You can only manage plans for schemes within your own branch.')
+
+
+class PlanListView(LoginRequiredMixin, ListView):
     model = Plan
     template_name = 'settings_app/plan_list.html'
     context_object_name = 'plans'
     paginate_by = 25
 
+    def dispatch(self, request, *args, **kwargs):
+        if request.user.is_authenticated:
+            _require_plan_management_access(request.user)
+        return super().dispatch(request, *args, **kwargs)
+
     def get_queryset(self):
-        queryset = super().get_queryset().select_related('scheme')
+        accessible_schemes = get_user_schemes(self.request.user)
+        queryset = super().get_queryset().select_related('scheme').filter(scheme__in=accessible_schemes)
         selected_scheme = self.request.GET.get('scheme')
         if selected_scheme:
             queryset = queryset.filter(scheme_id=selected_scheme)
@@ -44,21 +71,46 @@ class PlanListView(ListView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context['active_plans_count'] = Plan.objects.filter(is_active=True).count()
-        context['total_plans'] = Plan.objects.count()
-        context['schemes'] = Scheme.objects.order_by('name')
+        accessible_schemes = get_user_schemes(self.request.user).order_by('name')
+        scoped_plans = Plan.objects.filter(scheme__in=accessible_schemes)
+        context['active_plans_count'] = scoped_plans.filter(is_active=True).count()
+        context['total_plans'] = scoped_plans.count()
+        context['schemes'] = accessible_schemes
         context['selected_scheme'] = self.request.GET.get('scheme', '')
         return context
 
 # [Previous functions and classes remain the same until PlanCreateView]
 
+def _plan_pricing_permissions(user):
+    can_see_net_risk = user.is_superuser or user_has_role(user, 'Administrator', 'Finance Officer', 'Compliance Auditor')
+    can_see_binder = can_see_net_risk or user_has_role(user, 'Branch Owner')
+    policy_fields = ['main_cover', 'main_uw_cover']
+    if can_see_net_risk:
+        policy_fields.append('main_uw_premium')
+    if can_see_binder:
+        policy_fields.append('binder_rate')
+    policy_fields.extend(['wholesale_rate', 'main_premium', 'main_age_from', 'main_age_to', 'waiting_period', 'lapse_period'])
+    return {
+        'can_see_net_risk': can_see_net_risk,
+        'can_see_binder': can_see_binder,
+        'policy_fields': policy_fields,
+    }
+
+
 class PlanCreateView(LoginRequiredMixin, View):
-    """View for creating a new plan with member tiers"""
+    """View for creating a new plan with member tiers and 4-tier pricing ladder (Branch Owner & above)"""
+
+    def dispatch(self, request, *args, **kwargs):
+        if request.user.is_authenticated:
+            _require_plan_management_access(request.user)
+        return super().dispatch(request, *args, **kwargs)
     
     def get(self, request):
         initial_data = {
             'main_cover': 0,
             'main_premium': 0,
+            'binder_rate': 0,
+            'wholesale_rate': 0,
             'main_age_from': 0,
             'main_age_to': 99,
             'waiting_period': 6,  # Default waiting period
@@ -77,7 +129,8 @@ class PlanCreateView(LoginRequiredMixin, View):
         if selected_scheme:
             initial_data['scheme'] = selected_scheme
 
-        form = PlanForm(initial=initial_data)
+        perms = _plan_pricing_permissions(request.user)
+        form = PlanForm(initial=initial_data, user=request.user)
         
         # Initialize the formset with the prefix
         formset = PlanMemberTierFormSet(
@@ -89,21 +142,25 @@ class PlanCreateView(LoginRequiredMixin, View):
             'form': form,
             'formset': formset,
             'empty_form': formset.empty_form,
-            'plan_info_fields': ['name','description','policy_type','scheme','underwriter'],
-            'policy_fields': ['main_cover','main_premium','main_uw_cover','main_uw_premium','main_age_from','main_age_to','waiting_period','lapse_period'],
+            'can_see_net_risk': perms['can_see_net_risk'],
+            'can_see_binder': perms['can_see_binder'],
+            'central_plan_codes': get_central_catalog_plans(user=request.user)[:100],
+            'plan_info_fields': ['template_code', 'plan_type_group', 'name','description','policy_type','scheme','underwriter'],
+            'policy_fields': perms['policy_fields'],
             'fee_fields': ['admin_fee','cash_payout','agent_commission','office_fee','scheme_fee','manager_fee','loyalty_programme','other_fees'],
-            'other_fields': ['is_active'],
+            'other_fields': ['is_active', 'is_master_template'],
             'section_fields': [
-                ("Plan Information", ['name','description','policy_type','scheme','underwriter','code']),
-                ("Policy Details", ['main_cover','main_premium','main_uw_cover','main_uw_premium','main_age_from','main_age_to','waiting_period','lapse_period','max_dependents']),
+                ("Plan Information", ['template_code', 'name','description','policy_type','scheme','underwriter']),
+                ("Policy Details", perms['policy_fields'] + ['max_dependents']),
                 ("Member Allowances", ['spouses_allowed','children_allowed','extended_allowed']),
                 ("Fee Distribution", ['admin_fee','cash_payout','agent_commission','office_fee','scheme_fee','manager_fee','loyalty_programme','other_fees']),
-                ("Other Settings", ['is_active','is_diy_visible']),
+                ("Other Settings", ['is_active','is_diy_visible','is_master_template']),
             ],
         })
     
     def post(self, request):
-        form = PlanForm(request.POST, request.FILES)
+        perms = _plan_pricing_permissions(request.user)
+        form = PlanForm(request.POST, request.FILES, user=request.user)
         formset = PlanMemberTierFormSet(request.POST, prefix='tiers')
         
         is_htmx = request.headers.get('HX-Request') == 'true'
@@ -169,6 +226,49 @@ class PlanCreateView(LoginRequiredMixin, View):
         else:
             return render(request, 'settings_app/plan_form.html', context)
 
+@login_required
+def lookup_plan_by_code(request):
+    """
+    Central Plan Code AJAX lookup endpoint.
+    Supports exact `plan_id` or `code` + optional `underwriter`, enforcing strict
+    per-branch isolation and role-gated pricing confidentiality.
+    """
+    plan_id_raw = (request.GET.get('plan_id') or '').strip()
+    plan_id = int(plan_id_raw) if plan_id_raw.isdigit() else None
+    code = (request.GET.get('code') or '').strip().upper()
+    underwriter = (request.GET.get('underwriter') or '').strip()
+
+    if not plan_id and not code:
+        return JsonResponse({'status': 'error', 'message': 'Please enter a Plan Code or select a master plan.'}, status=400)
+
+    user = request.user
+    branch = getattr(user, 'branch', None) if not (user.is_superuser or user_has_role(user, 'Administrator')) else None
+    prefer_master = request.GET.get('prefer_master', '1') != '0'
+
+    try:
+        plan = resolve_plan_by_code(
+            plan_code=code,
+            branch=branch,
+            underwriter=underwriter,
+            prefer_master=prefer_master,
+            master_plan_id=plan_id,
+            user=user,
+        )
+    except PermissionDenied:
+        return JsonResponse({'status': 'forbidden', 'message': 'You do not have access to this branch master plan.'}, status=403)
+
+    if not plan:
+        return JsonResponse(
+            {'status': 'not_found', 'message': f'No accessible plan found for Plan Code "{code or plan_id}".'},
+            status=404,
+        )
+
+    return JsonResponse({
+        'status': 'success',
+        'plan': get_plan_rules_payload(plan, user=user),
+    })
+
+
 def get_underwriter_for_plan(request):
     """AJAX endpoint to get underwriter details for a plan"""
     if request.method == 'GET' and request.headers.get('X-Requested-With') == 'XMLHttpRequest':
@@ -190,28 +290,35 @@ def get_underwriter_for_plan(request):
 class PlanUpdateView(LoginRequiredMixin, View):
     def get(self, request, pk):
         plan = get_object_or_404(Plan, pk=pk)
-        form = PlanForm(instance=plan)
+        _require_plan_management_access(request.user, scheme=plan.scheme)
+        perms = _plan_pricing_permissions(request.user)
+        form = PlanForm(instance=plan, user=request.user)
         formset = PlanMemberTierFormSet(queryset=PlanMemberTier.objects.filter(plan=plan), prefix='tiers')
         return render(request, 'settings_app/plan_form.html', {
             'form': form,
             'formset': formset,
             'edit_mode': True,
-            'plan_info_fields': ['name','description','policy_type','scheme','underwriter'],
-            'policy_fields': ['main_cover','main_premium','main_uw_cover','main_uw_premium','main_age_from','main_age_to','waiting_period','lapse_period'],
+            'can_see_net_risk': perms['can_see_net_risk'],
+            'can_see_binder': perms['can_see_binder'],
+            'central_plan_codes': get_central_catalog_plans(user=request.user)[:100],
+            'plan_info_fields': ['template_code', 'plan_type_group', 'name','description','policy_type','scheme','underwriter'],
+            'policy_fields': perms['policy_fields'],
             'fee_fields': ['admin_fee','cash_payout','agent_commission','office_fee','scheme_fee','manager_fee','loyalty_programme','other_fees'],
-            'other_fields': ['is_active'],
+            'other_fields': ['is_active', 'is_master_template'],
             'section_fields': [
-                ("Plan Information", ['name','description','policy_type','scheme','underwriter','code']),
-                ("Policy Details", ['main_cover','main_premium','main_uw_cover','main_uw_premium','main_age_from','main_age_to','waiting_period','lapse_period','max_dependents']),
+                ("Plan Information", ['template_code', 'name','description','policy_type','scheme','underwriter']),
+                ("Policy Details", perms['policy_fields'] + ['max_dependents']),
                 ("Member Allowances", ['spouses_allowed','children_allowed','extended_allowed']),
                 ("Fee Distribution", ['admin_fee','cash_payout','agent_commission','office_fee','scheme_fee','manager_fee','loyalty_programme','other_fees']),
-                ("Other Settings", ['is_active','is_diy_visible']),
+                ("Other Settings", ['is_active','is_diy_visible','is_master_template']),
             ],
         })
 
     def post(self, request, pk):
         plan = get_object_or_404(Plan, pk=pk)
-        form = PlanForm(request.POST, request.FILES, instance=plan)
+        _require_plan_management_access(request.user, scheme=plan.scheme)
+        perms = _plan_pricing_permissions(request.user)
+        form = PlanForm(request.POST, request.FILES, instance=plan, user=request.user)
         formset = PlanMemberTierFormSet(request.POST, queryset=PlanMemberTier.objects.filter(plan=plan), prefix='tiers')
         
         is_htmx = request.headers.get('HX-Request') == 'true'
@@ -273,20 +380,23 @@ class PlanUpdateView(LoginRequiredMixin, View):
         else:
             return render(request, 'settings_app/plan_form.html', context)
 
+@login_required
 def plan_deactivate(request, pk):
-    """Simple view to deactivate a plan"""
+    """Simple view to deactivate a plan (Branch Owner & above)"""
     plan = get_object_or_404(Plan, pk=pk)
+    _require_plan_management_access(request.user, scheme=plan.scheme)
     plan.is_active = False
     plan.save()
     messages.success(request, f'Plan "{plan.name}" has been deactivated.')
     return redirect('settings:plan')
 
 
+@login_required
 def clone_plan(request, pk):
-    """Clone an existing plan"""
+    """Clone an existing plan including 4-tier rates and tiers (Branch Owner & above)"""
     source_plan = get_object_or_404(Plan, pk=pk)
+    _require_plan_management_access(request.user, scheme=source_plan.scheme)
     
-    # Create a new plan with similar attributes
     new_plan = Plan.objects.create(
         name=f"Copy of {source_plan.name}",
         description=source_plan.description,
@@ -297,6 +407,8 @@ def clone_plan(request, pk):
         main_premium=source_plan.main_premium,
         main_uw_cover=source_plan.main_uw_cover,
         main_uw_premium=source_plan.main_uw_premium,
+        binder_rate=source_plan.binder_rate,
+        wholesale_rate=source_plan.wholesale_rate,
         main_age_from=source_plan.main_age_from,
         main_age_to=source_plan.main_age_to,
         waiting_period=source_plan.waiting_period,
@@ -319,7 +431,6 @@ def clone_plan(request, pk):
         is_diy_visible=source_plan.is_diy_visible
     )
     
-    # Clone the tiers
     for tier in PlanMemberTier.objects.filter(plan=source_plan):
         PlanMemberTier.objects.create(
             plan=new_plan,
@@ -328,8 +439,10 @@ def clone_plan(request, pk):
             age_to=tier.age_to,
             cover=tier.cover,
             premium=tier.premium,
-            uw_cover=tier.uw_cover,
-            uw_premium=tier.uw_premium,
+            underwriter_cover=tier.underwriter_cover,
+            underwriter_premium=tier.underwriter_premium,
+            binder_rate=tier.binder_rate,
+            wholesale_rate=tier.wholesale_rate,
             extended_commission=tier.extended_commission
         )
     
@@ -337,88 +450,103 @@ def clone_plan(request, pk):
     return redirect('settings:plan')
 
 
+@login_required
 def export_plans_csv(request):
-    """Export all plans to CSV format"""
+    """Export scoped plans to CSV format (hides Net Risk Rate from non-Executive users)"""
+    _require_plan_management_access(request.user)
+    can_see_net_risk = request.user.is_superuser or user_has_role(request.user, 'Administrator', 'Finance Officer')
     response = HttpResponse(content_type='text/csv')
     response['Content-Disposition'] = 'attachment; filename="plans_export.csv"'
 
     writer = csv.writer(response)
-    writer.writerow([
-        'name', 'description', 'policy_type', 'scheme', 'underwriter', 
-        'main_cover', 'main_premium', 'main_uw_cover', 'main_uw_premium', 
+    headers = [
+        'name', 'description', 'policy_type', 'scheme', 'underwriter',
+        'main_cover', 'main_uw_cover',
+    ]
+    if can_see_net_risk:
+        headers.append('main_uw_premium')
+    headers.extend([
+        'binder_rate', 'wholesale_rate', 'main_premium',
         'main_age_from', 'main_age_to', 'waiting_period', 'lapse_period',
         'spouses_allowed', 'children_allowed', 'extended_allowed',
-        'admin_fee', 'cash_payout', 'agent_commission', 'office_fee', 
+        'admin_fee', 'cash_payout', 'agent_commission', 'office_fee',
         'scheme_fee', 'manager_fee', 'loyalty_programme', 'other_fees',
-        'is_active'
+        'is_active',
     ])
+    writer.writerow(headers)
 
-    plans = Plan.objects.all().select_related('scheme')
+    accessible_schemes = get_user_schemes(request.user)
+    plans = Plan.objects.filter(scheme__in=accessible_schemes).select_related('scheme')
     for plan in plans:
-        writer.writerow([
-            plan.name, plan.description, plan.policy_type, 
-            plan.scheme.name if plan.scheme else '', 
+        row = [
+            plan.name, plan.description, plan.policy_type,
+            plan.scheme.name if plan.scheme else '',
             plan.underwriter or '',
-            plan.main_cover, plan.main_premium, 
-            plan.main_uw_cover, plan.main_uw_premium,
-            plan.main_age_from, plan.main_age_to, 
+            plan.main_cover, plan.main_uw_cover,
+        ]
+        if can_see_net_risk:
+            row.append(plan.main_uw_premium)
+        row.extend([
+            plan.binder_rate, plan.wholesale_rate, plan.main_premium,
+            plan.main_age_from, plan.main_age_to,
             plan.waiting_period, plan.lapse_period,
             plan.spouses_allowed, plan.children_allowed, plan.extended_allowed,
-            plan.admin_fee, plan.cash_payout, plan.agent_commission, 
+            plan.admin_fee, plan.cash_payout, plan.agent_commission,
             plan.office_fee, plan.scheme_fee, plan.manager_fee,
             plan.loyalty_programme, plan.other_fees,
-            'Yes' if plan.is_active else 'No'
+            'Yes' if plan.is_active else 'No',
         ])
+        writer.writerow(row)
 
     return response
 
 
+@login_required
 def plan_template_download(request):
-    """Provide a template CSV for plan imports"""
+    """Provide a template CSV for plan imports (Branch Owner & above)"""
+    _require_plan_management_access(request.user)
     response = HttpResponse(content_type='text/csv')
     response['Content-Disposition'] = 'attachment; filename="plan_import_template.csv"'
 
     writer = csv.writer(response)
     writer.writerow([
-        'name', 'description', 'policy_type', 'underwriter', 
-        'main_cover', 'main_premium', 'main_uw_cover', 'main_uw_premium', 
+        'name', 'description', 'policy_type', 'underwriter',
+        'main_cover', 'main_uw_cover', 'main_uw_premium', 'binder_rate', 'wholesale_rate', 'main_premium',
         'main_age_from', 'main_age_to', 'waiting_period', 'lapse_period',
         'spouses_allowed', 'children_allowed', 'extended_allowed',
-        'admin_fee', 'cash_payout', 'agent_commission', 'office_fee', 
+        'admin_fee', 'cash_payout', 'agent_commission', 'office_fee',
         'scheme_fee', 'manager_fee', 'loyalty_programme', 'other_fees',
-        'is_active'
+        'is_active',
     ])
-    
-    # Add sample row
     writer.writerow([
         'Sample Plan', 'This is a sample plan', 'service', 'Sample Underwriter',
-        '10000', '100', '10000', '80', '18', '65', '6', '2',
-        '1', '4', '0', '10', '10', '20', '5', '5', '5', '5', '0', 'Yes'
+        '30000', '30000', '65', '85', '120', '180', '18', '65', '6', '2',
+        '1', '4', '0', '10', '0', '20', '25', '0', '0', '0', '0', 'Yes',
     ])
-
     return response
 
 
+@login_required
 def plan_import(request):
-    """Import plans from a CSV file"""
+    """Import plans from a CSV file (restricted to Branch Owners and Administrators)"""
+    _require_plan_management_access(request.user)
     valid_policy_types = {choice[0] for choice in Plan.POLICY_TYPE_CHOICES}
+    can_set_net_risk = request.user.is_superuser or user_has_role(request.user, 'Administrator')
 
     if request.method == 'POST':
         form = PlanImportForm(request.POST, request.FILES)
         if form.is_valid():
             scheme = form.cleaned_data['scheme']
+            _require_plan_management_access(request.user, scheme=scheme)
             csv_file = request.FILES['file']
             
-            # Basic validation - check if it's a CSV file
             if not csv_file.name.endswith('.csv'):
                 messages.error(request, 'Please upload a CSV file.')
                 return redirect('settings:plan_import')
             
-            # Process the file
             decoded_file = csv_file.read().decode('utf-8-sig').splitlines()
             reader = csv.DictReader(decoded_file)
             
-            # Track import results
             plans_created = 0
             errors = []
             
@@ -430,7 +558,6 @@ def plan_import(request):
                     main_age_from = int(row.get('main_age_from', 0) or 0)
                     main_age_to = int(row.get('main_age_to', 99) or 99)
 
-                    # Create plan instance but don't save yet
                     plan = Plan(
                         scheme=scheme,
                         name=row.get('name', f'Imported Plan {i}'),
@@ -440,7 +567,9 @@ def plan_import(request):
                         main_cover=Decimal(row.get('main_cover', 0) or 0),
                         main_premium=main_premium,
                         main_uw_cover=Decimal(row.get('main_uw_cover', 0) or 0),
-                        main_uw_premium=Decimal(row.get('main_uw_premium', 0) or 0),
+                        main_uw_premium=Decimal(row.get('main_uw_premium', 0) or 0) if can_set_net_risk else Decimal('0.00'),
+                        binder_rate=Decimal(row.get('binder_rate', 0) or 0),
+                        wholesale_rate=Decimal(row.get('wholesale_rate', 0) or 0),
                         main_age_from=main_age_from,
                         main_age_to=main_age_to,
                         waiting_period=int(row.get('waiting_period', 6) or 6),
@@ -462,7 +591,6 @@ def plan_import(request):
                         is_active=row.get('is_active', 'Yes').lower() in ['yes', 'true', '1']
                     )
 
-                    # Save the plan
                     plan.save()
                     plans_created += 1
                     
@@ -480,15 +608,18 @@ def plan_import(request):
             return redirect('settings:plan')
     else:
         form = PlanImportForm()
+        form.fields['scheme'].queryset = get_user_schemes(request.user).order_by('name')
     
     return render(request, 'settings_app/plan_import.html', {
         'form': form
     })
 
 
+@login_required
 def plan_delete(request, pk):
-    """Delete a plan"""
+    """Delete a plan (Branch Owner & above)"""
     plan = get_object_or_404(Plan, pk=pk)
+    _require_plan_management_access(request.user, scheme=plan.scheme)
     name = plan.name
     plan.delete()
     messages.success(request, f'Plan "{name}" has been deleted.')

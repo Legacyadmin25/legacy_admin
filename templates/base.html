@@ -163,34 +163,24 @@
 
       <nav class="flex-1 overflow-y-auto p-4 space-y-2">
       <ul class="space-y-2" x-data="{ open: {} }">
-        
-        <!-- Superuser Dashboard -->
-        {% if request.user|has_group:'Agent' %}
-        <!-- Agent Dashboard -->
+
+        <!-- Role Dashboard Home -->
+        {% if is_agent and not is_admin and not is_branch_owner and not is_scheme_manager %}
         <li>
           <a href="{% url 'settings:agent_dashboard' %}" class="flex items-center rounded-xl px-3 py-3 text-sm font-medium text-slate-200 transition hover:bg-brand-secondary/20 hover:text-white" aria-label="Agent Dashboard">
             <i class="fa-solid fa-chart-line mr-2"></i> Agent Dashboard
           </a>
         </li>
+        {% else %}
+        <li>
+          <a href="{% url 'dashboard:index' %}" class="flex items-center rounded-xl px-3 py-3 text-sm font-semibold transition {% if request.resolver_match and request.resolver_match.namespace == 'dashboard' %}bg-brand-secondary/20 text-white ring-1 ring-inset ring-brand-secondary/50{% else %}text-slate-200 hover:bg-brand-secondary/20 hover:text-white{% endif %}" aria-label="Dashboard">
+            <i class="fa-solid fa-tachometer-alt mr-2"></i> Dashboard
+          </a>
+        </li>
         {% endif %}
 
-        {% if not request.user.is_superuser and can_view_reports %}
-        <li>
-          <a href="{% url 'reports:generate_report' %}" class="flex items-center rounded-xl px-3 py-3 text-sm font-medium transition {% if request.resolver_match and request.resolver_match.namespace == 'reports' %}bg-brand-secondary/20 text-white ring-1 ring-inset ring-brand-secondary/50{% else %}text-slate-200 hover:bg-brand-secondary/20 hover:text-white{% endif %}" aria-label="Open Reports">
-            <i class="fa-solid fa-chart-line mr-2"></i> Reports
-          </a>
-        </li>
-        {% endif %}
-        
-        {% if request.user.is_superuser %}
-        <!-- Enhanced Admin Dashboard -->
-        <li>
-          <a href="{% url 'dashboard:admin_dashboard' %}" class="flex items-center rounded-xl px-3 py-3 text-sm font-medium text-slate-200 transition hover:bg-brand-secondary/20 hover:text-white" aria-label="Enhanced Dashboard">
-            <i class="fa-solid fa-tachometer-alt mr-2"></i> Enhanced Dashboard
-          </a>
-        </li>
-        
         <!-- Members Menu -->
+        {% if can_manage_policies %}
         <li>
           <a href="#" class="flex items-center rounded-xl px-3 py-3 text-sm font-medium text-slate-200 transition hover:bg-brand-secondary/20 hover:text-white" @click.prevent="open['members'] = !open['members']" aria-label="Toggle Members Menu">
             <i class="fa-solid fa-users mr-2"></i> Members
@@ -212,177 +202,244 @@
                 <i class="fa-solid fa-hourglass-half mr-2"></i> Incomplete Applications
               </a>
             </li>
+            {% if is_admin %}
+            <li>
+              <a href="{% url 'app_admin:applications_list' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Public Applications">
+                <i class="fa-solid fa-inbox mr-2"></i> Public Applications
+              </a>
+            </li>
+            {% endif %}
           </ul>
         </li>
         {% endif %}
-        
-        <!-- Full access to all menus -->
-        {% if request.user.is_superuser %}
 
-          <!-- Payments -->
-          <li>
-            <a href="#" class="flex items-center rounded-xl px-3 py-3 text-sm font-medium text-slate-200 transition hover:bg-brand-secondary/20 hover:text-white" @click.prevent="open['payments'] = !open['payments']" aria-label="Toggle Payments Menu">
-              <i class="fa-solid fa-money-bill mr-2"></i> Payments
-            </a>
-            <ul class="ml-4 space-y-2" x-bind:class="{ 'hidden': !open['payments'] }">
-              <li>
-                <a href="{% url 'payments:policy_payment' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Make a Payment">
-                  <i class="fa-solid fa-money-bill mr-2"></i> Make a Payment
-                </a>
-              </li>
-              <li>
-                <a href="{% url 'payments:payment_list' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="View Payment History">
-                  <i class="fa-solid fa-money-bill mr-2"></i> Payment History
-                </a>
-              </li>
-              <li>
-                <a href="{% url 'payments:import_payments' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Import Payments">
-                  <i class="fa-solid fa-file-import mr-2"></i> Import Payments
-                </a>
-              </li>
-              <li>
-                <a href="{% url 'payments:import_log_list' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Import Logs">
-                  <i class="fa-solid fa-list-check mr-2"></i> Import Logs
-                </a>
-              </li>
-            </ul>
-          </li>
+        <!-- Payments -->
+        {% if can_manage_payments %}
+        <li>
+          <a href="#" class="flex items-center rounded-xl px-3 py-3 text-sm font-medium text-slate-200 transition hover:bg-brand-secondary/20 hover:text-white" @click.prevent="open['payments'] = !open['payments']" aria-label="Toggle Payments Menu">
+            <i class="fa-solid fa-money-bill mr-2"></i> Payments
+            <i class="fa-solid fa-chevron-down ml-auto text-xs" :class="{'transform rotate-180': open['payments']}"></i>
+          </a>
+          <ul class="ml-4 space-y-2" x-bind:class="{ 'hidden': !open['payments'] }">
+            <li>
+              <a href="{% url 'payments:policy_payment' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Make a Payment">
+                <i class="fa-solid fa-money-bill mr-2"></i> Make a Payment
+              </a>
+            </li>
+            <li>
+              <a href="{% url 'payments:payment_list' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="View Payment History">
+                <i class="fa-solid fa-clock-rotate-left mr-2"></i> Payment History
+              </a>
+            </li>
+            {% if can_view_reconciliation_report %}
+            <li>
+              <a href="{% url 'payments:paid_policies_input' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-emerald-300 transition hover:bg-white/5 hover:text-white" aria-label="Paid Policies Input">
+                <i class="fa-solid fa-table-list mr-2"></i> Paid Policies Input
+              </a>
+            </li>
+            {% endif %}
+            {% if is_admin or is_branch_owner %}
+            <li>
+              <a href="{% url 'payments:import_payments' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Import Payments">
+                <i class="fa-solid fa-file-import mr-2"></i> Import Payments
+              </a>
+            </li>
+            <li>
+              <a href="{% url 'payments:import_log_list' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Import Logs">
+                <i class="fa-solid fa-list-check mr-2"></i> Import Logs
+              </a>
+            </li>
+            {% endif %}
+          </ul>
+        </li>
+        {% endif %}
 
-          <!-- Claims -->
-          <li>
-            <a href="#" class="flex items-center rounded-xl px-3 py-3 text-sm font-medium text-slate-200 transition hover:bg-brand-secondary/20 hover:text-white" @click.prevent="open['claims'] = !open['claims']" aria-label="Toggle Claims Menu">
-              <i class="fa-solid fa-exclamation-triangle mr-2"></i> Claims
-            </a>
-            <ul class="ml-4 space-y-2" x-bind:class="{ 'hidden': !open['claims'] }">
-              <li>
-                <a href="{% url 'claims:claims_home' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Submit a Claim">
-                  <i class="fa-solid fa-file-invoice mr-2"></i> Submit Claim
-                </a>
-              </li>
-              <li>
-                <a href="{% url 'claims:status' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Claim Status">
-                  <i class="fa-solid fa-file-invoice mr-2"></i> Claim Status
-                </a>
-              </li>
-            </ul>
-          </li>
+        <!-- Claims -->
+        {% if can_manage_claims %}
+        <li>
+          <a href="#" class="flex items-center rounded-xl px-3 py-3 text-sm font-medium text-slate-200 transition hover:bg-brand-secondary/20 hover:text-white" @click.prevent="open['claims'] = !open['claims']" aria-label="Toggle Claims Menu">
+            <i class="fa-solid fa-exclamation-triangle mr-2"></i> Claims
+            <i class="fa-solid fa-chevron-down ml-auto text-xs" :class="{'transform rotate-180': open['claims']}"></i>
+          </a>
+          <ul class="ml-4 space-y-2" x-bind:class="{ 'hidden': !open['claims'] }">
+            <li>
+              <a href="{% url 'claims:claims_home' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Claims Home">
+                <i class="fa-solid fa-file-invoice mr-2"></i> Claims Overview
+              </a>
+            </li>
+            <li>
+              <a href="{% url 'claims:submit' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Submit Claim">
+                <i class="fa-solid fa-plus-circle mr-2"></i> Submit Claim
+              </a>
+            </li>
+            <li>
+              <a href="{% url 'claims:status' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Claim Status">
+                <i class="fa-solid fa-list-check mr-2"></i> Claim Status
+              </a>
+            </li>
+          </ul>
+        </li>
+        {% endif %}
 
-          <!-- Reports -->
-          <li>
-            <a href="{% url 'reports:generate_report' %}" class="flex items-center rounded-xl px-3 py-3 text-sm font-semibold transition {% if request.resolver_match and request.resolver_match.namespace == 'reports' %}bg-brand-secondary/20 text-white ring-1 ring-inset ring-brand-secondary/50 hover:bg-brand-secondary/30{% else %}text-slate-200 hover:bg-brand-secondary/20 hover:text-white{% endif %}" aria-label="Open Reports">
-              <i class="fa-solid fa-chart-line mr-2"></i> Reports
-            </a>
-          </li>
+        <!-- Reports -->
+        {% if can_view_reports %}
+        <li>
+          <a href="{% url 'reports:generate_report' %}" class="flex items-center rounded-xl px-3 py-3 text-sm font-semibold transition {% if request.resolver_match and request.resolver_match.namespace == 'reports' %}bg-brand-secondary/20 text-white ring-1 ring-inset ring-brand-secondary/50 hover:bg-brand-secondary/30{% else %}text-slate-200 hover:bg-brand-secondary/20 hover:text-white{% endif %}" aria-label="Open Reports">
+            <i class="fa-solid fa-chart-line mr-2"></i> Reports
+          </a>
+        </li>
+        {% endif %}
 
-          <!-- Imports -->
-          <li>
-            <a href="#" class="flex items-center rounded-xl px-3 py-3 text-sm font-medium text-slate-200 transition hover:bg-brand-secondary/20 hover:text-white" @click.prevent="open['imports'] = !open['imports']" aria-label="Toggle Imports Menu">
-              <i class="fa-solid fa-cloud-upload-alt mr-2"></i> Imports
-            </a>
-            <ul class="ml-4 space-y-2" x-bind:class="{ 'hidden': !open['imports'] }">
-              <li>
-<a href="{% url 'import_data:bulk_policy_upload' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Policy Bulk Registration">
-                  <i class="fa-solid fa-file-upload mr-2"></i> Policy Bulk Registration
-                </a>
-              </li>
-              <li>
-<a href="{% url 'import_data:policy_amendments_import' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Policy Amendments">
-                  <i class="fa-solid fa-edit mr-2"></i> Policy Amendments
-                </a>
-              </li>
-              <li>
-<a href="{% url 'import_data:lapsed_policy_reactivation_import' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Lapsed Policy Reactivations">
-                  <i class="fa-solid fa-arrow-rotate-left mr-2"></i> Lapsed Policy Reactivations
-                </a>
-              </li>
-              <li>
-<a href="{% url 'import_data:agent_onboarding_import' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Agent Onboarding">
-                  <i class="fa-solid fa-user-plus mr-2"></i> Agent Onboarding
-                </a>
-              </li>
-              <li>
-<a href="{% url 'import_data:debit_order_file_import' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Debit Order Files">
-                  <i class="fa-solid fa-credit-card mr-2"></i> Debit Order Files
-                </a>
-              </li>
-              <li>
-<a href="{% url 'import_data:easypay_file_import' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Easypay/3rd-Party Payments">
-                  <i class="fa-solid fa-credit-card mr-2"></i> Easypay/3rd-Party Payments
-                </a>
-              </li>
-              <li>
-<a href="{% url 'import_data:bank_statement_import' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Bank Statement Reconciliation">
-                  <i class="fa-solid fa-university mr-2"></i> Bank Statement Reconciliation
-                </a>
-              </li>
-            </ul>
-          </li>
+        <!-- Imports -->
+        {% if can_use_ai_branch_import %}
+        <li>
+          <a href="#" class="flex items-center rounded-xl px-3 py-3 text-sm font-medium text-slate-200 transition hover:bg-brand-secondary/20 hover:text-white" @click.prevent="open['imports'] = !open['imports']" aria-label="Toggle Imports Menu">
+            <i class="fa-solid fa-cloud-upload-alt mr-2"></i> Imports
+            <i class="fa-solid fa-chevron-down ml-auto text-xs" :class="{'transform rotate-180': open['imports']}"></i>
+          </a>
+          <ul class="ml-4 space-y-2" x-bind:class="{ 'hidden': !open['imports'] }">
+            <li>
+              <a href="{% url 'import_data:branch_ai_import' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-emerald-300 transition hover:bg-white/5 hover:text-white" aria-label="AI Branch Data Importer">
+                <i class="fa-solid fa-wand-magic-sparkles mr-2"></i> AI Branch Importer
+              </a>
+            </li>
+            <li>
+              <a href="{% url 'import_data:bulk_policy_upload' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Policy Bulk Registration">
+                <i class="fa-solid fa-file-upload mr-2"></i> Policy Bulk Registration
+              </a>
+            </li>
+            <li>
+              <a href="{% url 'import_data:policy_amendments_import' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Policy Amendments">
+                <i class="fa-solid fa-edit mr-2"></i> Policy Amendments
+              </a>
+            </li>
+            <li>
+              <a href="{% url 'import_data:lapsed_policy_reactivation_import' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Lapsed Policy Reactivations">
+                <i class="fa-solid fa-arrow-rotate-left mr-2"></i> Lapsed Policy Reactivations
+              </a>
+            </li>
+            <li>
+              <a href="{% url 'import_data:agent_onboarding_import' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Agent Onboarding">
+                <i class="fa-solid fa-user-plus mr-2"></i> Agent Onboarding
+              </a>
+            </li>
+            <li>
+              <a href="{% url 'import_data:debit_order_file_import' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Debit Order Files">
+                <i class="fa-solid fa-credit-card mr-2"></i> Debit Order Files
+              </a>
+            </li>
+            <li>
+              <a href="{% url 'import_data:easypay_file_import' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Easypay/3rd-Party Payments">
+                <i class="fa-solid fa-credit-card mr-2"></i> Easypay/3rd-Party Payments
+              </a>
+            </li>
+            <li>
+              <a href="{% url 'import_data:bank_statement_import' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Bank Statement Reconciliation">
+                <i class="fa-solid fa-university mr-2"></i> Bank Statement Reconciliation
+              </a>
+            </li>
+          </ul>
+        </li>
+        {% endif %}
 
-          <!-- Settings -->
-          <li>
-            <a href="#" class="flex items-center rounded-xl px-3 py-3 text-sm font-medium text-slate-200 transition hover:bg-brand-secondary/20 hover:text-white" @click.prevent="open['settings'] = !open['settings']" aria-label="Toggle Settings Menu">
-              <i class="fa-solid fa-cog mr-2"></i> Settings
-            </a>
-            <ul class="ml-4 space-y-2" x-bind:class="{ 'hidden': !open['settings'] }">
-              <li>
-                <a href="{% url 'settings:general_settings' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="General Settings">
-                  <i class="fa-solid fa-cog mr-2"></i> General Settings
-                </a>
-              </li>
-              <li>
-                <a href="{% url 'supplements:setup' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Supplementary Benefits">
-                  <i class="fa-solid fa-cog mr-2"></i> Supplementary Benefits
-                </a>
-              </li>
-              <li>
-                <a href="{% url 'branches:branch_setup' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Branch Setup">
-                  <i class="fa-solid fa-building mr-2"></i> Branch Setup
-                </a>
-              </li>
-              {% if feature_scheme_self_onboarding %}
-              <li>
-                <a href="{% url 'scheme_onboarding:branch_list' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Scheme Onboarding Review">
-                  <i class="fa-solid fa-file-signature mr-2"></i> Onboarding Review
-                </a>
-              </li>
-              {% endif %}
-              <li>
-<a href="{% url 'schemes:scheme_list' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Scheme Setup">
-                  <i class="fa-solid fa-cogs mr-2"></i> Scheme Setup
-                </a>
-              </li>
-              <li>
-<a href="{% url 'settings:agent' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Agent Setup">
-                  <i class="fa-solid fa-user-cog mr-2"></i> Agent Setup
-                </a>
-              </li>
-              <li>
-<a href="{% url 'settings:plan' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Plan Creator">
-                  <i class="fa-solid fa-plus-circle mr-2"></i> Plan Creator
-                </a>
-              </li>
-              <li>
-                <a href="{% url 'settings:user_setup' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="User Setup">
-                  <i class="fa-solid fa-users-cog mr-2"></i> User Setup
-                </a>
-              </li>
-              <li>
-                <a href="{% url 'settings:sms_sending' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="SMS Sending">
-                  <i class="fa-solid fa-sms mr-2"></i> SMS Sending
-                </a>
-              </li>
-              <li>
-<a href="{% url 'settings:underwriter' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Underwriter Setup">
-                  <i class="fa-solid fa-cogs mr-2"></i> Underwriter Setup
-                </a>
-              </li>
-              <li>
-                <a href="{% url 'settings:ai_privacy_dashboard' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="AI Privacy Controls">
-                  <i class="fa-solid fa-shield-alt mr-2"></i> AI Privacy Controls
-                </a>
-              </li>
-            </ul>
-          </li>
+        <!-- Settings -->
+        {% if can_manage_settings or can_manage_schemes or can_manage_agents or can_manage_branches or can_manage_retail_pricing or can_view_plan_catalog %}
+        <li>
+          <a href="#" class="flex items-center rounded-xl px-3 py-3 text-sm font-medium text-slate-200 transition hover:bg-brand-secondary/20 hover:text-white" @click.prevent="open['settings'] = !open['settings']" aria-label="Toggle Settings Menu">
+            <i class="fa-solid fa-cog mr-2"></i> Settings
+            <i class="fa-solid fa-chevron-down ml-auto text-xs" :class="{'transform rotate-180': open['settings']}"></i>
+          </a>
+          <ul class="ml-4 space-y-2" x-bind:class="{ 'hidden': !open['settings'] }">
+            {% if can_manage_settings %}
+            <li>
+              <a href="{% url 'settings:general_settings' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="General Settings">
+                <i class="fa-solid fa-cog mr-2"></i> General Settings
+              </a>
+            </li>
+            <li>
+              <a href="{% url 'supplements:setup' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Supplementary Benefits">
+                <i class="fa-solid fa-layer-group mr-2"></i> Supplementary Benefits
+              </a>
+            </li>
+            {% endif %}
+            {% if can_manage_branches %}
+            <li>
+              <a href="{% url 'branches:branch_setup' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Branch Setup">
+                <i class="fa-solid fa-building mr-2"></i> Branch Setup
+              </a>
+            </li>
+            {% endif %}
+            {% if feature_scheme_self_onboarding and can_manage_schemes %}
+            <li>
+              <a href="{% url 'scheme_onboarding:branch_list' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Scheme Onboarding Review">
+                <i class="fa-solid fa-file-signature mr-2"></i> Onboarding Review
+              </a>
+            </li>
+            {% endif %}
+            {% if can_manage_schemes %}
+            <li>
+              <a href="{% url 'schemes:scheme_list' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Scheme Setup">
+                <i class="fa-solid fa-cogs mr-2"></i> Scheme Setup
+              </a>
+            </li>
+            <li>
+              <a href="{% url 'settings:plan' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Plan Creator">
+                <i class="fa-solid fa-plus-circle mr-2"></i> Plan Creator
+              </a>
+            </li>
+            {% endif %}
+            {% if can_view_plan_catalog %}
+            <li>
+              <a href="{% url 'schemes:plan_catalog' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Central Plan Catalog">
+                <i class="fa-solid fa-barcode mr-2"></i> Central Plan Catalog
+              </a>
+            </li>
+            {% endif %}
+            {% if can_manage_retail_pricing %}
+            <li>
+              <a href="{% url 'schemes:retail_pricing' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="My Retail Pricing">
+                <i class="fa-solid fa-hand-holding-dollar mr-2"></i> My Retail Pricing
+              </a>
+            </li>
+            <li>
+              <a href="{% url 'schemes:retail_markup_requests' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Retail Markup Requests">
+                <i class="fa-solid fa-tags mr-2"></i> Retail Markup Requests
+              </a>
+            </li>
+            {% endif %}
+            {% if can_manage_agents %}
+            <li>
+              <a href="{% url 'settings:agent' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Agent Setup">
+                <i class="fa-solid fa-user-cog mr-2"></i> Agent Setup
+              </a>
+            </li>
+            {% endif %}
+            {% if can_manage_users %}
+            <li>
+              <a href="{% url 'settings:user_setup' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="User Setup">
+                <i class="fa-solid fa-users-cog mr-2"></i> User Setup
+              </a>
+            </li>
+            {% endif %}
+            {% if can_manage_settings %}
+            <li>
+              <a href="{% url 'settings:sms_sending' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="SMS Sending">
+                <i class="fa-solid fa-sms mr-2"></i> SMS Sending
+              </a>
+            </li>
+            <li>
+              <a href="{% url 'settings:underwriter' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Underwriter Setup">
+                <i class="fa-solid fa-shield mr-2"></i> Underwriter Setup
+              </a>
+            </li>
+            <li>
+              <a href="{% url 'settings:ai_privacy_dashboard' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="AI Privacy Controls">
+                <i class="fa-solid fa-shield-alt mr-2"></i> AI Privacy Controls
+              </a>
+            </li>
+            {% endif %}
+          </ul>
+        </li>
         {% endif %}
 
         <!-- Logout Button -->

@@ -1,170 +1,116 @@
 <!DOCTYPE html>
 <html>
 <head>
-    <meta charset="utf-8">
-    <title>Payment Receipt</title>
-    <style>
-        @page {
-            size: A4;
-            margin: 2cm;
-        }
-        body {
-            font-family: Arial, sans-serif;
-            color: #333;
-            line-height: 1.5;
-        }
-        .container {
-            max-width: 800px;
-            margin: 0 auto;
-        }
-        .header {
-            text-align: center;
-            margin-bottom: 30px;
-            border-bottom: 1px solid #ddd;
-            padding-bottom: 20px;
-        }
-        .logo {
-            max-height: 80px;
-            margin-bottom: 10px;
-        }
-        .receipt-title {
-            font-size: 24px;
-            font-weight: bold;
-            color: #2563eb;
-            margin: 10px 0;
-        }
-        .receipt-number {
-            font-size: 16px;
-            color: #666;
-        }
-        .section {
-            margin-bottom: 20px;
-        }
-        .section-title {
-            font-size: 18px;
-            font-weight: bold;
-            margin-bottom: 10px;
-            border-bottom: 1px solid #eee;
-            padding-bottom: 5px;
-        }
-        .info-grid {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 15px;
-        }
-        .info-item {
-            margin-bottom: 10px;
-        }
-        .info-label {
-            font-weight: bold;
-            color: #666;
-        }
-        .info-value {
-            color: #333;
-        }
-        .payment-details {
-            border: 1px solid #ddd;
-            border-radius: 5px;
-            padding: 15px;
-            background-color: #f9fafb;
-            margin-bottom: 20px;
-        }
-        .payment-amount {
-            font-size: 22px;
-            font-weight: bold;
-            color: #2563eb;
-            text-align: center;
-            margin: 10px 0;
-        }
-        .footer {
-            margin-top: 50px;
-            text-align: center;
-            font-size: 14px;
-            color: #666;
-            border-top: 1px solid #ddd;
-            padding-top: 20px;
-        }
-        .thank-you {
-            font-size: 18px;
-            font-weight: bold;
-            color: #2563eb;
-            margin-bottom: 10px;
-        }
-        .company-info {
-            font-size: 12px;
-        }
-    </style>
+  <meta charset="utf-8">
+  <title>Payment Receipt {{ receipt_number }}</title>
+  <style>
+    body { font-family: Arial, Helvetica, sans-serif; color: #1e293b; font-size: 12px; line-height: 1.5; margin: 0; }
+    .header { border-bottom: 2px solid #0a2540; padding-bottom: 14px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: flex-end; }
+    .brand { font-size: 20px; font-weight: bold; color: #0a2540; }
+    .subtitle { font-size: 11px; color: #64748b; }
+    .receipt-box { text-align: right; }
+    .receipt-title { font-size: 18px; font-weight: bold; color: #059669; }
+    .badge { display: inline-block; padding: 3px 10px; border-radius: 12px; font-size: 10px; font-weight: bold; text-transform: uppercase; }
+    .badge-completed { background: #d1fae5; color: #065f46; }
+    .badge-reversed { background: #ffe4e6; color: #9f1239; }
+    .badge-other { background: #fef3c7; color: #92400e; }
+    .amount-banner { background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 16px; text-align: center; margin: 18px 0; }
+    .amount-label { font-size: 11px; text-transform: uppercase; color: #64748b; letter-spacing: 0.05em; }
+    .amount-value { font-size: 28px; font-weight: bold; color: #0a2540; margin-top: 4px; }
+    .section-title { font-size: 13px; font-weight: bold; text-transform: uppercase; color: #0a2540; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; margin: 18px 0 10px; }
+    table { width: 100%; border-collapse: collapse; }
+    td, th { padding: 6px 8px; text-align: left; border-bottom: 1px solid #f1f5f9; }
+    th { font-size: 11px; color: #475569; background: #f8fafc; }
+    .label { color: #64748b; width: 32%; font-weight: bold; }
+    .footer { margin-top: 32px; border-top: 1px solid #cbd5e1; padding-top: 12px; text-align: center; font-size: 10px; color: #64748b; }
+  </style>
 </head>
 <body>
-    <div class="container">
-        <div class="header">
-            <img src="{{ company_logo }}" alt="Company Logo" class="logo">
-            <div class="receipt-title">Payment Receipt</div>
-            <div class="receipt-number">Receipt #: {{ payment.receipt_set.first.receipt_number }}</div>
-        </div>
-        
-        <div class="section">
-            <div class="section-title">Member Information</div>
-            <div class="info-grid">
-                <div class="info-item">
-                    <div class="info-label">Name:</div>
-                    <div class="info-value">{{ member.first_name }} {{ member.last_name }}</div>
-                </div>
-                <div class="info-item">
-                    <div class="info-label">ID Number:</div>
-                    <div class="info-value">{{ member.id_number }}</div>
-                </div>
-                <div class="info-item">
-                    <div class="info-label">Policy Number:</div>
-                    <div class="info-value">{{ policy.unique_policy_number }}</div>
-                </div>
-                {% if policy.easypay_number %}
-                <div class="info-item">
-                    <div class="info-label">EasyPay Number:</div>
-                    <div class="info-value">{{ policy.easypay_number }}</div>
-                </div>
-                {% endif %}
-            </div>
-        </div>
-        
-        <div class="section">
-            <div class="section-title">Payment Details</div>
-            <div class="payment-details">
-                <div class="info-grid">
-                    <div class="info-item">
-                        <div class="info-label">Payment Date:</div>
-                        <div class="info-value">{{ payment.date|date:"d F Y" }}</div>
-                    </div>
-                    <div class="info-item">
-                        <div class="info-label">Payment Method:</div>
-                        <div class="info-value">{{ payment.get_payment_method_display }}</div>
-                    </div>
-                    <div class="info-item">
-                        <div class="info-label">Reference:</div>
-                        <div class="info-value">{{ payment.reference_number|default:"N/A" }}</div>
-                    </div>
-                    <div class="info-item">
-                        <div class="info-label">Status:</div>
-                        <div class="info-value">{{ payment.get_status_display }}</div>
-                    </div>
-                </div>
-                <div class="payment-amount">R {{ payment.amount }}</div>
-            </div>
-        </div>
-        
-        <div class="footer">
-            <div class="thank-you">Thank You For Your Payment</div>
-            <div class="company-info">
-                <p>{{ company_name }}</p>
-                <p>{{ company_address }}</p>
-                <p>{{ company_phone }} | {{ company_email }}</p>
-                <p>{{ company_website }}</p>
-            </div>
-            <p>Generated on: {{ generated_at|date:"d F Y H:i" }}</p>
-            {% if payment.created_by %}
-            <p>Captured by: {{ payment.created_by.get_full_name|default:payment.created_by.username }}</p>
-            {% endif %}
-        </div>
+  <div class="header">
+    <div>
+      <div class="brand">{{ company_name }}</div>
+      <div class="subtitle">{% if scheme %}{{ scheme.name }}{% if branch %} &middot; {{ branch.name }}{% endif %}{% else %}Policy Administration{% endif %}</div>
     </div>
+    <div class="receipt-box">
+      <div class="receipt-title">PAYMENT RECEIPT</div>
+      <div><strong>Receipt #:</strong> {{ receipt_number }}</div>
+      <div><strong>Issued:</strong> {{ generated_at|date:"d M Y H:i" }}</div>
+      <div style="margin-top: 4px;">
+        <span class="badge {% if payment.status == 'COMPLETED' %}badge-completed{% elif payment.status == 'REVERSED' %}badge-reversed{% else %}badge-other{% endif %}">
+          {{ payment.get_status_display }}
+        </span>
+      </div>
+    </div>
+  </div>
+
+  <div class="amount-banner">
+    <div class="amount-label">Amount Received</div>
+    <div class="amount-value">R{{ payment.amount|floatformat:2 }}</div>
+    <div class="subtitle">Paid on {{ payment.date|date:"d F Y" }} via {{ payment.get_payment_method_display }}</div>
+  </div>
+
+  <div class="section-title">Policyholder &amp; Policy Details</div>
+  <table>
+    <tr>
+      <td class="label">Member Name</td>
+      <td>{{ member.first_name }} {{ member.last_name }}</td>
+    </tr>
+    <tr>
+      <td class="label">Policy / Membership Number</td>
+      <td>{% if policy %}{{ policy.membership_number|default:policy.policy_number }}{% else %}&mdash;{% endif %}</td>
+    </tr>
+    {% if policy and policy.underwriter_policy_number %}
+    <tr>
+      <td class="label">Underwriter Policy Number</td>
+      <td>{{ policy.underwriter_policy_number }}</td>
+    </tr>
+    {% endif %}
+    <tr>
+      <td class="label">Plan</td>
+      <td>{% if policy and policy.plan %}{{ policy.plan.name }}{% else %}&mdash;{% endif %}</td>
+    </tr>
+    <tr>
+      <td class="label">Payment Reference</td>
+      <td>{{ payment.reference_number|default:"—" }}</td>
+    </tr>
+    <tr>
+      <td class="label">Payment ID</td>
+      <td>#{{ payment.id }}</td>
+    </tr>
+  </table>
+
+  {% if allocations %}
+  <div class="section-title">Coverage Allocation</div>
+  <table>
+    <thead>
+      <tr>
+        <th>Coverage Month</th>
+        <th>Allocated Amount</th>
+        <th>Status</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for alloc in allocations %}
+      <tr>
+        <td>{{ alloc.coverage_month|date:"F Y" }}</td>
+        <td>R{{ alloc.allocated_amount|floatformat:2 }}</td>
+        <td>{{ alloc.get_allocation_status_display }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+
+  {% if payment.status == 'REVERSED' %}
+  <div style="margin-top: 16px; padding: 10px; border: 1px solid #fda4af; background: #fff1f2; color: #881337; border-radius: 6px;">
+    <strong>REVERSED PAYMENT:</strong> This payment was reversed{% if payment.reversed_at %} on {{ payment.reversed_at|date:"d M Y H:i" }}{% endif %}.
+    {% if payment.reversal_reason %}Reason: {{ payment.reversal_reason }}{% endif %}
+  </div>
+  {% endif %}
+
+  <div class="footer">
+    <div><strong>Thank you for your payment.</strong> Keep this receipt for your records.</div>
+    <div>{{ company_name }}{% if company_email %} &middot; {{ company_email }}{% endif %}{% if company_phone %} &middot; {{ company_phone }}{% endif %}</div>
+  </div>
 </body>
 </html>

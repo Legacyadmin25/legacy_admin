@@ -1,21 +1,145 @@
-{% extends 'base.html' %}
+{% extends "base.html" %}
+
+{% block title %}Claims Administration{% endblock %}
 
 {% block content %}
-<div class="max-w-6xl mx-auto bg-white rounded-lg shadow-md p-6">
-    <h1 class="text-2xl font-bold text-blue-600 mb-6">Claims Home Page</h1>
-
-    <p class="text-lg text-gray-700 mb-6">Welcome to the Claims Section. You can submit, view, and track your claims here.</p>
-
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <a href="{% url 'claims:submit' %}" class="bg-blue-600 text-white rounded-lg shadow p-6 hover:bg-blue-700 text-center">
-            <h2 class="text-xl font-bold">Submit New Claim</h2>
-            <p>Click here to submit a new claim for a member.</p>
-        </a>
-
-        <a href="{% url 'claims:status' %}" class="bg-green-600 text-white rounded-lg shadow p-6 hover:bg-green-700 text-center">
-            <h2 class="text-xl font-bold">View Claim Status</h2>
-            <p>Check the status of your existing claims here.</p>
-        </a>
+<div class="space-y-6 text-gray-900">
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+    <div>
+      <div class="text-xs uppercase tracking-wider text-emerald-400 font-semibold">Claims Administration</div>
+      <h1 class="text-2xl font-bold text-white">Claims Queue &amp; Settlement Tracker</h1>
     </div>
+    {% if can_submit_claim %}
+    <a href="{% url 'claims:submit' %}" class="inline-flex items-center rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700">
+      <i class="fa-solid fa-plus mr-2"></i> Submit New Claim
+    </a>
+    {% endif %}
+  </div>
+
+  <!-- KPI Strip -->
+  <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
+    <div class="rounded-xl border border-amber-200 bg-white p-4 shadow-sm">
+      <div class="text-xs font-semibold uppercase text-amber-700">Pending Review</div>
+      <div class="mt-1 text-2xl font-bold text-amber-800">{{ kpis.pending }}</div>
+    </div>
+    <div class="rounded-xl border border-sky-200 bg-white p-4 shadow-sm">
+      <div class="text-xs font-semibold uppercase text-sky-700">Under Assessment</div>
+      <div class="mt-1 text-2xl font-bold text-sky-800">{{ kpis.under_review }}</div>
+    </div>
+    <div class="rounded-xl border border-indigo-200 bg-white p-4 shadow-sm">
+      <div class="text-xs font-semibold uppercase text-indigo-700">Approved (Unpaid)</div>
+      <div class="mt-1 text-2xl font-bold text-indigo-800">{{ kpis.approved }}</div>
+      <div class="text-xs text-gray-500">R{{ kpis.approved_amount_total|floatformat:2 }}</div>
+    </div>
+    <div class="rounded-xl border border-emerald-200 bg-emerald-50 p-4 shadow-sm">
+      <div class="text-xs font-semibold uppercase text-emerald-700">Paid / Settled</div>
+      <div class="mt-1 text-2xl font-bold text-emerald-800">{{ kpis.paid }}</div>
+      <div class="text-xs text-emerald-700 font-semibold">R{{ kpis.paid_amount_total|floatformat:2 }}</div>
+    </div>
+    <div class="rounded-xl border border-rose-200 bg-white p-4 shadow-sm">
+      <div class="text-xs font-semibold uppercase text-rose-700">Rejected</div>
+      <div class="mt-1 text-2xl font-bold text-rose-800">{{ kpis.rejected }}</div>
+    </div>
+    <div class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+      <div class="text-xs font-semibold uppercase text-gray-500">Total Claims</div>
+      <div class="mt-1 text-2xl font-bold text-gray-900">{{ kpis.total }}</div>
+    </div>
+  </div>
+
+  <!-- Filter & Search -->
+  <div class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+    <form method="get" class="flex flex-wrap items-center gap-3">
+      <input type="text" name="search" value="{{ search_term }}" placeholder="Search Claim #, Policy #, UW Policy #, Member or Deceased..." class="flex-1 min-w-[220px] rounded-md border border-gray-300 px-3 py-2 text-sm">
+      <select name="status" class="rounded-md border border-gray-300 px-3 py-2 text-sm">
+        <option value="">All Statuses</option>
+        {% for code, label in status_choices %}
+          <option value="{{ code }}" {% if status_filter == code %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit" class="rounded-md bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700">Filter</button>
+      <a href="{% url 'claims:claims_home' %}" class="rounded-md border border-gray-300 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50">Reset</a>
+    </form>
+  </div>
+
+  <!-- Claims Table -->
+  <div class="rounded-xl border border-gray-200 bg-white shadow-sm overflow-x-auto">
+    <table class="min-w-full divide-y divide-gray-200 text-sm">
+      <thead class="bg-gray-50 text-xs uppercase text-gray-600">
+        <tr>
+          <th class="px-4 py-3 text-left">Claim #</th>
+          <th class="px-4 py-3 text-left">Policy / UW Policy</th>
+          <th class="px-4 py-3 text-left">Deceased / Insured Life</th>
+          <th class="px-4 py-3 text-left">Scheme</th>
+          <th class="px-4 py-3 text-right">Claimed / Approved</th>
+          <th class="px-4 py-3 text-left">Eligibility</th>
+          <th class="px-4 py-3 text-left">Status</th>
+          <th class="px-4 py-3 text-right">Action</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-gray-100">
+        {% for c in claims %}
+        <tr class="hover:bg-gray-50">
+          <td class="px-4 py-3 font-mono text-xs font-semibold text-blue-700">
+            <a href="{% url 'claims:detail' c.pk %}" class="hover:underline">{{ c.claim_number|default:c.id }}</a>
+            <div class="text-[11px] font-sans text-gray-400">{{ c.submitted_date|date:"d M Y" }}</div>
+          </td>
+          <td class="px-4 py-3 font-mono text-xs">
+            {% if c.policy %}
+              <div class="font-semibold text-gray-900">{{ c.policy.membership_number|default:c.policy.policy_number }}</div>
+              {% if c.policy.underwriter_policy_number %}
+                <div class="text-indigo-700">UW: {{ c.policy.underwriter_policy_number }}</div>
+              {% endif %}
+            {% else %}
+              <span class="text-gray-400">Unlinked</span>
+            {% endif %}
+          </td>
+          <td class="px-4 py-3">
+            <div class="font-medium text-gray-900">{{ c.effective_deceased_name }}</div>
+            <div class="text-xs text-gray-500">{{ c.get_insured_life_type_display }} &middot; {{ c.get_claim_type_display }}</div>
+          </td>
+          <td class="px-4 py-3 text-xs text-gray-700">
+            {% if c.policy and c.policy.scheme %}{{ c.policy.scheme.name }}{% else %}—{% endif %}
+          </td>
+          <td class="px-4 py-3 text-right">
+            <div class="font-semibold text-gray-900">R{{ c.amount|floatformat:2 }}</div>
+            {% if c.approved_amount %}
+              <div class="text-xs text-emerald-700">App: R{{ c.approved_amount|floatformat:2 }}</div>
+            {% endif %}
+          </td>
+          <td class="px-4 py-3 text-xs">
+            {% with elig=c.eligibility_snapshot.status_label %}
+              {% if elig == 'ELIGIBLE' %}
+                <span class="inline-flex rounded-full bg-emerald-100 px-2 py-0.5 font-semibold text-emerald-800">Eligible</span>
+              {% elif elig == 'WARNING' %}
+                <span class="inline-flex rounded-full bg-amber-100 px-2 py-0.5 font-semibold text-amber-800">Review</span>
+              {% elif elig == 'INELIGIBLE' %}
+                <span class="inline-flex rounded-full bg-rose-100 px-2 py-0.5 font-semibold text-rose-800">Flagged</span>
+              {% else %}
+                <span class="text-gray-400">—</span>
+              {% endif %}
+            {% endwith %}
+          </td>
+          <td class="px-4 py-3">
+            <span class="inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold
+              {% if c.status == 'paid' %}bg-emerald-100 text-emerald-800
+              {% elif c.status == 'approved' %}bg-indigo-100 text-indigo-800
+              {% elif c.status == 'under_review' %}bg-sky-100 text-sky-800
+              {% elif c.status == 'rejected' %}bg-rose-100 text-rose-800
+              {% else %}bg-amber-100 text-amber-800{% endif %}">
+              {{ c.get_status_display }}
+            </span>
+          </td>
+          <td class="px-4 py-3 text-right">
+            <a href="{% url 'claims:detail' c.pk %}" class="inline-flex items-center rounded-md bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700">
+              Assess / Open
+            </a>
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="8" class="px-4 py-10 text-center text-gray-500">No claims found matching your filters.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
 </div>
 {% endblock %}

@@ -6,12 +6,11 @@ This module provides test views for demonstrating the AI privacy controls in act
 
 import json
 import logging
+from django.contrib import messages
 from django.shortcuts import render, redirect
 from django.contrib.auth.decorators import login_required
 from django.http import JsonResponse
 from django.views.decorators.http import require_POST, require_http_methods
-from django.shortcuts import redirect
-from django.http import JsonResponse
 import re
 
 from settings_app.models import AISettings, AIUserConsent, AIRequestLog
@@ -80,7 +79,39 @@ def update_ai_consent(request):
         logger.error(f"Error updating AI consent: {str(e)}")
         messages.error(request, f"Error updating AI consent: {str(e)}")
     
-    return redirect('ai_privacy_dashboard')
+    return redirect('settings:ai_privacy_dashboard')
+
+
+@login_required
+@require_POST
+def update_ai_provider_settings(request):
+    """Update global AI provider configuration (Google Gemini, OpenAI, or Local LLM)."""
+    if not (request.user.is_superuser or request.user.is_staff):
+        messages.error(request, 'Only administrators can change global AI provider settings.')
+        return redirect('settings:ai_privacy_dashboard')
+
+    ai_settings = AISettings.get_settings()
+    provider = request.POST.get('provider', ai_settings.provider)
+    if provider in dict(AISettings.PROVIDER_CHOICES):
+        ai_settings.provider = provider
+    gemini_model = request.POST.get('gemini_model', ai_settings.gemini_model)
+    if gemini_model in dict(AISettings.GEMINI_MODEL_CHOICES):
+        ai_settings.gemini_model = gemini_model
+    default_model = (request.POST.get('default_model') or '').strip()
+    if default_model:
+        ai_settings.default_model = default_model
+    local_base_url = (request.POST.get('local_base_url') or '').strip()
+    if local_base_url:
+        ai_settings.local_base_url = local_base_url
+    local_model = (request.POST.get('local_model') or '').strip()
+    if local_model:
+        ai_settings.local_model = local_model
+    ai_settings.enable_ai_branch_import = request.POST.get('enable_ai_branch_import') == 'on'
+    ai_settings.allow_multimodal_pii_extraction = request.POST.get('allow_multimodal_pii_extraction') == 'on'
+    ai_settings.updated_by = request.user
+    ai_settings.save()
+    messages.success(request, f'AI provider settings updated ({ai_settings.get_provider_display()}).')
+    return redirect('settings:ai_privacy_dashboard')
 
 
 @login_required

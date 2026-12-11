@@ -40,18 +40,26 @@
 
 {% block content %}
 <div class="max-w-7xl mx-auto px-4 py-6">
-  <div class="bg-white rounded-lg shadow p-6 space-y-6">
-    <div class="flex justify-between items-center">
-      <h1 class="text-2xl font-bold">Find Policy</h1>
-      {% if request.user.role.role_type == 'internal_admin' or request.user.role.role_type == 'scheme_manager' %}
-      <button 
-        id="ai-search-button" 
-        class="bg-purple-600 hover:bg-purple-700 text-white px-4 py-2 rounded-lg flex items-center shadow-md"
-        type="button"
-      >
-        <i class="fas fa-robot mr-2"></i> 💬 Use AI Search Assistant
-      </button>
-      {% endif %}
+  <div class="bg-white rounded-lg shadow p-6 space-y-6 text-gray-900">
+    <div class="flex flex-wrap justify-between items-center gap-3">
+      <div>
+        <h1 class="text-2xl font-bold text-gray-900">Find Policy</h1>
+        <p class="text-sm text-gray-500">{{ total_results }} polic{{ total_results|pluralize:"y,ies" }} in your scope</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <a href="{% url 'members:step1_personal' %}" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-medium inline-flex items-center">
+          <i class="fas fa-plus mr-2"></i> New Policy
+        </a>
+        {% if can_use_ai_search %}
+        <button
+          id="ai-search-button"
+          class="bg-purple-600 hover:bg-purple-700 text-white px-4 py-2 rounded-lg text-sm font-medium flex items-center shadow-sm"
+          type="button"
+        >
+          <i class="fas fa-robot mr-2"></i> AI Search
+        </button>
+        {% endif %}
+      </div>
     </div>
 
     <!-- Smart Search Input -->
@@ -62,16 +70,16 @@
             <div class="pl-3 pr-2 text-gray-400">
               <i class="fas fa-search"></i>
             </div>
-            <input 
-              type="text" 
-              id="smart-search" 
-              name="q" 
-              value="{{ q }}" 
-              placeholder="Search by name, ID number, phone, or policy number..." 
+            <input
+              type="text"
+              id="smart-search"
+              name="q"
+              value="{{ q }}"
+              placeholder="Search by name, phone, policy no., membership no., or underwriter policy no..."
               class="w-full py-3 px-2 outline-none text-gray-700"
               autocomplete="off"
             />
-            <button type="submit" class="bg-blue-600 hover:bg-blue-700 text-white px-6 py-3">
+            <button type="submit" class="bg-blue-600 hover:bg-blue-700 text-white px-6 py-3 font-medium">
               Search
             </button>
           </div>
@@ -79,10 +87,13 @@
         </div>
 
         <!-- Advanced Filters Toggle -->
-        <div class="mt-3 flex justify-end">
-          <button 
-            type="button" 
-            id="toggle-filters" 
+        <div class="mt-3 flex flex-wrap justify-between items-center gap-2">
+          <div class="text-xs text-gray-500">
+            Tip: Enter an exact Policy No, Membership No, or Underwriter Policy No to jump straight to the policy.
+          </div>
+          <button
+            type="button"
+            id="toggle-filters"
             class="text-sm text-blue-600 hover:text-blue-800 flex items-center"
           >
             <i class="fas fa-sliders-h mr-1"></i> Advanced Filters
@@ -90,52 +101,159 @@
           </button>
         </div>
 
-        <!-- Advanced Filters (Hidden by Default) -->
-        <div id="advanced-filters" class="advanced-filters mt-3 bg-gray-50 p-4 rounded-lg">
-          <!-- Filter content will be added in the next implementation phase -->
-          <p class="text-gray-500 text-center italic">Advanced filters coming soon...</p>
+        <!-- Advanced Filters -->
+        <div id="advanced-filters" class="advanced-filters {% if status or selected_branch or selected_scheme or selected_payment_method or date_from or date_to %}show{% endif %} mt-3 bg-gray-50 p-4 rounded-lg border border-gray-200">
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div>
+              <label class="block text-xs font-semibold text-gray-600 mb-1">Status</label>
+              <select name="status" class="w-full rounded-md border-gray-300 text-sm">
+                <option value="">All Statuses</option>
+                {% for code, label in status_choices %}
+                  <option value="{{ code }}" {% if status == code %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            {% if branches %}
+            <div>
+              <label class="block text-xs font-semibold text-gray-600 mb-1">Branch</label>
+              <select name="branch" class="w-full rounded-md border-gray-300 text-sm">
+                <option value="">All Branches</option>
+                {% for b in branches %}
+                  <option value="{{ b.id }}" {% if selected_branch == b.id|stringformat:'s' %}selected{% endif %}>{{ b.name }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            {% endif %}
+            {% if schemes %}
+            <div>
+              <label class="block text-xs font-semibold text-gray-600 mb-1">Scheme</label>
+              <select name="scheme" class="w-full rounded-md border-gray-300 text-sm">
+                <option value="">All Schemes</option>
+                {% for s in schemes %}
+                  <option value="{{ s.id }}" {% if selected_scheme == s.id|stringformat:'s' %}selected{% endif %}>{{ s.name }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            {% endif %}
+            <div>
+              <label class="block text-xs font-semibold text-gray-600 mb-1">Payment Method</label>
+              <select name="payment_method" class="w-full rounded-md border-gray-300 text-sm">
+                <option value="">All Methods</option>
+                {% for code, label in payment_methods %}
+                  <option value="{{ code }}" {% if selected_payment_method == code %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+              </select>
+            </div>
+          </div>
+          <div class="mt-3 flex justify-end gap-2">
+            <a href="{% url 'members:find_policy' %}" class="px-3 py-1.5 rounded-md border border-gray-300 bg-white text-xs font-medium text-gray-700 hover:bg-gray-100">Reset</a>
+            <button type="submit" class="px-4 py-1.5 rounded-md bg-blue-600 text-xs font-semibold text-white hover:bg-blue-700">Apply Filters</button>
+          </div>
         </div>
       </form>
     </div>
 
-    <!-- Results will be shown here -->
-    {% if members %}
-      <div class="bg-white rounded-lg overflow-hidden border border-gray-200">
-        <ul class="divide-y divide-gray-200">
-          {% for member in members %}
-            <li class="p-4 hover:bg-gray-50 transition duration-150">
-              <div class="flex justify-between items-center">
-                <div>
-                  <h3 class="text-lg font-medium text-gray-900">{{ member.first_name }} {{ member.last_name }}</h3>
-                  <p class="text-sm text-gray-500">ID: {{ member.id_number|default:"Not provided" }}</p>
+    <!-- Results Table -->
+    {% if policies %}
+      <div class="bg-white rounded-lg overflow-x-auto border border-gray-200">
+        <table class="min-w-full divide-y divide-gray-200 text-sm">
+          <thead class="bg-gray-50 text-xs uppercase text-gray-600">
+            <tr>
+              <th class="px-4 py-3 text-left">Policy / Membership</th>
+              <th class="px-4 py-3 text-left">UW Policy No.</th>
+              <th class="px-4 py-3 text-left">Member</th>
+              <th class="px-4 py-3 text-left">Branch &rarr; Scheme / Plan</th>
+              <th class="px-4 py-3 text-left">Status</th>
+              <th class="px-4 py-3 text-right">Premium</th>
+              <th class="px-4 py-3 text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-gray-100">
+            {% for pol in policies %}
+            <tr class="hover:bg-blue-50/40">
+              <td class="px-4 py-3 font-mono text-xs">
+                <div class="font-semibold text-gray-900">{{ pol.membership_number|default:pol.policy_number }}</div>
+                {% if pol.uw_membership_number %}
+                  <div class="text-gray-500">Ref: {{ pol.uw_membership_number }}</div>
+                {% endif %}
+              </td>
+              <td class="px-4 py-3 font-mono text-xs">
+                {% if pol.underwriter_policy_number %}
+                  <span class="inline-flex items-center rounded bg-indigo-50 px-2 py-0.5 font-semibold text-indigo-700 ring-1 ring-inset ring-indigo-200">{{ pol.underwriter_policy_number }}</span>
+                {% else %}
+                  <span class="text-gray-400">&mdash;</span>
+                {% endif %}
+              </td>
+              <td class="px-4 py-3">
+                <div class="font-medium text-gray-900">{{ pol.member.full_name }}</div>
+                <div class="text-xs text-gray-500">{{ pol.member.phone_number|default:'-' }}</div>
+              </td>
+              <td class="px-4 py-3 text-xs">
+                <div class="font-medium text-gray-800">{{ pol.scheme.name|default:'-' }}</div>
+                <div class="text-gray-500">
+                  {% if pol.scheme and pol.scheme.branch %}{{ pol.scheme.branch.name }} &middot; {% endif %}
+                  {{ pol.plan.name|default:'No plan' }}
                 </div>
-                <a href="{% url 'members:policy_detail' member.policies.first.id %}" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-md text-sm">
-                  View Profile
+              </td>
+              <td class="px-4 py-3">
+                <span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold
+                  {% if pol.status == 'active' %}bg-emerald-100 text-emerald-800
+                  {% elif pol.status == 'waiting' %}bg-sky-100 text-sky-800
+                  {% elif pol.status == 'grace' %}bg-amber-100 text-amber-800
+                  {% elif pol.status == 'lapsed' %}bg-orange-100 text-orange-800
+                  {% elif pol.status == 'cancelled' %}bg-rose-100 text-rose-800
+                  {% else %}bg-gray-100 text-gray-800{% endif %}">
+                  {{ pol.get_status_display }}
+                </span>
+              </td>
+              <td class="px-4 py-3 text-right font-semibold text-gray-900">
+                R{{ pol.premium_amount|default:pol.plan.premium|floatformat:2 }}
+              </td>
+              <td class="px-4 py-3 text-right whitespace-nowrap space-x-2">
+                <a href="{% url 'members:policy_detail' pol.id %}" class="inline-flex items-center rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700">
+                  Open
                 </a>
-              </div>
-            </li>
-          {% endfor %}
-        </ul>
+                <a href="{% url 'members:policy_detail' pol.id %}?tab=policy" class="inline-flex items-center rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50">
+                  Service
+                </a>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
       </div>
-    {% elif q %}
-      <div class="text-center py-8">
-        <i class="fas fa-search text-4xl text-gray-300 mb-2"></i>
-        <p class="text-gray-500">No results found for "{{ q }}". Try adjusting your search criteria.</p>
+
+      {% if is_paginated %}
+      <div class="flex items-center justify-between pt-3 text-sm text-gray-600">
+        <div>Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</div>
+        <div class="space-x-2">
+          {% if page_obj.has_previous %}
+            <a href="?q={{ q|urlencode }}&status={{ status }}&branch={{ selected_branch }}&scheme={{ selected_scheme }}&payment_method={{ selected_payment_method }}&page={{ page_obj.previous_page_number }}" class="rounded border px-3 py-1 hover:bg-gray-50">Previous</a>
+          {% endif %}
+          {% if page_obj.has_next %}
+            <a href="?q={{ q|urlencode }}&status={{ status }}&branch={{ selected_branch }}&scheme={{ selected_scheme }}&payment_method={{ selected_payment_method }}&page={{ page_obj.next_page_number }}" class="rounded border px-3 py-1 hover:bg-gray-50">Next</a>
+          {% endif %}
+        </div>
       </div>
+      {% endif %}
     {% else %}
-      <div class="text-center py-8">
+      <div class="text-center py-10">
         <i class="fas fa-search text-4xl text-gray-300 mb-2"></i>
-        <p class="text-gray-500">Enter a search term to find policies.</p>
+        <p class="text-gray-500">
+          {% if q or status or selected_branch or selected_scheme %}
+            No policies matched your current search or filter criteria.
+          {% else %}
+            No policies found in your scope yet. Create or import policies to get started.
+          {% endif %}
+        </p>
       </div>
     {% endif %}
   </div>
 </div>
-{% endblock %}
 
 <!-- AI Search Assistant Modal -->
 <div id="ai-search-modal" class="fixed inset-0 bg-gray-600 bg-opacity-50 flex items-center justify-center z-50 hidden">
-  <div class="bg-white rounded-lg shadow-xl max-w-2xl w-full mx-4 overflow-hidden">
-    <!-- Modal Header -->
+  <div class="bg-white rounded-lg shadow-xl max-w-2xl w-full mx-4 overflow-hidden text-gray-900">
     <div class="bg-purple-600 text-white px-6 py-4 flex justify-between items-center">
       <h3 class="text-xl font-semibold flex items-center">
         <i class="fas fa-robot mr-2"></i> AI Search Assistant
@@ -144,12 +262,8 @@
         <i class="fas fa-times"></i>
       </button>
     </div>
-    
-    <!-- Modal Body -->
     <div class="p-6">
-      <p class="mb-4 text-gray-600">
-        Ask in plain English what you're looking for. For example:
-      </p>
+      <p class="mb-4 text-gray-600">Ask in plain English what you're looking for. For example:</p>
       <div class="bg-gray-50 p-3 rounded-lg mb-4 text-sm">
         <ul class="space-y-2">
           <li><i class="fas fa-quote-left text-gray-400 mr-1"></i> Find all members with EasyPay payments who joined this year</li>
@@ -157,49 +271,28 @@
           <li><i class="fas fa-quote-left text-gray-400 mr-1"></i> Give me all lapsed clients under Greytown branch</li>
         </ul>
       </div>
-      
       <form id="ai-search-form" class="space-y-4">
         <div>
           <label for="ai-query" class="block text-sm font-medium text-gray-700 mb-1">Your search query:</label>
-          <textarea 
-            id="ai-query" 
-            name="query" 
-            rows="3" 
-            class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-purple-500 focus:border-purple-500"
-            placeholder="Describe what you're looking for..."
-          ></textarea>
+          <textarea id="ai-query" name="query" rows="3" class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-purple-500 focus:border-purple-500" placeholder="Describe what you're looking for..."></textarea>
         </div>
-        
         <div id="ai-search-error" class="text-red-600 text-sm hidden"></div>
-        
         <div id="ai-search-filters" class="bg-blue-50 p-3 rounded-lg text-sm hidden">
           <p class="font-medium text-blue-800 mb-2">Filters applied:</p>
           <p id="ai-filter-description" class="text-blue-700"></p>
         </div>
-        
         <div class="flex justify-end space-x-3">
-          <button 
-            type="button" 
-            id="cancel-ai-search" 
-            class="px-4 py-2 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-purple-500"
-          >
-            Cancel
-          </button>
-          <button 
-            type="submit" 
-            id="submit-ai-search" 
-            class="px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-purple-600 hover:bg-purple-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-purple-500 flex items-center"
-          >
+          <button type="button" id="cancel-ai-search" class="px-4 py-2 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 bg-white hover:bg-gray-50">Cancel</button>
+          <button type="submit" id="submit-ai-search" class="px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-purple-600 hover:bg-purple-700 flex items-center">
             <span id="ai-search-button-text">Search</span>
-            <span id="ai-search-spinner" class="ml-2 hidden">
-              <i class="fas fa-spinner fa-spin"></i>
-            </span>
+            <span id="ai-search-spinner" class="ml-2 hidden"><i class="fas fa-spinner fa-spin"></i></span>
           </button>
         </div>
       </form>
     </div>
   </div>
 </div>
+{% endblock %}
 
 {% block extra_js %}
 <script>
@@ -207,8 +300,6 @@
     const searchInput = document.getElementById('smart-search');
     const suggestionsContainer = document.getElementById('search-suggestions');
     const toggleFiltersBtn = document.getElementById('toggle-filters');
-    
-    // AI Search Assistant Elements
     const aiSearchButton = document.getElementById('ai-search-button');
     const aiSearchModal = document.getElementById('ai-search-modal');
     const closeAiModalButton = document.getElementById('close-ai-modal');
@@ -222,135 +313,97 @@
     const aiSearchSpinner = document.getElementById('ai-search-spinner');
     const advancedFilters = document.getElementById('advanced-filters');
     const filterChevron = document.getElementById('filter-chevron');
-    
-    // Toggle advanced filters
-    toggleFiltersBtn.addEventListener('click', function() {
-      advancedFilters.classList.toggle('show');
-      filterChevron.classList.toggle('transform');
-      filterChevron.classList.toggle('rotate-180');
-    });
-    
-    // AJAX search suggestions
+
+    if (toggleFiltersBtn && advancedFilters) {
+      toggleFiltersBtn.addEventListener('click', function() {
+        advancedFilters.classList.toggle('show');
+        if (filterChevron) {
+          filterChevron.classList.toggle('transform');
+          filterChevron.classList.toggle('rotate-180');
+        }
+      });
+    }
+
     let debounceTimer;
-    
-    searchInput.addEventListener('input', function() {
-      clearTimeout(debounceTimer);
-      const query = this.value.trim();
-      
-      if (query.length < 2) {
-        suggestionsContainer.classList.add('hidden');
-        return;
-      }
-      
-      debounceTimer = setTimeout(() => {
-        fetch(`/members/api/search-suggestions/?q=${encodeURIComponent(query)}`)
-          .then(response => response.json())
-          .then(data => {
-            if (data.suggestions && data.suggestions.length > 0) {
-              renderSuggestions(data.suggestions, query);
-              suggestionsContainer.classList.remove('hidden');
-              
-              // Check for exact match and redirect if found
-              if (data.exact_match) {
-                window.location.href = data.redirect_url;
+    if (searchInput && suggestionsContainer) {
+      searchInput.addEventListener('input', function() {
+        clearTimeout(debounceTimer);
+        const query = this.value.trim();
+        if (query.length < 2) {
+          suggestionsContainer.classList.add('hidden');
+          return;
+        }
+        debounceTimer = setTimeout(() => {
+          fetch(`/members/api/search-suggestions/?q=${encodeURIComponent(query)}`)
+            .then(response => response.json())
+            .then(data => {
+              if (data.suggestions && data.suggestions.length > 0) {
+                renderSuggestions(data.suggestions, query);
+                suggestionsContainer.classList.remove('hidden');
+              } else {
+                suggestionsContainer.classList.add('hidden');
               }
-            } else {
-              suggestionsContainer.classList.add('hidden');
-            }
-          })
-          .catch(error => {
-            console.error('Error fetching suggestions:', error);
-            suggestionsContainer.classList.add('hidden');
-          });
-      }, 300);
-    });
-    
-    // Close suggestions when clicking outside
-    document.addEventListener('click', function(e) {
-      if (e.target !== searchInput && e.target !== suggestionsContainer) {
-        suggestionsContainer.classList.add('hidden');
-      }
-    });
-    
-    // AI Search Assistant Modal Handlers
-    if (aiSearchButton) {
-      // Open modal
+            })
+            .catch(() => suggestionsContainer.classList.add('hidden'));
+        }, 300);
+      });
+
+      document.addEventListener('click', function(e) {
+        if (e.target !== searchInput && e.target !== suggestionsContainer) {
+          suggestionsContainer.classList.add('hidden');
+        }
+      });
+    }
+
+    if (aiSearchButton && aiSearchModal) {
       aiSearchButton.addEventListener('click', function() {
         aiSearchModal.classList.remove('hidden');
         aiQueryInput.focus();
-        // Reset form
         aiSearchForm.reset();
         aiSearchError.classList.add('hidden');
         aiSearchFilters.classList.add('hidden');
       });
-      
-      // Close modal
-      closeAiModalButton.addEventListener('click', function() {
-        aiSearchModal.classList.add('hidden');
-      });
-      
-      // Cancel button
-      cancelAiSearchButton.addEventListener('click', function() {
-        aiSearchModal.classList.add('hidden');
-      });
-      
-      // Handle form submission
+      closeAiModalButton.addEventListener('click', () => aiSearchModal.classList.add('hidden'));
+      cancelAiSearchButton.addEventListener('click', () => aiSearchModal.classList.add('hidden'));
       aiSearchForm.addEventListener('submit', function(e) {
         e.preventDefault();
-        
-        // Get the query
         const query = aiQueryInput.value.trim();
         if (!query) {
           aiSearchError.textContent = 'Please enter a search query.';
           aiSearchError.classList.remove('hidden');
           return;
         }
-        
-        // Show loading state
         aiSearchButtonText.textContent = 'Processing...';
         aiSearchSpinner.classList.remove('hidden');
         aiSearchError.classList.add('hidden');
-        
-        // Send the query to the AI Search Assistant
         fetch('{% url "members:ai_search_assistant" %}', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/x-www-form-urlencoded',
             'X-CSRFToken': '{{ csrf_token }}'
           },
-          body: new URLSearchParams({
-            'query': query
-          })
+          body: new URLSearchParams({ 'query': query })
         })
-        .then(response => response.json())
+        .then(r => r.json())
         .then(data => {
-          // Reset loading state
           aiSearchButtonText.textContent = 'Search';
           aiSearchSpinner.classList.add('hidden');
-          
           if (data.success) {
-            // Show the filters
             aiFilterDescription.textContent = data.filter_description;
             aiSearchFilters.classList.remove('hidden');
-            
-            // Build the search URL with the filters
             const searchParams = new URLSearchParams();
             for (const [key, value] of Object.entries(data.filters)) {
               searchParams.append(key, value);
             }
-            
-            // Redirect to the search results
             setTimeout(() => {
               window.location.href = '{% url "members:find_policy" %}?' + searchParams.toString();
-            }, 1500); // Short delay to show the filters
+            }, 1200);
           } else {
-            // Show error
             aiSearchError.textContent = data.error || 'An error occurred. Please try again.';
             aiSearchError.classList.remove('hidden');
           }
         })
-        .catch(error => {
-          console.error('Error:', error);
+        .catch(() => {
           aiSearchButtonText.textContent = 'Search';
           aiSearchSpinner.classList.add('hidden');
           aiSearchError.textContent = 'An error occurred. Please try again.';
@@ -358,16 +411,12 @@
         });
       });
     }
-    
-    // Render suggestions with highlighting
+
     function renderSuggestions(suggestions, query) {
       suggestionsContainer.innerHTML = '';
-      
       suggestions.forEach(suggestion => {
         const item = document.createElement('div');
         item.className = 'suggestion-item';
-        
-        // Highlight matching text
         const displayText = highlightMatch(suggestion.text, query);
         item.innerHTML = `
           <div class="flex justify-between items-center">
@@ -378,7 +427,6 @@
             <div class="text-xs text-gray-400">${suggestion.extra || ''}</div>
           </div>
         `;
-        
         item.addEventListener('click', function() {
           if (suggestion.redirect_url) {
             window.location.href = suggestion.redirect_url;
@@ -388,18 +436,15 @@
             document.getElementById('search-form').submit();
           }
         });
-        
         suggestionsContainer.appendChild(item);
       });
     }
-    
-    // Highlight matching text
+
     function highlightMatch(text, query) {
       const regex = new RegExp(`(${escapeRegExp(query)})`, 'gi');
       return text.replace(regex, '<span class="highlight">$1</span>');
     }
-    
-    // Escape special regex characters
+
     function escapeRegExp(string) {
       return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     }

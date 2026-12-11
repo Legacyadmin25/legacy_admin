@@ -2,6 +2,7 @@ from datetime import date, datetime
 from decimal import Decimal
 import io
 import csv
+import json
 import os
 from pathlib import Path
 from urllib.parse import urlencode
@@ -27,7 +28,9 @@ from weasyprint import HTML
 from config.permissions import (
     can_view_all_members_report,
     can_view_amendments_report,
+    can_view_bordereau_report,
     can_view_payment_allocation_report,
+    can_view_reconciliation_report,
     filter_by_user_scope,
     get_user_branches,
     get_user_schemes,
@@ -35,10 +38,18 @@ from config.permissions import (
 )
 from branches.models import Branch
 from members.models import Policy
-from schemes.models import Scheme
+from schemes.models import Plan, Scheme
 from import_data.models import PolicyAmendmentRowLog
 from audit.models import AuditLog
 from settings_app.models import Agent
+from reports.services import (
+    build_insurer_bordereau_rows,
+    build_profit_and_potential_summary,
+    calculate_age,
+    get_plan_rate_breakdown,
+    resolve_dependent_tier,
+    validate_insured_life,
+)
 
 
 def parse_month_param(value):
@@ -56,15 +67,19 @@ def payment_allocation_model():
     return apps.get_model('payments', 'PaymentAllocation')
 
 
-def apply_policy_filters(queryset, filter_scheme, filter_status):
+def apply_policy_filters(queryset, filter_scheme, filter_status, filter_underwriter=''):
     if filter_scheme:
         queryset = queryset.filter(scheme_id=filter_scheme)
+    if filter_underwriter:
+        queryset = queryset.filter(plan__underwriter__iexact=filter_underwriter)
 
     today = timezone.now().date()
     if filter_status == 'active':
-        queryset = queryset.filter(cover_date__gte=today)
+        queryset = queryset.filter(Q(cover_date__gte=today) | Q(cover_date__isnull=True, status='active')).exclude(status__in=['lapsed', 'cancelled'])
     elif filter_status == 'lapsed':
-        queryset = queryset.filter(cover_date__lt=today)
+        queryset = queryset.filter(Q(cover_date__lt=today) | Q(status='lapsed'))
+    elif filter_status in ('waiting', 'grace', 'cancelled', 'claimed'):
+        queryset = queryset.filter(status=filter_status)
 
     return queryset
 
@@ -456,6 +471,12 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
         row_idx += 1
 
         for dep in policy.dependents.all():
+            dep_age = calculate_age(dep.date_of_birth)
+            dep_tier = resolve_dependent_tier(plan, dep.relationship, dep_age)
+            dep_retail = float(dep_tier['retail_premium']) if dep_tier else retail_rate
+            dep_cover = float(dep_tier['cover_amount']) if dep_tier else cover_amount
+            dep_uw_prem = float(dep_tier['uw_premium']) if dep_tier else gross_uw_premium
+            dep_uw_cov = float(dep_tier['uw_cover']) if dep_tier else uw_cover
             dep_row = [
                 scheme_label,
                 branch_label,
@@ -479,10 +500,10 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
                 plan_name,
                 plan_code,
                 product_type,
-                retail_rate,
-                cover_amount,
-                gross_uw_premium,
-                uw_cover,
+                dep_retail,
+                dep_cover,
+                dep_uw_prem,
+                dep_uw_cov,
                 payment_method,
                 beneficiary_names,
                 beneficiary_surnames,
@@ -503,7 +524,205 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
         worksheet.column_dimensions[col_letter].width = min(max_length + 2, 32)
 
     worksheet.freeze_panes = 'A6'
+
+    # Sheet 2: Plan Rates, Fee Distribution & Data Quality (Col Y Validation)
+    ws_dq = workbook.create_sheet(title='Plan Rates & Data Quality')
+    dq_headers = [
+        'Scheme', 'Policy Number', 'Base Policy', 'Policy Status', 'Relationship',
+        'Full Names', 'Surname', 'Age', 'Underwriter', 'Plan', 'Waiting (m)', 'Lapse (m)',
+        'Retail Rate', 'Wholesale Rate', 'UW Premium', 'Legacy Guard Portion', 'Net Margin %',
+        'Admin Fee', 'Scheme Fee', 'Branch Fee', 'Manager Fee', 'Agent Comm.',
+        'Validation Status', 'Notes',
+    ]
+    for col_idx, h in enumerate(dq_headers, start=1):
+        c = ws_dq.cell(row=1, column=col_idx, value=h)
+        c.fill = header_fill
+        c.font = header_font
+
+    dq_row_idx = 2
+    for policy in policies:
+        member = policy.member
+        plan = policy.plan
+        rates = get_plan_rate_breakdown(plan, policy)
+        main_age = calculate_age(member.date_of_birth) if member else None
+        dq_status, dq_notes = validate_insured_life(
+            relationship='Main member',
+            first_name=member.first_name if member else '',
+            last_name=member.last_name if member else '',
+            id_number=member.id_number if member else '',
+            passport_number=member.passport_number if member else '',
+            dob=member.date_of_birth if member else None,
+            plan_name=plan.name if plan else '',
+        )
+        main_dq = [
+            policy.scheme.name if policy.scheme else '',
+            policy.effective_policy_number,
+            policy.base_policy_number or policy.effective_policy_number,
+            policy.get_status_display(),
+            'Main member',
+            member.first_name if member else '',
+            member.last_name if member else '',
+            main_age if main_age is not None else '',
+            rates['underwriter'],
+            plan.name if plan else '',
+            rates['waiting_period'],
+            rates['lapse_period'],
+            float(rates['retail_premium']),
+            float(rates['wholesale_amount']),
+            float(rates['underwriter_premium']),
+            float(rates['legacy_guard_portion']),
+            float(rates['net_margin_pct']),
+            float(rates['admin_fee']),
+            float(rates['scheme_fee']),
+            float(rates['branch_fee']),
+            float(rates['manager_fee']),
+            float(rates['agent_commission']),
+            dq_status,
+            dq_notes,
+        ]
+        for col_idx, val in enumerate(main_dq, start=1):
+            ws_dq.cell(row=dq_row_idx, column=col_idx, value=_excel_safe(val))
+        dq_row_idx += 1
+
+        for dep in policy.dependents.all():
+            dep_age = calculate_age(dep.date_of_birth)
+            dep_tier = resolve_dependent_tier(plan, dep.relationship, dep_age)
+            dep_dq_status, dep_dq_notes = validate_insured_life(
+                relationship=dep.relationship,
+                first_name=dep.first_name,
+                last_name=dep.last_name,
+                id_number=dep.id_number,
+                dob=dep.date_of_birth,
+                plan_name=plan.name if plan else '',
+            )
+            dep_dq = [
+                policy.scheme.name if policy.scheme else '',
+                policy.effective_policy_number,
+                policy.base_policy_number or policy.effective_policy_number,
+                policy.get_status_display(),
+                dep.relationship,
+                dep.first_name,
+                dep.last_name,
+                dep_age if dep_age is not None else '',
+                rates['underwriter'],
+                plan.name if plan else '',
+                rates['waiting_period'],
+                rates['lapse_period'],
+                float(dep_tier['retail_premium']) if dep_tier else 0.0,
+                0.0,
+                float(dep_tier['uw_premium']) if dep_tier else 0.0,
+                0.0,
+                0.0,
+                0.0, 0.0, 0.0, 0.0, 0.0,
+                dep_dq_status,
+                dep_dq_notes,
+            ]
+            for col_idx, val in enumerate(dep_dq, start=1):
+                ws_dq.cell(row=dq_row_idx, column=col_idx, value=_excel_safe(val))
+            dq_row_idx += 1
+
+    ws_dq.freeze_panes = 'A2'
     return workbook
+
+
+def build_lggs_schedule_workbook(policies):
+    """
+    Build the 25-column LGGS Master Policy Schedule Excel workbook
+    (Scheme Name -> Underwriter Cover -> Underwriter Premium -> Notes validation).
+    """
+    headers = [
+        'Scheme Name', 'Member Branch', 'Policy Number', 'Inception Date', 'Start Date',
+        'Cover Date', 'Relationship Type', 'Surname', 'Full Names', 'Date Of Birth',
+        'ID Number', 'Passport', 'Age', 'Gender', 'Address 1', 'Address 2', 'Address 3',
+        'Address 4', 'Area Code', 'Policy Status', 'Cellphone', 'Plan Name',
+        'Underwriter Cover', 'Underwriter Premium', 'Notes',
+    ]
+    rows = []
+    for policy in policies:
+        member = policy.member
+        plan = policy.plan
+        scheme = policy.scheme
+        rates = get_plan_rate_breakdown(plan, policy)
+        main_age = calculate_age(member.date_of_birth) if member else ''
+        _, dq_notes = validate_insured_life(
+            relationship='Main member',
+            first_name=member.first_name if member else '',
+            last_name=member.last_name if member else '',
+            id_number=member.id_number if member else '',
+            passport_number=member.passport_number if member else '',
+            dob=member.date_of_birth if member else None,
+            plan_name=plan.name if plan else '',
+        )
+        province_val = ''
+        if scheme and scheme.province:
+            province_val = scheme.province
+        elif scheme and scheme.branch_id and scheme.branch.province:
+            province_val = scheme.branch.province
+
+        rows.append([
+            scheme.name if scheme else '',
+            policy.member_branch or (scheme.branch.name if scheme and scheme.branch_id else ''),
+            policy.effective_policy_number,
+            policy.inception_date.isoformat() if policy.inception_date else '',
+            policy.start_date.isoformat() if policy.start_date else '',
+            policy.cover_date.isoformat() if policy.cover_date else '',
+            'Main member',
+            member.last_name if member else '',
+            member.first_name if member else '',
+            member.date_of_birth.isoformat() if member and member.date_of_birth else '',
+            (member.id_number or '') if member else '',
+            (member.passport_number or '') if member else '',
+            main_age if main_age is not None else '',
+            (member.gender or '') if member else '',
+            (member.physical_address_line_1 or '') if member else '',
+            (member.physical_address_line_2 or '') if member else '',
+            (member.physical_address_city or '') if member else '',
+            province_val,
+            (member.physical_address_postal_code or '') if member else '',
+            policy.get_status_display(),
+            (member.phone_number or '') if member else '',
+            plan.name if plan else '',
+            float(rates['underwriter_cover']),
+            float(rates['underwriter_premium']),
+            dq_notes,
+        ])
+
+        for dep in policy.dependents.all():
+            dep_age = calculate_age(dep.date_of_birth)
+            dep_tier = resolve_dependent_tier(plan, dep.relationship, dep_age)
+            _, dep_notes = validate_insured_life(
+                relationship=dep.relationship,
+                first_name=dep.first_name,
+                last_name=dep.last_name,
+                id_number=dep.id_number,
+                dob=dep.date_of_birth,
+                plan_name=plan.name if plan else '',
+            )
+            rows.append([
+                scheme.name if scheme else '',
+                policy.member_branch or (scheme.branch.name if scheme and scheme.branch_id else ''),
+                policy.effective_policy_number,
+                policy.inception_date.isoformat() if policy.inception_date else '',
+                policy.start_date.isoformat() if policy.start_date else '',
+                policy.cover_date.isoformat() if policy.cover_date else '',
+                dep.relationship,
+                dep.last_name,
+                dep.first_name,
+                dep.date_of_birth.isoformat() if dep.date_of_birth else '',
+                dep.id_number or '',
+                '',
+                dep_age if dep_age is not None else '',
+                dep.gender or '',
+                '', '', '', '', '',
+                policy.get_status_display(),
+                '',
+                plan.name if plan else '',
+                float(dep_tier['uw_cover']) if dep_tier else float(rates['underwriter_cover']),
+                float(dep_tier['uw_premium']) if dep_tier else 0.0,
+                dep_notes,
+            ])
+
+    return build_report_workbook('LGGS Master Policy Schedule', headers, rows)
 
 
 def export_payment_allocation_report(allocations, cover_month, report_version):
@@ -596,15 +815,17 @@ def build_payment_allocation_dataset(allocations, cover_month, report_version):
         ]
     else:
         headers = [
-            'Paid Date', 'Cover Month', 'Scheme', 'Policy Number', 'Client Name', 'Product', 'Payment Method',
+            'Paid Date', 'Cover Month', 'Scheme', 'Underwriter', 'Policy Number', 'Client Name', 'Product', 'Payment Method',
             'Allocated Amount', 'Retail Rate', 'Underwriter Premium', 'Admin Fee', 'Scheme Fee', 'Branch Fee',
-            'Manager Fee', 'Cash Payout', 'Loyalty Programme', 'Other Fees', 'Agent Commission', 'Agent Name', 'Agent Code'
+            'Manager Fee', 'Cash Payout', 'Loyalty Programme', 'Service Fee', 'Other Fees',
+            'Wholesale Total', 'Legacy Guard Portion', 'Net Margin %', 'Agent Commission', 'Agent Name', 'Agent Code'
         ]
         rows = [
             [
                 allocation.payment.date.isoformat(),
                 allocation.coverage_month.strftime('%Y-%m'),
                 allocation.scheme.name if allocation.scheme else '',
+                allocation.underwriter_name or (allocation.plan.underwriter if allocation.plan else ''),
                 allocation.policy.policy_number,
                 f"{allocation.member.first_name} {allocation.member.last_name}",
                 allocation.product_name or (allocation.plan.name if allocation.plan else ''),
@@ -618,7 +839,11 @@ def build_payment_allocation_dataset(allocations, cover_month, report_version):
                 float(allocation.manager_fee),
                 float(allocation.cash_payout),
                 float(allocation.loyalty_programme),
+                float(allocation.service_fee),
                 float(allocation.other_fees),
+                float(allocation.wholesale_amount),
+                float(allocation.legacy_guard_portion),
+                float(allocation.net_margin_pct),
                 float(allocation.agent_commission),
                 allocation.agent_name,
                 allocation.agent_code,
@@ -758,6 +983,22 @@ def require_amendments_access(user):
         raise PermissionDenied('You do not have access to the amendments report.')
 
 
+def require_bordereau_access(user):
+    if not can_view_bordereau_report(user):
+        raise PermissionDenied('You do not have access to the insurer bordereau report.')
+
+
+def require_reconciliation_access(user):
+    if not can_view_reconciliation_report(user):
+        raise PermissionDenied('You do not have access to the profit & reconciliation summary.')
+
+
+def get_available_underwriters(user):
+    plans_qs = filter_by_user_scope(Plan.objects.all(), user, Plan)
+    names = sorted({(name or '').strip() for name in plans_qs.values_list('underwriter', flat=True) if (name or '').strip()})
+    return names
+
+
 def get_available_report_options(user):
     options = []
 
@@ -765,19 +1006,31 @@ def get_available_report_options(user):
         options.append({
             'key': 'all_members',
             'label': 'All Members Report',
-            'description': 'Grouped member and policy listing by scheme.',
+            'description': 'Grouped member and policy schedule with plan rates, tier cover, and data-quality validation.',
         })
     if can_view_payment_allocation_report(user, 'admin'):
         options.append({
             'key': 'payment_admin',
             'label': 'Payment Report: Admin',
-            'description': 'Administrator and branch payment allocation cash-up.',
+            'description': 'Administrator and branch payment allocation cash-up with full fee & margin breakdown.',
         })
     if can_view_payment_allocation_report(user, 'scheme'):
         options.append({
             'key': 'payment_scheme',
             'label': 'Payment Report: Scheme',
             'description': 'Scheme-facing payment allocation summary.',
+        })
+    if can_view_bordereau_report(user):
+        options.append({
+            'key': 'insurer_bordereau',
+            'label': 'Insurer Bordereau',
+            'description': 'Monthly insurer-facing paid-policy bordereau with automatic sub-policy expansion and underwriter payable summary.',
+        })
+    if can_view_reconciliation_report(user):
+        options.append({
+            'key': 'reconciliation_summary',
+            'label': 'Profit & Reconciliation Summary',
+            'description': 'Executive KPIs, scheme-by-scheme paid vs. potential premiums, net margin %, and unmatched policy checks.',
         })
     if can_view_amendments_report(user):
         options.append({
@@ -795,6 +1048,7 @@ def build_report_redirect(report_key, request):
             'branch': request.GET.get('branch', '').strip(),
             'scheme': request.GET.get('scheme', '').strip(),
             'agent': request.GET.get('agent', '').strip(),
+            'underwriter': request.GET.get('underwriter', '').strip(),
             'status': request.GET.get('status', '').strip(),
             'search': request.GET.get('search', '').strip(),
         }
@@ -804,6 +1058,7 @@ def build_report_redirect(report_key, request):
             'branch': request.GET.get('branch', '').strip(),
             'scheme': request.GET.get('scheme', '').strip(),
             'agent': request.GET.get('agent', '').strip(),
+            'underwriter': request.GET.get('underwriter', '').strip(),
             'search': request.GET.get('search', '').strip(),
             'cover_month': request.GET.get('cover_month', '').strip(),
             'version': 'admin',
@@ -819,6 +1074,23 @@ def build_report_redirect(report_key, request):
             'version': 'scheme',
         }
         base_url = reverse('reports:payment_allocation_report')
+    elif report_key == 'insurer_bordereau':
+        params = {
+            'branch': request.GET.get('branch', '').strip(),
+            'scheme': request.GET.get('scheme', '').strip(),
+            'underwriter': request.GET.get('underwriter', '').strip(),
+            'search': request.GET.get('search', '').strip(),
+            'cover_month': request.GET.get('cover_month', '').strip(),
+        }
+        base_url = reverse('reports:insurer_bordereau_report')
+    elif report_key == 'reconciliation_summary':
+        params = {
+            'branch': request.GET.get('branch', '').strip(),
+            'scheme': request.GET.get('scheme', '').strip(),
+            'underwriter': request.GET.get('underwriter', '').strip(),
+            'cover_month': request.GET.get('cover_month', '').strip(),
+        }
+        base_url = reverse('reports:reconciliation_summary_report')
     elif report_key == 'amendments':
         params = {
             'branch': request.GET.get('branch', '').strip(),
@@ -850,10 +1122,13 @@ def all_members_report(request):
     schemes = filter_by_user_scope(Scheme.objects.select_related('branch').order_by('name'), request.user, Scheme)
     branches = get_user_branches(request.user).order_by('name')
     agents = filter_by_user_scope(Agent.objects.select_related('scheme').order_by('full_name'), request.user, Agent)
+    underwriters = get_available_underwriters(request.user)
     filter_scheme = request.GET.get('scheme', '').strip()
     filter_branch = request.GET.get('branch', '').strip()
     filter_agent = request.GET.get('agent', '').strip()
+    filter_underwriter = request.GET.get('underwriter', '').strip()
     filter_status = request.GET.get('status', '').strip()
+    filter_dq = request.GET.get('dq', '').strip()
     search_term = request.GET.get('search', '').strip()
     date_from = request.GET.get('date_from', '').strip()
     date_to = request.GET.get('date_to', '').strip()
@@ -864,7 +1139,7 @@ def all_members_report(request):
     policies = filter_by_user_scope(
         Policy.objects.select_related(
             'member', 'scheme', 'scheme__branch', 'plan', 'underwritten_by'
-        ).prefetch_related('dependents', 'beneficiaries').annotate(
+        ).prefetch_related('dependents', 'beneficiaries', 'plan__tiers', 'plan__plan_tiers').annotate(
             dependents_count=Count('dependents', distinct=True),
             beneficiaries_count=Count('beneficiaries', distinct=True),
         ),
@@ -895,7 +1170,9 @@ def all_members_report(request):
             | Q(unique_policy_number__icontains=search_term)
             | Q(membership_number__icontains=search_term)
         )
-    policies = apply_policy_filters(policies, filter_scheme, filter_status).order_by('scheme__name', 'member__last_name', 'member__first_name')
+    policies = apply_policy_filters(policies, filter_scheme, filter_status, filter_underwriter).order_by(
+        'scheme__name', 'member__last_name', 'member__first_name'
+    )
 
     export_format = request.GET.get('export')
     if export_format:
@@ -908,17 +1185,68 @@ def all_members_report(request):
                 date_to=date_to or None,
             )
             return workbook_response(workbook, 'all-members-report.xlsx')
+        if export_format == 'lggs_excel':
+            workbook = build_lggs_schedule_workbook(policies)
+            return workbook_response(workbook, 'lggs-master-policy-schedule.xlsx')
         title, headers, rows = build_all_members_dataset(policies)
         if export_format == 'csv':
             return csv_response(headers, rows, 'all-members-report.csv')
         if export_format == 'pdf':
             return pdf_response(title, headers, rows, 'all-members-report.pdf')
 
+    # Attach Plan Creator rate breakdowns and Col-Y data-quality status to each policy
+    policy_list = list(policies)
+    zero = Decimal('0.00')
+    book_summary = {
+        'total_policies': 0,
+        'total_lives': 0,
+        'potential_retail': zero,
+        'potential_wholesale': zero,
+        'potential_uw': zero,
+        'potential_lg_portion': zero,
+        'dq_ok': 0,
+        'dq_issues': 0,
+    }
+    filtered_policies = []
+    for p in policy_list:
+        p.rate_info = get_plan_rate_breakdown(p.plan, p)
+        p.member_age = calculate_age(p.member.date_of_birth) if p.member_id else None
+        dq_status, dq_notes = validate_insured_life(
+            relationship='Main member',
+            first_name=p.member.first_name if p.member_id else '',
+            last_name=p.member.last_name if p.member_id else '',
+            id_number=p.member.id_number if p.member_id else '',
+            passport_number=p.member.passport_number if p.member_id else '',
+            dob=p.member.date_of_birth if p.member_id else None,
+            plan_name=p.plan.name if p.plan_id else '',
+        )
+        p.dq_status = dq_status
+        p.dq_notes = dq_notes
+
+        if filter_dq == 'ok' and dq_status != 'OK':
+            continue
+        if filter_dq == 'issues' and dq_status == 'OK':
+            continue
+
+        filtered_policies.append(p)
+        book_summary['total_policies'] += 1
+        book_summary['total_lives'] += 1 + int(getattr(p, 'dependents_count', 0) or 0)
+        book_summary['potential_retail'] += p.rate_info['retail_premium']
+        book_summary['potential_wholesale'] += p.rate_info['wholesale_amount']
+        book_summary['potential_uw'] += p.rate_info['underwriter_premium']
+        book_summary['potential_lg_portion'] += p.rate_info['legacy_guard_portion']
+        if dq_status == 'OK':
+            book_summary['dq_ok'] += 1
+        else:
+            book_summary['dq_issues'] += 1
+
     return render(request, 'reports/all_members_report.html', {
         'branches': branches,
         'agents': agents,
+        'underwriters': underwriters,
         'schemes': schemes,
-        'policies': policies,
+        'policies': filtered_policies,
+        'book_summary': book_summary,
         'selected_scheme': selected_scheme,
         'selected_branch': selected_branch,
         'date_from': date_from,
@@ -927,6 +1255,7 @@ def all_members_report(request):
             'branch': filter_branch,
             'scheme': filter_scheme,
             'agent': filter_agent,
+            'underwriter': filter_underwriter,
             'status': filter_status,
             'search': search_term,
             'date_from': date_from,
@@ -934,8 +1263,10 @@ def all_members_report(request):
         }),
         'filter_branch': filter_branch,
         'filter_agent': filter_agent,
+        'filter_underwriter': filter_underwriter,
         'filter_scheme': filter_scheme,
         'filter_status': filter_status,
+        'filter_dq': filter_dq,
         'search_term': search_term,
     })
 
@@ -948,9 +1279,11 @@ def payment_allocation_report(request):
     branches = get_user_branches(request.user).order_by('name')
     schemes = filter_by_user_scope(Scheme.objects.select_related('branch').order_by('name'), request.user, Scheme)
     agents = filter_by_user_scope(Agent.objects.select_related('scheme').order_by('full_name'), request.user, Agent)
+    underwriters = get_available_underwriters(request.user)
     filter_branch = request.GET.get('branch', '').strip()
     filter_scheme = request.GET.get('scheme', '').strip()
     filter_agent = request.GET.get('agent', '').strip()
+    filter_underwriter = request.GET.get('underwriter', '').strip()
     search_term = request.GET.get('search', '').strip()
     cover_month = parse_month_param(request.GET.get('cover_month')) or timezone.now().date().replace(day=1)
     payment_allocation = payment_allocation_model()
@@ -971,6 +1304,10 @@ def payment_allocation_report(request):
         allocations = allocations.filter(scheme_id=filter_scheme)
     if filter_agent:
         allocations = allocations.filter(agent_id=filter_agent)
+    if filter_underwriter:
+        allocations = allocations.filter(
+            Q(underwriter_name__iexact=filter_underwriter) | Q(plan__underwriter__iexact=filter_underwriter)
+        )
     if search_term:
         allocations = allocations.filter(
             Q(member__first_name__icontains=search_term)
@@ -991,6 +1328,7 @@ def payment_allocation_report(request):
         + F('manager_fee')
         + F('cash_payout')
         + F('loyalty_programme')
+        + F('service_fee')
         + F('other_fees'),
         output_field=DecimalField(max_digits=12, decimal_places=2),
     )
@@ -1001,15 +1339,38 @@ def payment_allocation_report(request):
 
     summary = allocations.aggregate(
         total_allocated=Sum('allocated_amount'),
+        total_underwriter_premium=Sum('underwriter_premium'),
         total_agent_commission=Sum('agent_commission'),
         total_wholesale=Sum(wholesale_expression),
         total_internal=Sum(internal_total_expression),
         payment_count=Count('id'),
     )
 
-    for key in ('total_allocated', 'total_agent_commission', 'total_wholesale', 'total_internal'):
+    for key in ('total_allocated', 'total_underwriter_premium', 'total_agent_commission', 'total_wholesale', 'total_internal'):
         summary[key] = summary[key] or Decimal('0.00')
     summary['payment_count'] = summary['payment_count'] or 0
+    summary['total_legacy_guard_portion'] = summary['total_wholesale'] - summary['total_underwriter_premium']
+    summary['net_margin_pct'] = (
+        ((summary['total_legacy_guard_portion'] / summary['total_wholesale']) * Decimal('100')).quantize(Decimal('0.01'))
+        if summary['total_wholesale'] > 0
+        else Decimal('0.00')
+    )
+
+    # Chart.js breakdown by Scheme for Admin view
+    scheme_chart_map = {}
+    for alloc in allocations:
+        s_name = alloc.scheme.name if alloc.scheme else 'Unassigned'
+        b = scheme_chart_map.setdefault(s_name, {'wholesale': 0.0, 'uw': 0.0, 'lg': 0.0})
+        b['wholesale'] += float(alloc.wholesale_amount)
+        b['uw'] += float(alloc.underwriter_premium or 0)
+        b['lg'] += float(alloc.legacy_guard_portion)
+    chart_labels = sorted(scheme_chart_map.keys())
+    chart_payload = json.dumps({
+        'labels': chart_labels,
+        'wholesale': [round(scheme_chart_map[k]['wholesale'], 2) for k in chart_labels],
+        'underwriter': [round(scheme_chart_map[k]['uw'], 2) for k in chart_labels],
+        'legacy_guard': [round(scheme_chart_map[k]['lg'], 2) for k in chart_labels],
+    })
 
     export_format = request.GET.get('export')
     if export_format:
@@ -1025,21 +1386,278 @@ def payment_allocation_report(request):
         'allocations': allocations,
         'branches': branches,
         'agents': agents,
+        'underwriters': underwriters,
         'schemes': schemes,
         'report_hub_url': build_hub_url(f'payment_{report_version}', {
             'branch': filter_branch,
             'scheme': filter_scheme,
             'agent': filter_agent,
+            'underwriter': filter_underwriter,
             'search': search_term,
             'cover_month': cover_month.strftime('%Y-%m'),
         }),
         'filter_branch': filter_branch,
         'filter_scheme': filter_scheme,
         'filter_agent': filter_agent,
+        'filter_underwriter': filter_underwriter,
         'search_term': search_term,
         'cover_month': cover_month,
         'report_version': report_version,
         'summary': summary,
+        'chart_payload': chart_payload,
+    })
+
+
+@login_required
+def insurer_bordereau_report(request):
+    """
+    Step 2 of Monthly Reconciliation: Insurer-facing monthly Bordereau
+    with automatic -1/-2 and /1//2 sub-policy expansion and Underwriter Payable breakdown.
+    """
+    require_bordereau_access(request.user)
+
+    branches = get_user_branches(request.user).order_by('name')
+    schemes = filter_by_user_scope(Scheme.objects.select_related('branch').order_by('name'), request.user, Scheme)
+    underwriters = get_available_underwriters(request.user)
+    filter_branch = request.GET.get('branch', '').strip()
+    filter_scheme = request.GET.get('scheme', '').strip()
+    filter_underwriter = request.GET.get('underwriter', '').strip()
+    search_term = request.GET.get('search', '').strip()
+    expand_sub = request.GET.get('expand_sub', '1') != '0'
+    cover_month = parse_month_param(request.GET.get('cover_month'))
+    payment_allocation = payment_allocation_model()
+
+    allocations = payment_allocation.objects.select_related(
+        'payment', 'member', 'policy', 'scheme', 'branch', 'plan', 'agent'
+    ).filter(
+        payment__status='COMPLETED',
+        allocation_status='ALLOCATED',
+    )
+    if not request.user.is_superuser and not user_has_role(request.user, 'Administrator', 'Finance Officer'):
+        allocations = allocations.filter(scheme__in=get_user_schemes(request.user))
+    if cover_month:
+        allocations = allocations.filter(coverage_month=cover_month)
+    if filter_branch:
+        allocations = allocations.filter(scheme__branch_id=filter_branch)
+    if filter_scheme:
+        allocations = allocations.filter(scheme_id=filter_scheme)
+    if filter_underwriter:
+        allocations = allocations.filter(
+            Q(underwriter_name__iexact=filter_underwriter) | Q(plan__underwriter__iexact=filter_underwriter)
+        )
+    if search_term:
+        allocations = allocations.filter(
+            Q(member__first_name__icontains=search_term)
+            | Q(member__last_name__icontains=search_term)
+            | Q(policy__policy_number__icontains=search_term)
+            | Q(policy__membership_number__icontains=search_term)
+        )
+    allocations = allocations.order_by('scheme__name', 'policy__policy_number', 'payment__date')
+
+    candidate_policies = filter_by_user_scope(
+        Policy.objects.select_related('member', 'scheme', 'scheme__branch', 'plan', 'underwritten_by'),
+        request.user,
+        Policy,
+    )
+    rows, summary = build_insurer_bordereau_rows(
+        allocations,
+        expand_sub_policies=expand_sub,
+        candidate_policies_qs=candidate_policies,
+    )
+
+    export_format = request.GET.get('export')
+    if export_format:
+        month_label = cover_month.strftime('%B %Y') if cover_month else 'All Months'
+        title = f"Insurer Bordereau - {month_label}"
+        headers = [
+            'Policy Number', 'UW Policy Number', 'Base Policy', 'Sub-Policy', 'Scheme', 'Underwriter',
+            'Main Member', 'Plan Type', 'Plan Code', 'Wholesale Premium',
+            'Underwriter Payable', 'Legacy Guard Portion', 'Net Margin %', 'Agent Commission',
+        ]
+        export_rows = [
+            [
+                r['policy_number'],
+                r['underwriter_policy_number'],
+                r['base_policy_number'],
+                'Yes' if r['is_sub_policy'] else 'No',
+                r['scheme_name'],
+                r['underwriter'],
+                r['main_member'],
+                r['plan_name'],
+                r['plan_code'],
+                float(r['wholesale_premium']),
+                float(r['underwriter_payable']),
+                float(r['legacy_guard_portion']),
+                float(r['net_margin_pct']),
+                float(r['agent_commission']),
+            ]
+            for r in rows
+        ]
+        suffix = cover_month.strftime('%Y-%m') if cover_month else 'all'
+        if export_format == 'excel':
+            wb = build_report_workbook(title, headers, export_rows)
+            ws_uw = wb.create_sheet(title='Underwriter Summary')
+            uw_headers = ['Underwriter', 'Paid Policies', 'Wholesale Premium', 'Underwriter Payable', 'Legacy Guard Portion']
+            for col_idx, h in enumerate(uw_headers, start=1):
+                ws_uw.cell(row=1, column=col_idx, value=h).font = Font(bold=True)
+            for idx_u, uw in enumerate(summary['underwriter_breakdown'], start=2):
+                ws_uw.cell(row=idx_u, column=1, value=uw['underwriter'])
+                ws_uw.cell(row=idx_u, column=2, value=uw['policy_count'])
+                ws_uw.cell(row=idx_u, column=3, value=float(uw['wholesale_premium']))
+                ws_uw.cell(row=idx_u, column=4, value=float(uw['underwriter_payable']))
+                ws_uw.cell(row=idx_u, column=5, value=float(uw['legacy_guard_portion']))
+            return workbook_response(wb, f'insurer-bordereau-{suffix}.xlsx')
+        if export_format == 'csv':
+            return csv_response(headers, export_rows, f'insurer-bordereau-{suffix}.csv')
+        if export_format == 'pdf':
+            return pdf_response(title, headers, export_rows, f'insurer-bordereau-{suffix}.pdf')
+
+    return render(request, 'reports/insurer_bordereau_report.html', {
+        'branches': branches,
+        'schemes': schemes,
+        'underwriters': underwriters,
+        'rows': rows,
+        'summary': summary,
+        'cover_month': cover_month,
+        'expand_sub': expand_sub,
+        'filter_branch': filter_branch,
+        'filter_scheme': filter_scheme,
+        'filter_underwriter': filter_underwriter,
+        'search_term': search_term,
+        'report_hub_url': build_hub_url('insurer_bordereau', {
+            'branch': filter_branch,
+            'scheme': filter_scheme,
+            'underwriter': filter_underwriter,
+            'search': search_term,
+            'cover_month': cover_month.strftime('%Y-%m') if cover_month else '',
+        }),
+    })
+
+
+@login_required
+def reconciliation_summary_report(request):
+    """
+    Step 3 of Monthly Reconciliation: Executive Profit & Reconciliation Summary
+    paired with Potential Premiums Summary (Paid vs. Full Book) per Scheme.
+    """
+    require_reconciliation_access(request.user)
+
+    branches = get_user_branches(request.user).order_by('name')
+    schemes = filter_by_user_scope(Scheme.objects.select_related('branch').order_by('name'), request.user, Scheme)
+    underwriters = get_available_underwriters(request.user)
+    filter_branch = request.GET.get('branch', '').strip()
+    filter_scheme = request.GET.get('scheme', '').strip()
+    filter_underwriter = request.GET.get('underwriter', '').strip()
+    cover_month = parse_month_param(request.GET.get('cover_month')) or timezone.now().date().replace(day=1)
+
+    if filter_branch:
+        schemes = schemes.filter(branch_id=filter_branch)
+    if filter_scheme:
+        schemes = schemes.filter(pk=filter_scheme)
+
+    policies_qs = filter_by_user_scope(
+        Policy.objects.select_related('scheme', 'scheme__branch', 'plan'),
+        request.user,
+        Policy,
+    ).filter(scheme__in=schemes)
+    if filter_underwriter:
+        policies_qs = policies_qs.filter(plan__underwriter__iexact=filter_underwriter)
+
+    payment_allocation = payment_allocation_model()
+    allocations_qs = payment_allocation.objects.select_related('scheme', 'plan', 'payment').filter(
+        payment__status='COMPLETED',
+        allocation_status='ALLOCATED',
+        coverage_month=cover_month,
+        scheme__in=schemes,
+    )
+    if filter_underwriter:
+        allocations_qs = allocations_qs.filter(
+            Q(underwriter_name__iexact=filter_underwriter) | Q(plan__underwriter__iexact=filter_underwriter)
+        )
+
+    PaidPolicyEntry = apps.get_model('payments', 'PaidPolicyEntry')
+    unmatched_qs = PaidPolicyEntry.objects.filter(
+        batch__coverage_month=cover_month,
+        match_status='UNMATCHED',
+    )
+    if filter_branch:
+        unmatched_qs = unmatched_qs.filter(Q(batch__branch_id=filter_branch) | Q(batch__branch__isnull=True))
+    if filter_scheme:
+        selected_scheme_obj = schemes.filter(pk=filter_scheme).first()
+        scheme_q = Q(batch__scheme_id=filter_scheme)
+        if selected_scheme_obj and selected_scheme_obj.branch_id:
+            scheme_q |= Q(batch__scheme__isnull=True, batch__branch_id=selected_scheme_obj.branch_id)
+        else:
+            scheme_q |= Q(batch__scheme__isnull=True)
+        unmatched_qs = unmatched_qs.filter(scheme_q)
+    unmatched_count = unmatched_qs.count()
+
+    scheme_rows, totals = build_profit_and_potential_summary(
+        cover_month=cover_month,
+        schemes_qs=schemes,
+        policies_qs=policies_qs,
+        allocations_qs=allocations_qs,
+        unmatched_count=unmatched_count,
+    )
+
+    chart_payload = json.dumps({
+        'labels': [r['scheme_name'] for r in scheme_rows],
+        'potential_wholesale': [float(r['potential_wholesale']) for r in scheme_rows],
+        'actual_wholesale': [float(r['actual_wholesale']) for r in scheme_rows],
+        'actual_uw': [float(r['actual_uw']) for r in scheme_rows],
+        'actual_lg': [float(r['actual_lg_portion']) for r in scheme_rows],
+    })
+
+    export_format = request.GET.get('export')
+    if export_format:
+        title = f"Profit & Reconciliation Summary - {cover_month.strftime('%B %Y')}"
+        headers = [
+            'Scheme', 'Branch', 'Potential Policies', 'Paid Policies', 'Collection Rate %',
+            'Potential Wholesale', 'Actual Wholesale', 'Actual UW Payable',
+            'Legacy Guard Portion', 'Net Margin %', '% of Total Book', 'Margin Alert',
+        ]
+        export_rows = [
+            [
+                r['scheme_name'],
+                r['branch_name'],
+                r['potential_policies'],
+                r['paid_policies'],
+                float(r['collection_rate_pct']),
+                float(r['potential_wholesale']),
+                float(r['actual_wholesale']),
+                float(r['actual_uw']),
+                float(r['actual_lg_portion']),
+                float(r['actual_margin_pct']),
+                float(r['book_share_pct']),
+                'UNDERPRICED' if r['underpriced_warning'] else 'OK',
+            ]
+            for r in scheme_rows
+        ]
+        suffix = cover_month.strftime('%Y-%m')
+        if export_format == 'excel':
+            return workbook_response(build_report_workbook(title, headers, export_rows), f'profit-reconciliation-{suffix}.xlsx')
+        if export_format == 'csv':
+            return csv_response(headers, export_rows, f'profit-reconciliation-{suffix}.csv')
+        if export_format == 'pdf':
+            return pdf_response(title, headers, export_rows, f'profit-reconciliation-{suffix}.pdf')
+
+    return render(request, 'reports/reconciliation_summary_report.html', {
+        'branches': branches,
+        'schemes': schemes,
+        'underwriters': underwriters,
+        'scheme_rows': scheme_rows,
+        'totals': totals,
+        'cover_month': cover_month,
+        'filter_branch': filter_branch,
+        'filter_scheme': filter_scheme,
+        'filter_underwriter': filter_underwriter,
+        'chart_payload': chart_payload,
+        'report_hub_url': build_hub_url('reconciliation_summary', {
+            'branch': filter_branch,
+            'scheme': filter_scheme,
+            'underwriter': filter_underwriter,
+            'cover_month': cover_month.strftime('%Y-%m'),
+        }),
     })
 
 
@@ -1065,12 +1683,14 @@ def generate_report(request):
         'branches': get_user_branches(request.user).order_by('name'),
         'schemes': filter_by_user_scope(Scheme.objects.select_related('branch').order_by('name'), request.user, Scheme),
         'agents': filter_by_user_scope(Agent.objects.select_related('scheme').order_by('full_name'), request.user, Agent),
+        'underwriters': get_available_underwriters(request.user),
         'report_options': report_options,
         'selected_report': selected_report,
         'selected_report_description': report_descriptions.get(selected_report, ''),
         'filter_branch': request.GET.get('branch', '').strip(),
         'filter_scheme': request.GET.get('scheme', '').strip(),
         'filter_agent': request.GET.get('agent', '').strip(),
+        'filter_underwriter': request.GET.get('underwriter', '').strip(),
         'filter_status': request.GET.get('status', '').strip(),
         'search_term': request.GET.get('search', '').strip(),
         'cover_month': parse_month_param(request.GET.get('cover_month')) or timezone.now().date().replace(day=1),

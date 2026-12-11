@@ -113,7 +113,7 @@ class AuditLog(models.Model):
         """Internal method to create a log entry"""
         # Prepare data for the log entry
         ip_address = None
-        user_agent = None
+        user_agent = ''
         
         if request:
             ip_address = cls._get_client_ip(request)

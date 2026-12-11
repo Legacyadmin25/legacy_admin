@@ -1,3 +1,423 @@
-from django.test import TestCase
+import io
+from datetime import date
+from decimal import Decimal
 
-# Create your tests here.
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
+from django.test import TestCase
+from django.urls import reverse
+from openpyxl import load_workbook
+
+from branches.models import Bank, Branch
+from dashboard.services import build_financial_snapshot
+from members.models import Member, Policy
+from payments.models import Payment, PaymentAllocation
+from schemes.models import Plan, Scheme
+
+
+class DashboardRoleAndFinancialWaterfallTests(TestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.cover_month = date(2026, 6, 1)
+
+        # Groups (get_or_create since migrations seed default role groups)
+        self.g_branch_owner, _ = Group.objects.get_or_create(name='Branch Owner')
+        self.g_scheme_manager, _ = Group.objects.get_or_create(name='Scheme Manager')
+        self.g_agent, _ = Group.objects.get_or_create(name='Agent')
+        self.g_finance, _ = Group.objects.get_or_create(name='Finance Officer')
+
+        # Branches & Schemes
+        self.bank = Bank.objects.create(name='FNB', branch_code='250655')
+        self.branch_a = Branch.objects.create(name='KZN Branch', bank=self.bank, code='KZN01')
+        self.branch_b = Branch.objects.create(name='Gauteng Branch', bank=self.bank, code='GP01')
+
+        self.scheme_a1 = Scheme.objects.create(
+            branch=self.branch_a,
+            name='Shepstone Funeral Scheme',
+            prefix='SFS',
+            registration_no='REG-A1',
+            fsp_number='FSP-A1',
+            email='sfs@example.com',
+            phone='0390001111',
+            debit_order_no='DO-A1',
+            account_no='620001111',
+        )
+        self.scheme_b1 = Scheme.objects.create(
+            branch=self.branch_b,
+            name='Pretoria Care Scheme',
+            prefix='PCS',
+            registration_no='REG-B1',
+            fsp_number='FSP-B1',
+            email='pcs@example.com',
+            phone='0120002222',
+            debit_order_no='DO-B1',
+            account_no='620002222',
+        )
+
+        # Plans with explicit underwriting, wholesale/retail, and fee structure
+        # Retail = 200.00, main_uw_premium = 80.00, agent_commission = 20.00,
+        # admin_fee = 25.00, scheme_fee = 15.00, office_fee = 10.00, manager_fee = 5.00
+        self.plan_a1 = Plan.objects.create(
+            name='KZN Gold R30k',
+            template_code='KZNG30K',
+            scheme=self.scheme_a1,
+            underwriter='Clientele',
+            policy_type='cash',
+            premium=Decimal('200.00'),
+            main_premium=Decimal('200.00'),
+            main_cover=Decimal('30000.00'),
+            main_uw_cover=Decimal('30000.00'),
+            main_uw_premium=Decimal('80.00'),
+            admin_fee=Decimal('25.00'),
+            scheme_fee=Decimal('15.00'),
+            office_fee=Decimal('10.00'),
+            manager_fee=Decimal('5.00'),
+            agent_commission=Decimal('20.00'),
+            waiting_period=6,
+            lapse_period=2,
+        )
+        self.plan_b1 = Plan.objects.create(
+            name='GP Silver R20k',
+            template_code='GPS20K',
+            scheme=self.scheme_b1,
+            underwriter='Hollard',
+            policy_type='cash',
+            premium=Decimal('150.00'),
+            main_premium=Decimal('150.00'),
+            main_cover=Decimal('20000.00'),
+            main_uw_cover=Decimal('20000.00'),
+            main_uw_premium=Decimal('60.00'),
+            admin_fee=Decimal('20.00'),
+            scheme_fee=Decimal('10.00'),
+            office_fee=Decimal('10.00'),
+            manager_fee=Decimal('0.00'),
+            agent_commission=Decimal('15.00'),
+            waiting_period=6,
+            lapse_period=2,
+        )
+
+        # Members & Policies (2 active in Branch A / Scheme A1, 1 active in Branch B / Scheme B1)
+        m1 = Member.objects.create(
+            first_name='Sipho', last_name='Dlamini', id_number='9001015009087',
+            gender='Male', date_of_birth=date(1990, 1, 1), phone_number='0821111111',
+        )
+        m2 = Member.objects.create(
+            first_name='Nomsa', last_name='Zulu', id_number='9202020009081',
+            gender='Female', date_of_birth=date(1992, 2, 2), phone_number='0822222222',
+        )
+        m3 = Member.objects.create(
+            first_name='Johan', last_name='Botha', id_number='8503035009084',
+            gender='Male', date_of_birth=date(1985, 3, 3), phone_number='0823333333',
+        )
+
+        self.pol_a1 = Policy.objects.create(
+            member=m1, scheme=self.scheme_a1, plan=self.plan_a1,
+            policy_number='SFS001', membership_number='SFS001',
+            status='active', start_date=date(2026, 1, 1), cover_date=date(2026, 12, 31),
+            payment_method='BANK_TRANSFER', cover_amount=Decimal('30000.00'), premium_amount=Decimal('200.00'),
+        )
+        self.pol_a2 = Policy.objects.create(
+            member=m2, scheme=self.scheme_a1, plan=self.plan_a1,
+            policy_number='SFS002', membership_number='SFS002',
+            status='active', start_date=date(2026, 1, 1), cover_date=date(2026, 12, 31),
+            payment_method='BANK_TRANSFER', cover_amount=Decimal('30000.00'), premium_amount=Decimal('200.00'),
+        )
+        self.pol_b1 = Policy.objects.create(
+            member=m3, scheme=self.scheme_b1, plan=self.plan_b1,
+            policy_number='PCS001', membership_number='PCS001',
+            status='active', start_date=date(2026, 1, 1), cover_date=date(2026, 12, 31),
+            payment_method='BANK_TRANSFER', cover_amount=Decimal('20000.00'), premium_amount=Decimal('150.00'),
+        )
+
+        # Payment & Allocation for pol_a1 only (1 of 2 paid in Scheme A1 -> 50% collection)
+        self.payment_a1 = Payment.objects.create(
+            policy=self.pol_a1,
+            member=m1,
+            amount=Decimal('200.00'),
+            date=date(2026, 6, 5),
+            payment_method='EFT',
+            status='COMPLETED',
+        )
+        self.alloc_a1 = PaymentAllocation.objects.create(
+            payment=self.payment_a1,
+            policy=self.pol_a1,
+            member=m1,
+            scheme=self.scheme_a1,
+            branch=self.branch_a,
+            plan=self.plan_a1,
+            coverage_month=self.cover_month,
+            allocated_amount=Decimal('200.00'),
+            retail_premium=Decimal('200.00'),
+            underwriter_premium=Decimal('80.00'),
+            underwriter_name='Clientele',
+            agent_commission=Decimal('20.00'),
+            admin_fee=Decimal('25.00'),
+            scheme_fee=Decimal('15.00'),
+            branch_fee=Decimal('10.00'),
+            manager_fee=Decimal('5.00'),
+            allocation_status='ALLOCATED',
+        )
+
+        # Users
+        self.superuser = User.objects.create_user(
+            username='exec_admin', password='password123', is_superuser=True, is_staff=True
+        )
+        self.branch_owner = User.objects.create_user(
+            username='kzn_owner', password='password123', branch=self.branch_a
+        )
+        self.branch_owner.groups.add(self.g_branch_owner)
+
+        self.scheme_manager = User.objects.create_user(
+            username='sfs_manager', password='password123', branch=self.branch_a
+        )
+        self.scheme_manager.groups.add(self.g_scheme_manager)
+        self.scheme_manager.assigned_schemes.add(self.scheme_a1)
+
+        self.agent_user = User.objects.create_user(
+            username='field_agent', password='password123'
+        )
+        self.agent_user.groups.add(self.g_agent)
+
+    # ── 1. Role Routing ───────────────────────────────────────────────────────
+    def test_role_router_dispatches_each_role_to_correct_dashboard(self):
+        # Superuser -> Executive Admin Dashboard directly (200)
+        self.client.force_login(self.superuser)
+        resp = self.client.get(reverse('dashboard:index'))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'Executive Dashboard')
+
+        # Branch Owner -> redirects to /dashboard/branch/
+        self.client.force_login(self.branch_owner)
+        resp = self.client.get(reverse('dashboard:index'))
+        self.assertRedirects(resp, reverse('dashboard:branch_dashboard'))
+
+        # Scheme Manager -> redirects to /dashboard/scheme/<scheme_a1.pk>/
+        self.client.force_login(self.scheme_manager)
+        resp = self.client.get(reverse('dashboard:index'))
+        self.assertRedirects(
+            resp, reverse('dashboard:scheme_dashboard', kwargs={'scheme_id': self.scheme_a1.pk})
+        )
+
+        # Agent -> redirects to /settings/agent-dashboard/
+        self.client.force_login(self.agent_user)
+        resp = self.client.get(reverse('dashboard:index'))
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp['Location'], reverse('settings:agent_dashboard'))
+
+    # ── 2. Tenant Isolation ───────────────────────────────────────────────────
+    def test_tenant_isolation_blocks_cross_branch_and_cross_scheme_access(self):
+        # Branch Owner A cannot access Branch B or Scheme B1
+        self.client.force_login(self.branch_owner)
+        resp = self.client.get(
+            reverse('dashboard:branch_dashboard_detail', kwargs={'branch_id': self.branch_b.pk})
+        )
+        self.assertEqual(resp.status_code, 403)
+
+        resp = self.client.get(
+            reverse('dashboard:scheme_dashboard', kwargs={'scheme_id': self.scheme_b1.pk})
+        )
+        self.assertEqual(resp.status_code, 403)
+
+        # Branch Owner A CAN access their own branch & scheme A1
+        resp = self.client.get(reverse('dashboard:branch_dashboard'))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'KZN Branch')
+        self.assertNotContains(resp, 'Gauteng Branch')
+
+        # Scheme Manager cannot access Branch Dashboard or Scheme B1
+        self.client.force_login(self.scheme_manager)
+        resp = self.client.get(reverse('dashboard:branch_dashboard'))
+        self.assertEqual(resp.status_code, 403)
+
+        resp = self.client.get(
+            reverse('dashboard:scheme_dashboard', kwargs={'scheme_id': self.scheme_b1.pk})
+        )
+        self.assertEqual(resp.status_code, 403)
+
+    # ── 3. Financial Waterfall Accuracy (Underwriting -> Potential -> Actual -> Margin)
+    def test_financial_waterfall_service_and_admin_dashboard_totals(self):
+        snapshot = build_financial_snapshot(
+            cover_month=self.cover_month,
+            branches_qs=Branch.objects.all(),
+            schemes_qs=Scheme.objects.all(),
+            policies_qs=Policy.objects.all(),
+            allocations_qs=PaymentAllocation.objects.all(),
+        )
+        kpis = snapshot['kpis']
+
+        # 3 active policies total: 2 * R200 + 1 * R150 = R550 potential retail
+        self.assertEqual(kpis['active_policies'], 3)
+        self.assertEqual(kpis['paid_policies'], 1)
+        self.assertEqual(kpis['potential_retail'], Decimal('550.00'))
+
+        # Potential Underwriting: 2 * R80 + 1 * R60 = R220
+        self.assertEqual(kpis['potential_uw'], Decimal('220.00'))
+
+        # Actual Paid for June 2026: R200 allocated, R80 UW payable, R55 LG portion (25+15+10+5)
+        self.assertEqual(kpis['actual_allocated'], Decimal('200.00'))
+        self.assertEqual(kpis['actual_uw'], Decimal('80.00'))
+        self.assertEqual(kpis['actual_lg_portion'], Decimal('55.00'))
+
+        # Branch A rollup should have 2 active policies, 1 paid (50.00% collection), R160 potential UW
+        branch_a_row = next(r for r in snapshot['branch_rows'] if r['branch_id'] == self.branch_a.pk)
+        self.assertEqual(branch_a_row['active_policies'], 2)
+        self.assertEqual(branch_a_row['paid_policies'], 1)
+        self.assertEqual(branch_a_row['collection_rate_pct'], Decimal('50.00'))
+        self.assertEqual(branch_a_row['potential_uw'], Decimal('160.00'))
+        self.assertEqual(branch_a_row['actual_uw'], Decimal('80.00'))
+
+        # Render Executive Admin Dashboard and verify Branch -> Scheme & UW figures appear
+        self.client.force_login(self.superuser)
+        resp = self.client.get(f"{reverse('dashboard:admin_dashboard')}?month=2026-06")
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'KZN Branch')
+        self.assertContains(resp, 'Shepstone Funeral Scheme')
+        self.assertContains(resp, 'R220.00')  # Potential UW
+        self.assertContains(resp, 'R80.00')   # Actual UW
+        self.assertContains(resp, 'R55.00')   # Legacy Guard portion
+
+    # ── 4. 4-Tier Pricing Confidentiality (Executive vs Branch Owner vs Scheme Manager)
+    def test_four_tier_pricing_confidentiality_across_dashboards_and_plan_creator(self):
+        # Configure explicit 4-tier rates on plan_a1:
+        # Net Risk = R65.00, Binder = R85.00 (+R20 Exec Spread), Wholesale = R120.00 (+R35 Branch Markup), Retail = R200.00 (+R80 Scheme Markup)
+        self.plan_a1.main_uw_premium = Decimal('65.00')
+        self.plan_a1.binder_rate = Decimal('85.00')
+        self.plan_a1.wholesale_rate = Decimal('120.00')
+        self.plan_a1.premium = Decimal('200.00')
+        self.plan_a1.main_premium = Decimal('200.00')
+        self.plan_a1.save()
+
+        self.alloc_a1.underwriter_premium = Decimal('65.00')
+        self.alloc_a1.binder_rate = Decimal('85.00')
+        self.alloc_a1.wholesale_rate_snapshot = Decimal('120.00')
+        self.alloc_a1.save()
+
+        scheme_url = f"{reverse('dashboard:scheme_dashboard', kwargs={'scheme_id': self.scheme_a1.pk})}?month=2026-06"
+        branch_url = f"{reverse('dashboard:branch_dashboard')}?month=2026-06"
+        plan_edit_url = reverse('settings:plan_edit', kwargs={'pk': self.plan_a1.pk})
+
+        # 1) Scheme Manager: sees Retail (R200), Wholesale (R120), Scheme Markup (R80),
+        #    and NEVER sees Binder Rate (R85), Net Risk Rate (R65), Branch Markup (R35), or Exec Spread (R20)
+        self.client.force_login(self.scheme_manager)
+        resp_mgr = self.client.get(scheme_url)
+        self.assertEqual(resp_mgr.status_code, 200)
+        self.assertContains(resp_mgr, 'Scheme Markup (Profit)')
+        self.assertContains(resp_mgr, 'Wholesale Payable to Branch')
+        self.assertContains(resp_mgr, 'R80.00')   # Scheme markup (200 - 120)
+        self.assertNotContains(resp_mgr, 'Net Risk Rate')
+        self.assertNotContains(resp_mgr, 'Binder Rate')
+        self.assertNotContains(resp_mgr, 'Branch Markup')
+        self.assertNotContains(resp_mgr, 'Exec Spread')
+        self.assertNotContains(resp_mgr, 'R65.00')
+        self.assertNotContains(resp_mgr, 'R85.00')
+
+        # 2) Branch Owner: sees Binder/Underwriting Payable (R170 book / R85 paid) & Branch Markup (R35),
+        #    and NEVER sees Net Risk Rate (R65 / R130) or Executive Spread (R20)
+        self.client.force_login(self.branch_owner)
+        resp_branch = self.client.get(branch_url)
+        self.assertEqual(resp_branch.status_code, 200)
+        self.assertContains(resp_branch, 'Branch Markup (Profit)')
+        self.assertContains(resp_branch, 'R170.00')  # Potential Binder (2 * R85)
+        self.assertContains(resp_branch, 'R35.00')   # Actual Branch Markup (120 - 85)
+        self.assertNotContains(resp_branch, 'Net Risk')
+        self.assertNotContains(resp_branch, 'Exec Spread')
+        self.assertNotContains(resp_branch, 'R65.00')
+        self.assertNotContains(resp_branch, 'R130.00')
+
+        # Branch Owner on Plan Creator: Net Risk field is hidden!
+        resp_plan_owner = self.client.get(plan_edit_url)
+        self.assertEqual(resp_plan_owner.status_code, 200)
+        self.assertNotContains(resp_plan_owner, 'name="main_uw_premium"')
+        self.assertContains(resp_plan_owner, 'name="binder_rate"')
+        self.assertContains(resp_plan_owner, 'name="wholesale_rate"')
+
+        # 3) Executive (Superuser): sees ALL 4 tiers including Net Risk (R65 / R130) & Exec Spread (R20)
+        self.client.force_login(self.superuser)
+        resp_exec = self.client.get(scheme_url)
+        self.assertEqual(resp_exec.status_code, 200)
+        self.assertContains(resp_exec, 'Net Risk Rate')
+        self.assertContains(resp_exec, 'Exec Spread')
+        self.assertContains(resp_exec, 'Binder Rate')
+        self.assertContains(resp_exec, 'R65.00')
+        self.assertContains(resp_exec, 'R85.00')
+        self.assertContains(resp_exec, 'R20.00')
+
+        resp_plan_exec = self.client.get(plan_edit_url)
+        self.assertEqual(resp_plan_exec.status_code, 200)
+        self.assertContains(resp_plan_exec, 'name="main_uw_premium"')
+        self.assertContains(resp_plan_exec, 'name="binder_rate"')
+        self.assertContains(resp_plan_exec, 'name="wholesale_rate"')
+
+    # ── 5. Role-Based Sidebar Visibility ──────────────────────────────────────
+    def test_sidebar_renders_role_appropriate_navigation(self):
+        # Branch Owner sees AI Branch Importer, Paid Policies Input, Reports Hub, Insurer Bordereau
+        self.client.force_login(self.branch_owner)
+        resp_owner = self.client.get(reverse('dashboard:branch_dashboard'))
+        self.assertEqual(resp_owner.status_code, 200)
+        self.assertContains(resp_owner, 'AI Branch Importer')
+        self.assertContains(resp_owner, 'Paid Policies Input')
+        self.assertContains(resp_owner, 'aria-label="Open Reports"')
+        self.assertContains(resp_owner, 'Branch Bordereau')
+
+        # Scheme Manager sees Members, Payments, Claims, Reports Hub, but NOT AI Branch Importer / Paid Policies Input
+        self.client.force_login(self.scheme_manager)
+        resp_mgr = self.client.get(
+            reverse('dashboard:scheme_dashboard', kwargs={'scheme_id': self.scheme_a1.pk})
+        )
+        self.assertEqual(resp_mgr.status_code, 200)
+        self.assertContains(resp_mgr, 'aria-label="Open Reports"')
+        self.assertContains(resp_mgr, 'Claims')
+        self.assertContains(resp_mgr, 'Make a Payment')
+        self.assertNotContains(resp_mgr, 'AI Branch Importer')
+        self.assertNotContains(resp_mgr, 'Paid Policies Input')
+        self.assertNotContains(resp_mgr, 'Insurer Bordereau')
+
+    # ── 6. Scoped Dashboard Excel & PDF Exports ───────────────────────────────
+    def test_dashboard_excel_export_scopes_rows_and_hides_margins_for_scheme_manager(self):
+        url = f"{reverse('dashboard:dashboard_export_excel')}?month=2026-06"
+
+        # Superuser gets all schemes + all 4-tier columns including Net Risk & Executive Spread
+        self.client.force_login(self.superuser)
+        resp = self.client.get(url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn('spreadsheetml.sheet', resp['Content-Type'])
+        wb = load_workbook(io.BytesIO(resp.content))
+        ws = wb.active
+        headers = [ws.cell(row=1, column=c).value for c in range(1, ws.max_column + 1)]
+        self.assertIn('Potential Net Risk (UW)', headers)
+        self.assertIn('Executive Spread', headers)
+        self.assertIn('Branch Markup', headers)
+        self.assertIn('Scheme Markup', headers)
+        self.assertEqual(ws.max_row, 3)  # header + 2 schemes
+
+        # Branch Owner gets Binder + Branch Markup, NEVER Net Risk or Executive Spread
+        self.client.force_login(self.branch_owner)
+        resp_branch = self.client.get(url)
+        self.assertEqual(resp_branch.status_code, 200)
+        wb_b = load_workbook(io.BytesIO(resp_branch.content))
+        ws_b = wb_b.active
+        headers_b = [ws_b.cell(row=1, column=c).value for c in range(1, ws_b.max_column + 1)]
+        self.assertIn('Branch Markup', headers_b)
+        self.assertNotIn('Potential Net Risk (UW)', headers_b)
+        self.assertNotIn('Executive Spread', headers_b)
+
+        # Scheme Manager gets ONLY their assigned scheme + Scheme Markup, NO Binder/Net Risk/Branch Markup
+        self.client.force_login(self.scheme_manager)
+        resp_mgr = self.client.get(url)
+        self.assertEqual(resp_mgr.status_code, 200)
+        wb_mgr = load_workbook(io.BytesIO(resp_mgr.content))
+        ws_mgr = wb_mgr.active
+        headers_mgr = [ws_mgr.cell(row=1, column=c).value for c in range(1, ws_mgr.max_column + 1)]
+        self.assertIn('Actual Scheme Markup', headers_mgr)
+        self.assertNotIn('Potential Net Risk (UW)', headers_mgr)
+        self.assertNotIn('Branch Markup', headers_mgr)
+        self.assertNotIn('Executive Spread', headers_mgr)
+        self.assertEqual(ws_mgr.max_row, 2)  # header + 1 assigned scheme
+        self.assertEqual(ws_mgr.cell(row=2, column=2).value, 'Shepstone Funeral Scheme')
+
+    def test_dashboard_pdf_export_returns_pdf(self):
+        self.client.force_login(self.superuser)
+        resp = self.client.get(f"{reverse('dashboard:dashboard_export_pdf')}?month=2026-06")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp['Content-Type'], 'application/pdf')
+        self.assertTrue(resp.content.startswith(b'%PDF'))

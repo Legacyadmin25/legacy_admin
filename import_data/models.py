@@ -224,3 +224,97 @@ class BankReconciliationRowLog(models.Model):
 
     def __str__(self):
         return f"Row {self.row_number}: {self.status}"
+
+
+class BranchAIImportBatch(models.Model):
+    """
+    Staging batch for AI-assisted branch data imports (Excel workbooks, CSVs, PDFs, or pasted text).
+    Supports POPIA-safe zero-PII schema mapping + local validation before committing into a Branch.
+    """
+    STATUS_CHOICES = [
+        ('STAGED', 'Staged for Review'),
+        ('COMMITTED', 'Committed to Branch'),
+        ('FAILED', 'Failed'),
+    ]
+    SOURCE_TYPE_CHOICES = [
+        ('xlsx', 'Excel Workbook (.xlsx)'),
+        ('csv', 'CSV File (.csv)'),
+        ('pdf', 'PDF Document (.pdf)'),
+        ('text', 'Pasted Schedule / Text'),
+    ]
+
+    branch = models.ForeignKey('branches.Branch', on_delete=models.CASCADE, related_name='ai_import_batches')
+    default_scheme = models.ForeignKey('schemes.Scheme', on_delete=models.SET_NULL, null=True, blank=True, related_name='ai_import_batches')
+    source_type = models.CharField(max_length=20, choices=SOURCE_TYPE_CHOICES, default='xlsx')
+    source_filename = models.CharField(max_length=255, blank=True)
+    ai_provider_used = models.CharField(max_length=30, default='heuristic')
+    ai_model_used = models.CharField(max_length=80, blank=True)
+    popia_zero_pii_mode = models.BooleanField(default=True)
+    detected_sheets = models.JSONField(default=list, blank=True)
+    column_mapping = models.JSONField(default=dict, blank=True)
+    ai_notes = models.TextField(blank=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='STAGED')
+    total_rows = models.PositiveIntegerField(default=0)
+    valid_rows = models.PositiveIntegerField(default=0)
+    warning_rows = models.PositiveIntegerField(default=0)
+    error_rows = models.PositiveIntegerField(default=0)
+    committed_policies = models.PositiveIntegerField(default=0)
+    committed_dependents = models.PositiveIntegerField(default=0)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='branch_ai_import_batches')
+    created_at = models.DateTimeField(auto_now_add=True)
+    committed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"AI Import #{self.pk} → {self.branch.name} ({self.status})"
+
+
+class BranchAIImportRow(models.Model):
+    """Normalized & validated staging row for a BranchAIImportBatch (mirrors Col Y validation)."""
+    VALIDATION_CHOICES = [
+        ('OK', 'OK'),
+        ('WARNING', 'Warning'),
+        ('ERROR', 'Error'),
+    ]
+
+    batch = models.ForeignKey(BranchAIImportBatch, on_delete=models.CASCADE, related_name='rows')
+    sheet_name = models.CharField(max_length=120, blank=True)
+    row_number = models.PositiveIntegerField()
+    include_in_import = models.BooleanField(default=True)
+    scheme_name = models.CharField(max_length=200, blank=True)
+    member_branch = models.CharField(max_length=120, blank=True)
+    policy_number = models.CharField(max_length=80, blank=True)
+    underwriter_policy_number = models.CharField(max_length=100, blank=True, default='')
+    relationship_type = models.CharField(max_length=50, blank=True, default='Main member')
+    first_name = models.CharField(max_length=255, blank=True)
+    last_name = models.CharField(max_length=255, blank=True)
+    id_number = models.CharField(max_length=30, blank=True)
+    passport_number = models.CharField(max_length=50, blank=True)
+    date_of_birth = models.CharField(max_length=30, blank=True)
+    gender = models.CharField(max_length=20, blank=True)
+    phone_number = models.CharField(max_length=30, blank=True)
+    email = models.CharField(max_length=255, blank=True)
+    address = models.CharField(max_length=255, blank=True)
+    city = models.CharField(max_length=100, blank=True)
+    province = models.CharField(max_length=100, blank=True)
+    postal_code = models.CharField(max_length=20, blank=True)
+    inception_date = models.CharField(max_length=30, blank=True)
+    start_date = models.CharField(max_length=30, blank=True)
+    cover_date = models.CharField(max_length=30, blank=True)
+    policy_status = models.CharField(max_length=30, blank=True, default='active')
+    plan_name = models.CharField(max_length=200, blank=True)
+    matched_plan = models.ForeignKey('schemes.Plan', on_delete=models.SET_NULL, null=True, blank=True)
+    underwriter_cover = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    underwriter_premium = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    retail_premium = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    validation_status = models.CharField(max_length=10, choices=VALIDATION_CHOICES, default='OK')
+    validation_notes = models.TextField(blank=True, default='OK')
+    raw_payload = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        ordering = ['sheet_name', 'row_number', 'id']
+
+    def __str__(self):
+        return f"Row {self.row_number} [{self.policy_number}] - {self.validation_status}"

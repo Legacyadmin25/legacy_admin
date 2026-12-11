@@ -3,7 +3,7 @@ from django.urls import path, include, re_path
 from django.contrib.auth import views as auth_views
 from django.conf import settings
 from django.conf.urls.static import static
-from django.views.generic import TemplateView
+from django.views.generic import RedirectView, TemplateView
 from django.views.static import serve
 from dashboard.views import index as dashboard_home
 from .health import health_check, readiness_probe, liveness_probe
@@ -47,6 +47,8 @@ urlpatterns = [
     path('sms-templates/', include(('sms_templates.urls', 'sms_templates'), namespace='sms_templates')),
     path('claims/', include(('claims.urls', 'claims'), namespace='claims')),
     path('import_data/', include(('import_data.urls', 'import_data'), namespace='import_data')),
+    path('import-data/<path:subpath>', RedirectView.as_view(url='/import_data/%(subpath)s', query_string=True)),
+    path('import-data/', RedirectView.as_view(url='/import_data/', query_string=True)),
     path('reports/', include(('reports.urls', 'reports'), namespace='reports')),
 ]
 

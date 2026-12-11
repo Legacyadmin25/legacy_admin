@@ -1,0 +1,137 @@
+{% extends "base.html" %}
+
+{% block title %}Retail Markup Requests — Legacy Core{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+  {% if messages %}
+    <div class="space-y-2">
+      {% for message in messages %}
+        <div class="rounded-xl border px-4 py-3 text-sm {% if 'error' in message.tags %}border-rose-400/40 bg-rose-950/60 text-rose-100{% elif 'warning' in message.tags %}border-amber-400/40 bg-amber-950/60 text-amber-100{% else %}border-emerald-400/40 bg-emerald-950/60 text-emerald-100{% endif %}">
+          {{ message }}
+        </div>
+      {% endfor %}
+    </div>
+  {% endif %}
+
+  <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+    <div>
+      <div class="text-xs uppercase tracking-wider text-emerald-400 font-semibold">Scheme Pricing Governance</div>
+      <h1 class="text-2xl font-bold text-white mt-0.5">Retail Markup Requests</h1>
+      <p class="mt-1 text-sm text-slate-300">
+        {% if can_review_any %}
+          Review parlour requests to adjust their client-facing Retail Selling Price. Approving automatically updates the plan's retail premium and writes an audit entry.
+        {% else %}
+          Track the status of your scheme's Retail Selling Price change requests submitted to your Branch Owner.
+        {% endif %}
+      </p>
+    </div>
+    <a href="{% url 'dashboard:index' %}" class="inline-flex items-center rounded-lg border border-slate-600 bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700">
+      <i class="fa-solid fa-arrow-left mr-1.5"></i> Back to Dashboard
+    </a>
+  </div>
+
+  <!-- Filter Tabs -->
+  <div class="flex flex-wrap gap-2">
+    <a href="?status=all" class="rounded-lg px-3.5 py-2 text-xs font-semibold {% if status_filter == 'all' %}bg-blue-600 text-white{% else %}bg-slate-800 text-slate-300 hover:bg-slate-700{% endif %}">
+      All ({{ counts.all }})
+    </a>
+    <a href="?status=pending" class="rounded-lg px-3.5 py-2 text-xs font-semibold {% if status_filter == 'pending' %}bg-amber-600 text-white{% else %}bg-slate-800 text-slate-300 hover:bg-slate-700{% endif %}">
+      Pending ({{ counts.pending }})
+    </a>
+    <a href="?status=approved" class="rounded-lg px-3.5 py-2 text-xs font-semibold {% if status_filter == 'approved' %}bg-emerald-600 text-white{% else %}bg-slate-800 text-slate-300 hover:bg-slate-700{% endif %}">
+      Approved ({{ counts.approved }})
+    </a>
+    <a href="?status=rejected" class="rounded-lg px-3.5 py-2 text-xs font-semibold {% if status_filter == 'rejected' %}bg-rose-600 text-white{% else %}bg-slate-800 text-slate-300 hover:bg-slate-700{% endif %}">
+      Rejected ({{ counts.rejected }})
+    </a>
+  </div>
+
+  <section class="rounded-xl border border-gray-200 bg-white text-gray-900 shadow-sm overflow-x-auto">
+    <table class="min-w-full text-sm">
+      <thead class="bg-gray-50 text-xs uppercase text-gray-600">
+        <tr>
+          <th class="px-4 py-3 text-left">Scheme / Plan</th>
+          <th class="px-3 py-3 text-right">Wholesale Cost</th>
+          <th class="px-3 py-3 text-right">Current Retail</th>
+          <th class="px-3 py-3 text-right">Requested Retail</th>
+          <th class="px-3 py-3 text-right">New Scheme Markup</th>
+          <th class="px-3 py-3 text-left">Submitted By &amp; Reason</th>
+          <th class="px-3 py-3 text-center">Status</th>
+          {% if can_review_any %}
+          <th class="px-4 py-3 text-right">Decision</th>
+          {% endif %}
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-gray-100">
+        {% for req in markup_requests %}
+        <tr class="hover:bg-gray-50 align-top">
+          <td class="px-4 py-3">
+            <div class="font-semibold text-gray-900">{{ req.plan.name }}</div>
+            <div class="text-xs text-gray-500">
+              <a href="{% url 'dashboard:scheme_dashboard' req.scheme_id %}" class="text-blue-700 hover:underline">{{ req.scheme.name }}</a>
+              {% if req.scheme.branch %} &middot; {{ req.scheme.branch.name }}{% endif %}
+            </div>
+          </td>
+          <td class="px-3 py-3 text-right text-amber-800 font-medium">R{{ req.current_wholesale_rate|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-right text-gray-600">R{{ req.current_retail_rate|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-right font-bold text-gray-900">R{{ req.requested_retail_rate|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-right font-semibold text-emerald-700">
+            R{{ req.requested_markup|floatformat:2 }}
+            <span class="block text-xs font-normal text-gray-400">({{ req.requested_margin_pct }}%)</span>
+          </td>
+          <td class="px-3 py-3 text-xs text-gray-700 max-w-xs">
+            <div class="font-medium text-gray-900">{{ req.requested_by.get_full_name|default:req.requested_by.username|default:'System' }}</div>
+            <div class="text-gray-400">{{ req.created_at|date:"Y-m-d H:i" }}</div>
+            {% if req.reason %}
+              <p class="mt-1 text-gray-600 italic">"{{ req.reason }}"</p>
+            {% endif %}
+            {% if req.review_notes %}
+              <p class="mt-1 text-slate-600"><strong>Review note:</strong> {{ req.review_notes }}</p>
+            {% endif %}
+          </td>
+          <td class="px-3 py-3 text-center">
+            {% if req.status == 'pending' %}
+              <span class="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800">Pending</span>
+            {% elif req.status == 'approved' %}
+              <span class="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">Approved</span>
+            {% else %}
+              <span class="rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-semibold text-rose-800">Rejected</span>
+            {% endif %}
+            {% if req.reviewed_by %}
+              <div class="mt-1 text-[11px] text-gray-400">{{ req.reviewed_by.get_full_name|default:req.reviewed_by.username }}</div>
+            {% endif %}
+          </td>
+          {% if can_review_any %}
+          <td class="px-4 py-3 text-right">
+            {% if req.status == 'pending' %}
+              <form method="post" action="{% url 'schemes:review_retail_markup_request' req.pk %}" class="space-y-2 min-w-[200px]">
+                {% csrf_token %}
+                <input type="text" name="review_notes" placeholder="Optional note..." class="!mt-0 !bg-white !text-gray-900 !border-gray-300 !py-1.5 !px-2.5 !text-xs !rounded-lg">
+                <div class="flex justify-end gap-1.5">
+                  <button type="submit" name="action" value="approve" class="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700">
+                    Approve
+                  </button>
+                  <button type="submit" name="action" value="reject" class="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700">
+                    Reject
+                  </button>
+                </div>
+              </form>
+            {% else %}
+              <span class="text-xs text-gray-400">Reviewed {{ req.reviewed_at|date:"Y-m-d" }}</span>
+            {% endif %}
+          </td>
+          {% endif %}
+        </tr>
+        {% empty %}
+        <tr>
+          <td colspan="8" class="px-4 py-8 text-center text-gray-500">
+            No retail markup requests found for this filter.
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+</div>
+{% endblock %}

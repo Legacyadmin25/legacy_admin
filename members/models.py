@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 from django.utils import timezone
 from django.utils.timezone import now
@@ -67,10 +68,15 @@ class Member(models.Model):
         from members.utils import luhn_check
         return luhn_check(id_number)
 
+    @property
+    def full_name(self):
+        return f"{self.first_name} {self.last_name}".strip()
+
     def __str__(self):
         return f"{self.first_name} {self.last_name}"
 
 
+from django.conf import settings
 from django.db import models
 
 class Policy(models.Model):
@@ -79,6 +85,14 @@ class Policy(models.Model):
     plan = models.ForeignKey('schemes.Plan', on_delete=models.PROTECT, null=True, blank=True)
     membership_number = models.CharField(max_length=50, blank=True, null=True)
     uw_membership_number = models.CharField(max_length=50, blank=True, null=True)
+    underwriter_policy_number = models.CharField(
+        max_length=100,
+        blank=True,
+        default='',
+        db_index=True,
+        verbose_name=_('Underwriter Policy Number'),
+        help_text='External policy number assigned by the underwriter (e.g., Clientele, Hollard).',
+    )
     start_date = models.DateField(null=True, blank=True)
     inception_date = models.DateField(null=True, blank=True)
     cover_date = models.DateField(null=True, blank=True)
@@ -118,6 +132,38 @@ class Policy(models.Model):
     premium_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     unique_policy_number = models.CharField(max_length=50, blank=True, null=True)
     
+    # Policy status & sub-policy grouping
+    STATUS_CHOICES = [
+        ('active', 'Active'),
+        ('waiting', 'Waiting Period'),
+        ('grace', 'Grace Period'),
+        ('lapsed', 'Lapsed'),
+        ('cancelled', 'Cancelled'),
+        ('claimed', 'Claimed'),
+    ]
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='active', db_index=True)
+    parent_policy = models.ForeignKey(
+        'self',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='sub_policies',
+        help_text='Parent base policy if this is a linked sub-policy (e.g. -1, /1).',
+    )
+    base_policy_number = models.CharField(
+        max_length=50,
+        blank=True,
+        default='',
+        db_index=True,
+        help_text='Normalized base policy number without -1/-2 or /1//2 sub-policy suffix.',
+    )
+    member_branch = models.CharField(
+        max_length=120,
+        blank=True,
+        default='',
+        help_text='Sub-branch or parlour office label for reporting (optional).',
+    )
+
     # Lapse warning flag
     LAPSE_WARNING_CHOICES = [
         ('none', 'No Warning'),
@@ -125,6 +171,39 @@ class Policy(models.Model):
         ('lapsed', 'Lapsed'),
     ]
     lapse_warning = models.CharField(max_length=10, choices=LAPSE_WARNING_CHOICES, default='none')
+
+    # Policy lifecycle servicing (cancellation, reinstatement, servicing summary)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancelled_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='cancelled_policies',
+    )
+    cancellation_reason = models.TextField(blank=True, default='')
+    reinstated_at = models.DateTimeField(null=True, blank=True)
+    reinstated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='reinstated_policies',
+    )
+    reinstatement_notes = models.TextField(blank=True, default='')
+    servicing_notes = models.TextField(blank=True, default='', help_text='General policy servicing notes.')
+
+    @staticmethod
+    def extract_base_policy_number(value):
+        import re
+        raw = (value or '').strip()
+        if not raw:
+            return ''
+        return re.sub(r'[-/]\d+$', '', raw).strip()
+
+    @property
+    def effective_policy_number(self):
+        return self.policy_number or self.unique_policy_number or self.membership_number or f"POL-{self.pk}"
 
     @property
     def agent(self):
@@ -142,6 +221,11 @@ class Policy(models.Model):
         if not self.policy_number:
             import uuid
             self.policy_number = f"POL-{uuid.uuid4().hex[:8].upper()}"
+
+        # Normalize base policy number for sub-policy grouping (-1/-2 or /1//2)
+        if not self.base_policy_number:
+            source_number = self.membership_number or self.policy_number or self.unique_policy_number or ''
+            self.base_policy_number = self.extract_base_policy_number(source_number)
         
         # Save to get a PK if new
         super().save(*args, **kwargs)
@@ -192,10 +276,10 @@ class Policy(models.Model):
         """
         from payments.models import Payment
         
-        # Get the latest successful payment
+        # Get the latest completed payment
         latest_payment = Payment.objects.filter(
             policy=self,
-            status='successful'
+            status='COMPLETED'
         ).order_by('-date').first()
         
         if not latest_payment:
@@ -204,19 +288,151 @@ class Policy(models.Model):
             self.save(update_fields=['lapse_warning'])
             return self.lapse_warning
         
-        # Calculate days since last payment
+        # Calculate days since last payment using plan lapse_period (months * 30, min 60d)
         days_since_payment = (timezone.now().date() - latest_payment.date).days
-        
-        # Update lapse warning based on days since last payment
-        if days_since_payment > 60:
+        lapse_months = getattr(self.plan, 'lapse_period', 2) if self.plan_id else 2
+        lapse_days = max(60, int(lapse_months or 2) * 30)
+        warning_days = max(35, lapse_days - 15)
+
+        if days_since_payment > lapse_days:
             self.lapse_warning = 'lapsed'
-        elif days_since_payment > 45:
+            if self.status not in ('cancelled', 'claimed'):
+                self.status = 'lapsed'
+        elif days_since_payment > warning_days:
             self.lapse_warning = 'warning'
+            if self.status == 'active':
+                self.status = 'grace'
         else:
             self.lapse_warning = 'none'
+            if self.status in ('grace', 'lapsed'):
+                self.status = 'active'
         
-        self.save(update_fields=['lapse_warning'])
+        self.save(update_fields=['lapse_warning', 'status'])
         return self.lapse_warning
+
+    def cancel(self, user=None, reason=''):
+        """Cancel this policy, record lifecycle metadata, PolicyNote, and AuditLog."""
+        previous_status = self.status
+        self.status = 'cancelled'
+        self.cancelled_at = timezone.now()
+        self.cancelled_by = user
+        self.cancellation_reason = (reason or '').strip()
+        self.save(update_fields=['status', 'cancelled_at', 'cancelled_by', 'cancellation_reason', 'updated_at'])
+
+        note_text = f"Policy cancelled (previous status: {previous_status})."
+        if self.cancellation_reason:
+            note_text += f"\nReason: {self.cancellation_reason}"
+        PolicyNote.objects.create(
+            policy=self,
+            created_by=user,
+            content=note_text,
+            category='cancellation',
+            priority='high',
+            is_important=True,
+            tags='cancellation,status-change',
+        )
+        try:
+            from audit.models import AuditLog
+            AuditLog.log_update(
+                self,
+                user=user,
+                changes={
+                    'field': 'status',
+                    'old_value': previous_status,
+                    'new_value': 'cancelled',
+                    'reason': self.cancellation_reason,
+                },
+            )
+        except Exception:
+            pass
+        return self
+
+    def reinstate(self, user=None, notes='', new_status='active'):
+        """Reinstate a lapsed or cancelled policy and record PolicyNote + AuditLog."""
+        previous_status = self.status
+        self.status = new_status
+        self.lapse_warning = 'none'
+        self.reinstated_at = timezone.now()
+        self.reinstated_by = user
+        self.reinstatement_notes = (notes or '').strip()
+        self.save(
+            update_fields=[
+                'status', 'lapse_warning', 'reinstated_at', 'reinstated_by',
+                'reinstatement_notes', 'updated_at',
+            ]
+        )
+
+        note_text = f"Policy reinstated from {previous_status} to {new_status}."
+        if self.reinstatement_notes:
+            note_text += f"\nNotes: {self.reinstatement_notes}"
+        PolicyNote.objects.create(
+            policy=self,
+            created_by=user,
+            content=note_text,
+            category='reinstatement',
+            priority='high',
+            is_important=True,
+            tags='reinstatement,status-change',
+        )
+        try:
+            from audit.models import AuditLog
+            AuditLog.log_update(
+                self,
+                user=user,
+                changes={
+                    'field': 'status',
+                    'old_value': previous_status,
+                    'new_value': new_status,
+                    'reason': self.reinstatement_notes,
+                },
+            )
+        except Exception:
+            pass
+        return self
+
+
+class PolicyNote(models.Model):
+    CATEGORY_CHOICES = [
+        ('general', 'General'),
+        ('servicing', 'Servicing'),
+        ('cancellation', 'Cancellation'),
+        ('reinstatement', 'Reinstatement'),
+        ('underwriting', 'Underwriting'),
+        ('billing', 'Billing / Payment'),
+        ('follow_up', 'Follow Up'),
+    ]
+    PRIORITY_CHOICES = [
+        ('low', 'Low'),
+        ('medium', 'Medium'),
+        ('high', 'High'),
+    ]
+
+    policy = models.ForeignKey(Policy, on_delete=models.CASCADE, related_name='policy_notes')
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='created_policy_notes',
+    )
+    content = models.TextField()
+    category = models.CharField(max_length=25, choices=CATEGORY_CHOICES, default='general')
+    priority = models.CharField(max_length=10, choices=PRIORITY_CHOICES, default='medium')
+    is_important = models.BooleanField(default=False)
+    needs_follow_up = models.BooleanField(default=False)
+    tags = models.CharField(max_length=255, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    @property
+    def tag_list(self):
+        return [t.strip() for t in (self.tags or '').split(',') if t.strip()]
+
+    def __str__(self):
+        return f"Note #{self.pk} on {self.policy} ({self.category})"
 
 
 
@@ -258,12 +474,18 @@ class Beneficiary(models.Model):
     def save(self, *args, **kwargs):
         # If we have an ID number but no date of birth or gender, try to extract them
         if self.id_number and (not self.date_of_birth or not self.gender):
-            valid, id_dob, gender = validate_id_number(self.id_number)
-            if valid:
+            try:
+                from members.utils_public_enrollment import extract_dob_from_id, extract_gender_from_id
                 if not self.date_of_birth:
-                    self.date_of_birth = id_dob
+                    extracted_dob = extract_dob_from_id(self.id_number)
+                    if extracted_dob:
+                        self.date_of_birth = extracted_dob
                 if not self.gender:
-                    self.gender = gender
+                    extracted_gender = extract_gender_from_id(self.id_number)
+                    if extracted_gender:
+                        self.gender = extracted_gender
+            except Exception:
+                pass
         super().save(*args, **kwargs)
 
 

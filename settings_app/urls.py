@@ -9,7 +9,7 @@ from .views.underwriters import (
 )
 from .views.plans import (
     PlanListView, PlanCreateView, PlanUpdateView, plan_deactivate, export_plans_csv, clone_plan,
-    plan_template_download, plan_import, plan_delete
+    plan_template_download, plan_import, plan_delete, lookup_plan_by_code
 )
 from .views.dashboards import (
     BranchDashboardView, SchemeDashboardView, AgentDetailView
@@ -17,7 +17,7 @@ from .views.dashboards import (
 from .views.test_openai import TestOpenAIView
 from .views.api import suggest_tiers
 from .views.ai_privacy_test import (
-    ai_privacy_dashboard, update_ai_consent, test_redact_pii, test_ai_insight
+    ai_privacy_dashboard, update_ai_consent, update_ai_provider_settings, test_redact_pii, test_ai_insight
 )
 from .views.agent_dashboard import AgentDashboardView
 from members.communications.views import sms_sending
@@ -77,12 +77,14 @@ urlpatterns = [
     path('plan-setup/template/', plan_template_download, name='plan_template'),
     path('plan-setup/import/', plan_import, name='plan_import'),
     path('plan-setup/delete/<int:pk>/', plan_delete, name='plan_delete'),
+    path('plan-setup/lookup-code/', lookup_plan_by_code, name='plan_lookup_code'),
     path('plan-setup/simple-create/', views.simple_create_plan, name='simple_create_plan'),
     path('api/suggest-tiers/', suggest_tiers, name='api_suggest_tiers'),
 
     # AI Privacy Controls
     path('ai-privacy/', ai_privacy_dashboard, name='ai_privacy_dashboard'),
     path('ai-privacy/update-consent/', update_ai_consent, name='update_ai_consent'),
+    path('ai-privacy/update-provider/', update_ai_provider_settings, name='update_ai_provider_settings'),
     path('ai-privacy/test-redact-pii/', test_redact_pii, name='test_redact_pii'),
     path('ai-privacy/test-insight/', test_ai_insight, name='test_ai_insight'),
 

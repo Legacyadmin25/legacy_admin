@@ -1,0 +1,175 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<div class="space-y-6">
+  <div class="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+    <div>
+      <h1 class="text-2xl font-semibold text-white">Paid Policies Monthly Input</h1>
+      <p class="mt-1 text-sm text-slate-300">Step 1 of Monthly Reconciliation: paste or upload paid policy numbers to auto-match policies, expand -1/-2 sub-policies, and allocate to the ledger.</p>
+    </div>
+    <div class="flex flex-wrap gap-2">
+      <a href="{% url 'reports:insurer_bordereau_report' %}{% if active_batch %}?cover_month={{ active_batch.coverage_month|date:'Y-m' }}{% endif %}" class="inline-flex items-center rounded-lg bg-slate-700 px-4 py-2 text-sm font-medium text-white hover:bg-slate-600">Step 2: Insurer Bordereau</a>
+      <a href="{% url 'reports:reconciliation_summary_report' %}{% if active_batch %}?cover_month={{ active_batch.coverage_month|date:'Y-m' }}{% endif %}" class="inline-flex items-center rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700">Step 3: Profit &amp; Reconciliation</a>
+    </div>
+  </div>
+
+  <!-- Upload / Paste Form -->
+  <section class="rounded-xl border border-slate-700 bg-slate-900/90 p-6 shadow-lg">
+    <h2 class="text-base font-semibold text-white mb-4">New Paid-Policy Batch</h2>
+    <form method="post" action="{% url 'payments:paid_policies_input' %}" enctype="multipart/form-data" class="space-y-4">
+      {% csrf_token %}
+      <div class="grid grid-cols-1 gap-4 md:grid-cols-5">
+        <div>
+          <label for="coverage_month">Coverage Month</label>
+          <input type="month" name="coverage_month" id="coverage_month" value="{{ default_month|date:'Y-m' }}" required>
+        </div>
+        <div>
+          <label for="payment_date">Payment Date</label>
+          <input type="date" name="payment_date" id="payment_date" value="{{ default_date|date:'Y-m-d' }}" required>
+        </div>
+        <div>
+          <label for="payment_method">Payment Method</label>
+          <select name="payment_method" id="payment_method">
+            {% for code, label in payment_methods %}
+              <option value="{{ code }}" {% if code == 'BANK_TRANSFER' %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="branch">Branch (Optional)</label>
+          <select name="branch" id="branch">
+            <option value="">All Accessible Branches</option>
+            {% for b in branches %}
+              <option value="{{ b.id }}">{{ b.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="scheme">Scheme (Optional)</label>
+          <select name="scheme" id="scheme">
+            <option value="">All Accessible Schemes</option>
+            {% for s in schemes %}
+              <option value="{{ s.id }}">{{ s.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div>
+          <label for="policy_numbers">Paste Policy Numbers (one per line, or <code>PolicyNo,Amount</code> / Excel columns)</label>
+          <textarea name="policy_numbers" id="policy_numbers" rows="5" placeholder="ABS000003&#10;GFS102&#10;TH000094, 150.00"></textarea>
+        </div>
+        <div>
+          <label for="paid_file">Or Upload CSV / Excel (.xlsx) File</label>
+          <input type="file" name="paid_file" id="paid_file" accept=".csv,.xlsx">
+          <p class="mt-2 text-xs text-slate-400">Auto-detects <code>Policy Number</code> (or <code>Membership Number</code>) and optional <code>Amount</code> columns. Base policies automatically count linked <code>-1/-2</code> or <code>/1//2</code> sub-policies.</p>
+        </div>
+      </div>
+
+      <div class="flex justify-end">
+        <button type="submit" class="inline-flex items-center rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700">
+          <i class="fa-solid fa-magnifying-glass mr-2"></i> Match Paid Policies
+        </button>
+      </div>
+    </form>
+  </section>
+
+  {% if active_batch %}
+  <!-- Active Batch Match Review -->
+  <section class="rounded-xl border border-gray-200 bg-white p-6 text-gray-900 shadow-sm space-y-5">
+    <div class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+      <div>
+        <h2 class="text-lg font-semibold text-gray-900">Batch #{{ active_batch.pk }} &mdash; {{ active_batch.coverage_month|date:'F Y' }}</h2>
+        <p class="text-sm text-gray-600">Source: {{ active_batch.source_name }} &middot; Status: <span class="font-semibold">{{ active_batch.get_status_display }}</span></p>
+      </div>
+      {% if active_batch.status == 'DRAFT' and batch_stats.matched > 0 %}
+      <form method="post" action="{% url 'payments:apply_paid_policy_batch' active_batch.pk %}">
+        {% csrf_token %}
+        <button type="submit" class="inline-flex items-center rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700">
+          <i class="fa-solid fa-check-double mr-2"></i> Allocate {{ batch_stats.matched }} Matched Policy(s) to Ledger
+        </button>
+      </form>
+      {% endif %}
+    </div>
+
+    <div class="grid grid-cols-2 md:grid-cols-5 gap-3">
+      <div class="rounded-lg border border-gray-200 p-3">
+        <div class="text-xs uppercase text-gray-500">Submitted Lines</div>
+        <div class="text-xl font-bold text-gray-900">{{ batch_stats.total }}</div>
+      </div>
+      <div class="rounded-lg border border-emerald-200 bg-emerald-50 p-3">
+        <div class="text-xs uppercase text-emerald-700">Matched</div>
+        <div class="text-xl font-bold text-emerald-800">{{ batch_stats.matched }}</div>
+      </div>
+      <div class="rounded-lg border {% if batch_stats.unmatched == 0 %}border-emerald-200 bg-emerald-50{% else %}border-rose-200 bg-rose-50{% endif %} p-3">
+        <div class="text-xs uppercase {% if batch_stats.unmatched == 0 %}text-emerald-700{% else %}text-rose-700{% endif %}">Unmatched</div>
+        <div class="text-xl font-bold {% if batch_stats.unmatched == 0 %}text-emerald-800{% else %}text-rose-800{% endif %}">{{ batch_stats.unmatched }}</div>
+      </div>
+      <div class="rounded-lg border border-amber-200 bg-amber-50 p-3">
+        <div class="text-xs uppercase text-amber-700">Duplicates</div>
+        <div class="text-xl font-bold text-amber-800">{{ batch_stats.duplicate }}</div>
+      </div>
+      <div class="rounded-lg border border-indigo-200 bg-indigo-50 p-3">
+        <div class="text-xs uppercase text-indigo-700">Total Policies Covered</div>
+        <div class="text-xl font-bold text-indigo-800">{{ batch_stats.policies_covered }}</div>
+      </div>
+    </div>
+
+    <div class="overflow-x-auto">
+      <table class="min-w-full text-sm">
+        <thead class="bg-gray-50 text-gray-700">
+          <tr>
+            <th class="px-3 py-2 text-left">Submitted Policy No.</th>
+            <th class="px-3 py-2 text-left">Status</th>
+            <th class="px-3 py-2 text-left">Scheme</th>
+            <th class="px-3 py-2 text-left">Main Member</th>
+            <th class="px-3 py-2 text-left">Plan</th>
+            <th class="px-3 py-2 text-right">Policies Covered</th>
+            <th class="px-3 py-2 text-left">Notes</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-gray-100">
+          {% for entry in entries %}
+          <tr class="{% if entry.match_status == 'UNMATCHED' %}bg-rose-50/70{% elif entry.match_status == 'DUPLICATE' %}bg-amber-50/60{% endif %}">
+            <td class="px-3 py-2 font-medium">{{ entry.raw_policy_number }}</td>
+            <td class="px-3 py-2">
+              {% if entry.match_status == 'MATCHED' %}
+                <span class="inline-flex items-center rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">Matched</span>
+              {% elif entry.match_status == 'UNMATCHED' %}
+                <span class="inline-flex items-center rounded-full bg-rose-100 px-2 py-0.5 text-xs font-semibold text-rose-800">Unmatched</span>
+              {% else %}
+                <span class="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">Duplicate</span>
+              {% endif %}
+            </td>
+            <td class="px-3 py-2">{% if entry.matched_policy and entry.matched_policy.scheme %}{{ entry.matched_policy.scheme.name }}{% else %}-{% endif %}</td>
+            <td class="px-3 py-2">{% if entry.matched_policy %}{{ entry.matched_policy.member.first_name }} {{ entry.matched_policy.member.last_name }}{% else %}-{% endif %}</td>
+            <td class="px-3 py-2">{% if entry.matched_policy and entry.matched_policy.plan %}{{ entry.matched_policy.plan.name }}{% else %}-{% endif %}</td>
+            <td class="px-3 py-2 text-right font-semibold">{{ entry.policies_covered_count }}</td>
+            <td class="px-3 py-2 text-gray-600">{{ entry.notes }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {% endif %}
+
+  {% if recent_batches %}
+  <section class="rounded-xl border border-slate-700 bg-slate-900/80 p-5">
+    <h2 class="text-sm font-semibold uppercase tracking-wide text-slate-300 mb-3">Recent Paid-Policy Batches</h2>
+    <div class="divide-y divide-slate-800 text-sm">
+      {% for b in recent_batches %}
+      <div class="flex items-center justify-between py-2.5">
+        <div>
+          <a href="{% url 'payments:paid_policies_batch' b.pk %}" class="font-medium text-emerald-400 hover:underline">Batch #{{ b.pk }} &mdash; {{ b.coverage_month|date:'F Y' }}</a>
+          <span class="ml-2 text-xs text-slate-400">{{ b.source_name }}</span>
+        </div>
+        <span class="rounded-full px-2.5 py-0.5 text-xs font-medium {% if b.status == 'APPLIED' %}bg-emerald-500/20 text-emerald-300{% else %}bg-amber-500/20 text-amber-300{% endif %}">{{ b.get_status_display }}</span>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

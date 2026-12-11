@@ -1,12 +1,22 @@
 from django.contrib import admin
-from .models import Scheme, Plan
+from .models import Scheme, Plan, RetailMarkupRequest
 
 @admin.register(Scheme)
 class SchemeAdmin(admin.ModelAdmin):
-    list_display = ('name', 'fsp_number', 'email', 'phone')
+    list_display = ('name', 'fsp_number', 'email', 'phone', 'allow_direct_retail_pricing', 'active')
+    list_filter = ('allow_direct_retail_pricing', 'active')
 
 @admin.register(Plan)
 class PlanAdmin(admin.ModelAdmin):
-    list_display = ('name', 'premium', 'underwriter', 'min_age', 'max_age', 'scheme')
-    list_filter = ('scheme', 'underwriter')
-    search_fields = ('name', 'description')
+    list_display = ('template_code', 'name', 'underwriter', 'catalog_scope', 'master_branch', 'scheme', 'premium', 'wholesale_rate', 'is_master_template', 'is_active')
+    list_filter = ('is_master_template', 'catalog_scope', 'master_branch', 'underwriter', 'is_wholesale', 'is_active', 'scheme')
+    search_fields = ('template_code', 'name', 'plan_type_group', 'description')
+
+@admin.register(RetailMarkupRequest)
+class RetailMarkupRequestAdmin(admin.ModelAdmin):
+    list_display = (
+        'plan', 'scheme', 'current_wholesale_rate', 'current_retail_rate',
+        'requested_retail_rate', 'requested_markup', 'status', 'created_at',
+    )
+    list_filter = ('status', 'scheme')
+    search_fields = ('plan__name', 'scheme__name', 'reason')

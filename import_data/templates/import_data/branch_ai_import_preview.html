@@ -1,0 +1,116 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<div class="space-y-6">
+  <div class="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+    <div>
+      <h1 class="text-2xl font-semibold text-white">AI Branch Import Preview &mdash; Batch #{{ batch.pk }}</h1>
+      <p class="mt-1 text-sm text-slate-300">
+        Target Branch: <strong class="text-white">{{ batch.branch.name }}</strong> &middot;
+        File: <strong>{{ batch.source_filename }}</strong> &middot;
+        Engine: <span class="text-emerald-400">{{ batch.ai_provider_used }} ({{ batch.ai_model_used }})</span>
+        {% if batch.popia_zero_pii_mode %}
+          &middot; <span class="rounded-full bg-emerald-500/20 px-2 py-0.5 text-xs text-emerald-300">POPIA Zero-PII Mapped</span>
+        {% endif %}
+      </p>
+    </div>
+    <a href="{% url 'import_data:branch_ai_import' %}" class="inline-flex items-center rounded-lg border border-slate-600 bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700">New AI Import</a>
+  </div>
+
+  {% if batch.ai_notes %}
+  <div class="rounded-lg border border-sky-500/30 bg-sky-950/40 px-4 py-3 text-sm text-sky-100">
+    <i class="fa-solid fa-circle-info mr-1.5 text-sky-400"></i> {{ batch.ai_notes }}
+  </div>
+  {% endif %}
+
+  <!-- KPI Summary -->
+  <div class="grid grid-cols-2 md:grid-cols-5 gap-4">
+    <div class="rounded-lg bg-white p-4 text-gray-900 shadow-sm">
+      <div class="text-xs uppercase text-gray-500">Total Staged</div>
+      <div class="text-2xl font-bold">{{ batch.total_rows }}</div>
+    </div>
+    <div class="rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-emerald-900">
+      <div class="text-xs uppercase text-emerald-700">Valid (OK)</div>
+      <div class="text-2xl font-bold">{{ batch.valid_rows }}</div>
+    </div>
+    <div class="rounded-lg border border-amber-200 bg-amber-50 p-4 text-amber-900">
+      <div class="text-xs uppercase text-amber-700">Warnings</div>
+      <div class="text-2xl font-bold">{{ batch.warning_rows }}</div>
+    </div>
+    <div class="rounded-lg border border-rose-200 bg-rose-50 p-4 text-rose-900">
+      <div class="text-xs uppercase text-rose-700">Errors</div>
+      <div class="text-2xl font-bold">{{ batch.error_rows }}</div>
+    </div>
+    <div class="rounded-lg bg-white p-4 text-gray-900 shadow-sm">
+      <div class="text-xs uppercase text-gray-500">Status</div>
+      <div class="text-lg font-bold">{{ batch.get_status_display }}</div>
+      {% if batch.status == 'COMMITTED' %}
+        <div class="text-xs text-emerald-700">{{ batch.committed_policies }} policies, {{ batch.committed_dependents }} dependents</div>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Commit Bar -->
+  {% if batch.status == 'STAGED' %}
+  <section class="rounded-xl border border-emerald-300 bg-white p-5 text-gray-900 shadow-sm">
+    <form method="post" action="{% url 'import_data:branch_ai_import_commit' batch.pk %}" class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+      {% csrf_token %}
+      <div class="flex flex-wrap items-center gap-5 text-sm">
+        <label class="inline-flex items-center gap-2 text-gray-800 mb-0">
+          <input type="checkbox" name="auto_create_schemes" checked class="h-4 w-4 rounded text-emerald-600">
+          <span>Auto-create missing Schemes under {{ batch.branch.name }}</span>
+        </label>
+        <label class="inline-flex items-center gap-2 text-gray-800 mb-0">
+          <input type="checkbox" name="skip_errors" checked class="h-4 w-4 rounded text-emerald-600">
+          <span>Skip rows with Errors</span>
+        </label>
+      </div>
+      <button type="submit" class="inline-flex items-center rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700">
+        <i class="fa-solid fa-database mr-2"></i> Commit Selected Rows to {{ batch.branch.name }}
+      </button>
+    </form>
+  </section>
+  {% endif %}
+
+  <!-- Filter Tabs -->
+  <div class="flex flex-wrap items-center gap-2 text-sm">
+    <a href="?" class="rounded-lg px-3 py-1.5 font-medium {% if not status_filter %}bg-emerald-600 text-white{% else %}bg-slate-800 text-slate-300 hover:bg-slate-700{% endif %}">All ({{ batch.total_rows }})</a>
+    <a href="?status=OK" class="rounded-lg px-3 py-1.5 font-medium {% if status_filter == 'OK' %}bg-emerald-600 text-white{% else %}bg-slate-800 text-slate-300 hover:bg-slate-700{% endif %}">OK ({{ batch.valid_rows }})</a>
+    <a href="?status=WARNING" class="rounded-lg px-3 py-1.5 font-medium {% if status_filter == 'WARNING' %}bg-amber-600 text-white{% else %}bg-slate-800 text-slate-300 hover:bg-slate-700{% endif %}">Warnings ({{ batch.warning_rows }})</a>
+    <a href="?status=ERROR" class="rounded-lg px-3 py-1.5 font-medium {% if status_filter == 'ERROR' %}bg-rose-600 text-white{% else %}bg-slate-800 text-slate-300 hover:bg-slate-700{% endif %}">Errors ({{ batch.error_rows }})</a>
+    {% if total_filtered > 300 %}
+      <span class="ml-auto text-xs text-slate-400">Showing first 300 of {{ total_filtered }} filtered rows</span>
+    {% endif %}
+  </div>
+
+  <!-- Interactive HTMX Staging Table -->
+  <div class="rounded-xl border border-gray-200 bg-white text-gray-900 shadow-sm overflow-x-auto">
+    <table class="min-w-full text-xs">
+      <thead class="bg-gray-50 text-gray-700">
+        <tr>
+          <th class="px-2 py-3 text-center">Inc</th>
+          <th class="px-2 py-3 text-left">Sheet / Row</th>
+          <th class="px-2 py-3 text-left">Scheme</th>
+          <th class="px-2 py-3 text-left">Policy No.</th>
+          <th class="px-2 py-3 text-left">Relationship</th>
+          <th class="px-2 py-3 text-left">First Name</th>
+          <th class="px-2 py-3 text-left">Surname</th>
+          <th class="px-2 py-3 text-left">ID Number</th>
+          <th class="px-2 py-3 text-left">Plan Match</th>
+          <th class="px-2 py-3 text-left">Validation (Col Y)</th>
+          <th class="px-2 py-3 text-center">Save</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-gray-100">
+        {% for row in rows %}
+          {% include 'import_data/partials/branch_ai_row.html' %}
+        {% empty %}
+        <tr>
+          <td colspan="11" class="px-4 py-8 text-center text-gray-500">No rows match the selected filter.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

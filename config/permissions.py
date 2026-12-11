@@ -139,6 +139,24 @@ def can_view_amendments_report(user):
         return True
     return user_has_role(user, 'Administrator', 'Branch Owner')
 
+
+def can_view_bordereau_report(user):
+    if user.is_superuser:
+        return True
+    return user_has_role(user, 'Administrator', 'Branch Owner', 'Finance Officer')
+
+
+def can_view_reconciliation_report(user):
+    if user.is_superuser:
+        return True
+    return user_has_role(user, 'Administrator', 'Branch Owner', 'Finance Officer')
+
+
+def can_use_ai_branch_import(user):
+    if user.is_superuser:
+        return True
+    return user_has_role(user, 'Administrator', 'Branch Owner', 'Internal Admin')
+
 # Permission helpers
 def has_permission(user, permission):
     """

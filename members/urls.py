@@ -2,8 +2,11 @@ from django.urls import path, include
 from . import views
 from .views_find_policy import find_policy
 from .views_policy_detail import (
-    policy_detail, add_dependent, add_beneficiary, 
-    delete_dependent, delete_beneficiary
+    policy_detail, add_dependent, add_beneficiary,
+    delete_dependent, delete_beneficiary,
+    cancel_policy, reinstate_policy,
+    add_policy_note, delete_policy_note,
+    send_policy_sms, send_policy_email, send_policy_whatsapp,
 )
 from .views_diy import diy_signup_start  # Legacy DIY view
 from .views_multi_step import (
@@ -55,6 +58,13 @@ urlpatterns = [
 
     # Policy detail page and actions
     path('detail/<int:policy_id>/',                             policy_detail,             name='policy_detail'),
+    path('detail/<int:policy_id>/cancel/',                      cancel_policy,             name='cancel_policy'),
+    path('detail/<int:policy_id>/reinstate/',                   reinstate_policy,          name='reinstate_policy'),
+    path('detail/<int:policy_id>/notes/add/',                   add_policy_note,           name='add_policy_note'),
+    path('detail/<int:policy_id>/notes/<int:note_id>/delete/',  delete_policy_note,        name='delete_policy_note'),
+    path('detail/<int:policy_id>/send-sms/',                    send_policy_sms,           name='send_sms'),
+    path('detail/<int:policy_id>/send-email/',                  send_policy_email,         name='send_email'),
+    path('detail/<int:policy_id>/send-whatsapp/',               send_policy_whatsapp,      name='send_whatsapp'),
     path('detail/<int:policy_id>/add-dependent/',                add_dependent,             name='add_dependent'),
     path('detail/<int:policy_id>/add-beneficiary/',              add_beneficiary,           name='add_beneficiary'),
     path('detail/<int:policy_id>/delete-dependent/<int:dep_id>/',    delete_dependent,    name='delete_dependent'),

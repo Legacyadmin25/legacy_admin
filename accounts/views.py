@@ -106,44 +106,13 @@ class RoleBasedLoginView(LoginView):
     def get_success_url(self):
         """
         Determine the URL to redirect to after successful login.
-        
-        Returns:
-            str: The URL to redirect to after login
+        Uses Django's validated next URL if present, otherwise routes
+        through the unified role-based dashboard router (`dashboard:index`).
         """
-        user = self.request.user
-        
-        # Get the 'next' parameter from the request
-        next_url = self.request.GET.get('next')
-        if next_url:
-            return next_url
-            
-        # Check if user is a superuser
-        if user.is_superuser:
-            return reverse('accounts:dashboard:superuser_dashboard')
-            
-        # Get user's primary group based on role hierarchy
-        primary_group = get_primary_group(user)
-        
-        # Redirect based on primary group
-        if primary_group == 'Internal Admin':
-            return reverse('accounts:dashboard:superuser_dashboard')
-        elif primary_group == 'Administrator':
-            return reverse('accounts:dashboard:admin_dashboard')
-        elif primary_group == 'Branch Owner':
-            return reverse('accounts:dashboard:branch_dashboard')
-        elif primary_group == 'Scheme Manager':
-            return reverse('accounts:dashboard:scheme_dashboard')
-        elif primary_group == 'Finance Officer':
-            return reverse('accounts:dashboard:finance_dashboard')
-        elif primary_group == 'Claims Officer':
-            return reverse('accounts:dashboard:claims_dashboard')
-        elif primary_group == 'Agent':
-            return reverse('settings:agent_diy_link')
-        elif primary_group == 'Compliance Auditor':
-            return reverse('accounts:dashboard:compliance_dashboard')
-        
-        # Default fallback
-        return reverse('accounts:account:profile_update')
+        redirect_to = self.get_redirect_url()
+        if redirect_to:
+            return redirect_to
+        return reverse('dashboard:index')
     
     def form_valid(self, form):
         """
@@ -799,106 +768,19 @@ def check_email_availability(request):
     })
 
 
-# Dashboard Views
-class RoleBasedDashboard(LoginRequiredMixin, RoleBasedDashboardMixin, GroupRequiredMixin, TemplateView):
-    """
-    Base class for all role-based dashboards.
-    """
+# Dashboard Views (legacy accounts/dashboard/* URLs redirect to the unified dashboard app)
+class RoleBasedDashboard(LoginRequiredMixin, View):
+    """Redirect legacy accounts/dashboard/* routes to the unified dashboard router."""
     group_name = None
-    
-    def get_template_names(self):
-        """
-        Return the template name based on the user's role.
-        """
-        if self.group_name == 'Internal Admin':
-            return ['accounts/dashboards/superuser.html']
-        elif self.group_name == 'Administrator':
-            return ['accounts/dashboards/admin.html']
-        elif self.group_name == 'BranchOwner':
-            return ['accounts/dashboards/branch.html']
-        elif self.group_name == 'SchemeManager':
-            return ['accounts/dashboards/scheme.html']
-        elif self.group_name == 'Agent':
-            return ['accounts/dashboards/agent.html']
-        elif self.group_name == 'Finance Officer':
-            return ['accounts/dashboards/finance.html']
-        elif self.group_name == 'Claims Officer':
-            return ['accounts/dashboards/claims.html']
-        elif self.group_name == 'Compliance Auditor':
-            return ['accounts/dashboards/compliance.html']
-        else:
-            return ['accounts/dashboards/default.html']
-        
-    def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
-        user = self.request.user
-        
-        # Add role-specific data
-        if self.group_name == 'BranchOwner':
-            # Add branch-specific data
-            context['branches'] = user.branches.all() if hasattr(user, 'branches') else []
-            context['total_schemes'] = sum(branch.schemes.count() for branch in context['branches']) if context['branches'] else 0
-            context['total_policies'] = self.get_branch_policies_count(user)
-            
-        elif self.group_name == 'SchemeManager':
-            # Add scheme-specific data
-            context['schemes'] = user.schemes.all() if hasattr(user, 'schemes') else []
-            context['total_policies'] = self.get_scheme_policies_count(user)
-            context['total_agents'] = self.get_scheme_agents_count(user)
-            
-        elif self.group_name == 'Agent':
-            # Add agent-specific data
-            context['total_policies'] = self.get_agent_policies_count(user)
-            context['recent_policies'] = self.get_agent_recent_policies(user)
-            
-        return context
-        
-    def get_branch_policies_count(self, user):
-        # This would be implemented based on your data model
-        return 0
-        
-    def get_scheme_policies_count(self, user):
-        # This would be implemented based on your data model
-        return 0
-        
-    def get_scheme_agents_count(self, user):
-        # This would be implemented based on your data model
-        return 0
-        
-    def get_agent_policies_count(self, user):
-        # This would be implemented based on your data model
-        return 0
-        
-    def get_agent_recent_policies(self, user):
-        # This would be implemented based on your data model
-        return []
 
-class SuperuserDashboard(LoginRequiredMixin, RoleBasedDashboardMixin, TemplateView):
-    template_name = "accounts/superuser_dashboard.html"
-    
-    def dispatch(self, request, *args, **kwargs):
-        if not request.user.is_superuser:
-            messages.error(request, "You do not have permission to access the superuser dashboard.")
-            return redirect('dashboard:index')
-        return super().dispatch(request, *args, **kwargs)
-    
-    def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
-        
-        # Add superuser-specific data
-        context['total_users'] = User.objects.count()
-        context['total_groups'] = Group.objects.count()
-        context['role_permissions'] = ROLE_PERMISSIONS
-        
-        # System health metrics could be added here
-        context['system_health'] = {
-            'database_status': 'Healthy',
-            'cache_status': 'Healthy',
-            'storage_status': 'Healthy',
-            'api_status': 'Healthy',
-        }
-        
-        return context
+    def get(self, request, *args, **kwargs):
+        return redirect('dashboard:index')
+
+
+class SuperuserDashboard(LoginRequiredMixin, View):
+    """Redirect legacy /accounts/dashboard/superuser/ to the unified Executive Dashboard."""
+    def get(self, request, *args, **kwargs):
+        return redirect('dashboard:index')
 
 class AdminDashboard(RoleBasedDashboard):
     template_name = "accounts/admin_dashboard.html"

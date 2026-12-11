@@ -1,59 +1,363 @@
 {% extends "base.html" %}
-{% block content %}
-<div class="w-full px-6 py-8">
 
-  <!-- Header -->
-  <div class="flex items-center justify-between">
-    <h1 class="text-2xl font-bold text-blue-700">📊 Scheme Dashboard: {{ scheme.name }}</h1>
-    <a href="{% url 'settings:scheme' %}" class="text-sm text-blue-600 hover:underline">
-      ← Back to Schemes
+{% block title %}Scheme Dashboard{% if scheme %} — {{ scheme.name }}{% endif %}{% endblock %}
+
+{% block content %}
+<div class="space-y-6" x-data="{
+  markupModalOpen: false,
+  actionUrl: '',
+  planName: '',
+  wholesaleRate: 0,
+  currentRetail: 0,
+  requestedRetail: 0,
+  openMarkupModal(url, name, wholesale, retail) {
+    this.actionUrl = url;
+    this.planName = name;
+    this.wholesaleRate = parseFloat(wholesale) || 0;
+    this.currentRetail = parseFloat(retail) || 0;
+    this.requestedRetail = parseFloat(retail) || 0;
+    this.markupModalOpen = true;
+  },
+  get projectedMarkup() {
+    const req = parseFloat(this.requestedRetail) || 0;
+    return (req - this.wholesaleRate).toFixed(2);
+  },
+  get projectedMarginPct() {
+    const req = parseFloat(this.requestedRetail) || 0;
+    if (req <= 0) return '0.00';
+    return (((req - this.wholesaleRate) / req) * 100).toFixed(2);
+  }
+}">
+  {% if messages %}
+    <div class="space-y-2">
+      {% for message in messages %}
+        <div class="rounded-xl border px-4 py-3 text-sm {% if 'error' in message.tags %}border-rose-400/40 bg-rose-950/60 text-rose-100{% elif 'warning' in message.tags %}border-amber-400/40 bg-amber-950/60 text-amber-100{% else %}border-emerald-400/40 bg-emerald-950/60 text-emerald-100{% endif %}">
+          {{ message }}
+        </div>
+      {% endfor %}
+    </div>
+  {% endif %}
+  {% if error %}
+    <div class="rounded-xl border border-amber-400/40 bg-amber-950/40 p-6 text-amber-100">
+      <h1 class="text-xl font-bold mb-2">Scheme Dashboard</h1>
+      <p>{{ error }}</p>
+    </div>
+  {% else %}
+  <!-- Breadcrumb & Controls -->
+  <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+    <div>
+      <div class="text-xs uppercase tracking-wider text-emerald-400 font-semibold">
+        {% if can_see_internal_margins and scheme.branch %}
+          <a href="{% url 'dashboard:branch_dashboard_detail' scheme.branch.pk %}?month={{ cover_month|date:'Y-m' }}" class="hover:underline">Branch: {{ scheme.branch.name }}</a> &rarr;
+        {% elif scheme.branch %}
+          Branch: {{ scheme.branch.name }} &rarr;
+        {% endif %}
+        Scheme Dashboard
+      </div>
+      <h1 class="text-2xl font-bold text-white mt-0.5">{{ scheme.name }}</h1>
+      <p class="mt-1 text-sm text-slate-300">
+        FSP: {{ scheme.fsp_number|default:'-' }} &middot; {{ kpis.active_policies }} Active Policies &middot; {{ kpis.total_lives }} Insured Lives &middot; Period: <strong class="text-white">{{ cover_month|date:"F Y" }}</strong>
+      </p>
+    </div>
+
+    <form method="get" class="flex flex-wrap items-center gap-2">
+      {% if accessible_schemes|length > 1 %}
+      <select onchange="if(this.value) window.location.href=this.value;" class="!w-auto !py-2 !px-3 text-sm">
+        {% for s in accessible_schemes %}
+          <option value="{% url 'dashboard:scheme_dashboard' s.pk %}?month={{ cover_month|date:'Y-m' }}" {% if s.pk == scheme.pk %}selected{% endif %}>{{ s.name }}</option>
+        {% endfor %}
+      </select>
+      {% endif %}
+      <input type="month" name="month" value="{{ cover_month|date:'Y-m' }}" class="!w-auto !py-2 !px-3 text-sm">
+      <button type="submit" class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700">Apply</button>
+    </form>
+  </div>
+
+  <!-- Quick Links -->
+  <div class="flex flex-wrap gap-2">
+    <a href="{% url 'members:step1_personal' %}" class="inline-flex items-center rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700">
+      <i class="fa-solid fa-plus mr-1.5"></i> Capture Policy
+    </a>
+    <a href="{% url 'reports:all_members_report' %}?scheme={{ scheme.pk }}" class="inline-flex items-center rounded-lg bg-slate-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-600">
+      <i class="fa-solid fa-users mr-1.5"></i> All Members Report
+    </a>
+    <a href="{% url 'reports:payment_allocation_report' %}?scheme={{ scheme.pk }}&cover_month={{ cover_month|date:'Y-m' }}&version={% if can_see_internal_margins %}admin{% else %}scheme{% endif %}" class="inline-flex items-center rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700">
+      <i class="fa-solid fa-money-check-dollar mr-1.5"></i> Monthly Payment Report
+    </a>
+    <a href="{% url 'schemes:retail_pricing_scheme' scheme.pk %}" class="inline-flex items-center rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700">
+      <i class="fa-solid fa-hand-holding-dollar mr-1.5"></i> Manage Retail Prices
+    </a>
+    <a href="{% url 'schemes:retail_markup_requests' %}" class="inline-flex items-center rounded-lg border border-slate-600 bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700">
+      <i class="fa-solid fa-tags mr-1.5 text-emerald-400"></i> Price Change Requests{% if pending_markup_requests_count %} ({{ pending_markup_requests_count }}){% endif %}
     </a>
   </div>
 
-  <!-- Stats -->
-  <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-    <div class="bg-white p-4 rounded shadow">
-      <p class="text-gray-500 text-sm">Total Policies</p>
-      <p class="text-2xl font-bold text-gray-800">{{ policy_count }}</p>
+  <!-- Financial KPIs (Scheme View: Retail -> Wholesale Payable to Branch -> Scheme Markup Profit) -->
+  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+    <div class="rounded-xl border border-gray-200 bg-white p-4 text-gray-900 shadow-sm">
+      <div class="text-xs font-semibold uppercase tracking-wide text-gray-500">Active / Paid Policies</div>
+      <div class="mt-1 text-2xl font-bold text-gray-900">{{ kpis.active_policies }} <span class="text-sm font-normal text-gray-500">/ {{ kpis.paid_policies }} paid</span></div>
+      <div class="mt-1 text-xs text-gray-500">Collection: <strong class="text-emerald-700">{{ kpis.collection_rate_pct }}%</strong> &middot; Lapsed: {{ kpis.lapsed_policies }}</div>
     </div>
-    <div class="bg-white p-4 rounded shadow">
-      <p class="text-gray-500 text-sm">Total Members</p>
-      <p class="text-2xl font-bold text-gray-800">{{ member_count }}</p>
+    <div class="rounded-xl border border-gray-200 bg-white p-4 text-gray-900 shadow-sm">
+      <div class="text-xs font-semibold uppercase tracking-wide text-gray-500">Potential Retail</div>
+      <div class="mt-1 text-2xl font-bold text-gray-900">R{{ kpis.potential_retail|floatformat:2 }}</div>
+      <div class="mt-1 text-xs text-gray-500">Actual Collected ({{ cover_month|date:"M" }}): <strong class="text-emerald-700">R{{ kpis.actual_allocated|floatformat:2 }}</strong></div>
     </div>
-    <div class="bg-white p-4 rounded shadow">
-      <p class="text-gray-500 text-sm">New Signups (This Month)</p>
-      <p class="text-2xl font-bold text-gray-800">{{ new_signups }}</p>
+    <div class="rounded-xl border border-amber-200 bg-white p-4 text-gray-900 shadow-sm">
+      <div class="text-xs font-semibold uppercase tracking-wide text-amber-700">Wholesale Payable to Branch</div>
+      <div class="mt-1 text-2xl font-bold text-amber-900">R{{ kpis.potential_wholesale|floatformat:2 }}</div>
+      <div class="mt-1 text-xs text-gray-500">Paid Wholesale: <strong>R{{ kpis.actual_wholesale|floatformat:2 }}</strong></div>
     </div>
+    <div class="rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-emerald-950 shadow-sm">
+      <div class="text-xs font-semibold uppercase tracking-wide text-emerald-700">Scheme Markup (Profit)</div>
+      <div class="mt-1 text-2xl font-bold text-emerald-800">R{{ kpis.actual_scheme_markup|floatformat:2 }}</div>
+      <div class="mt-1 text-xs text-emerald-700">Markup: <strong>{{ kpis.actual_scheme_margin_pct }}%</strong> &middot; Potential: R{{ kpis.potential_scheme_markup|floatformat:2 }}</div>
+    </div>
+    {% if can_see_net_risk %}
+    <div class="rounded-xl border border-indigo-200 bg-white p-4 text-gray-900 shadow-sm">
+      <div class="text-xs font-semibold uppercase tracking-wide text-indigo-600">Net Risk &amp; LG Portion</div>
+      <div class="mt-1 text-2xl font-bold text-indigo-700">R{{ kpis.potential_uw|floatformat:2 }}</div>
+      <div class="mt-1 text-xs text-gray-500">Paid Net Risk: <strong>R{{ kpis.actual_uw|floatformat:2 }}</strong> &middot; LG: R{{ kpis.actual_lg_portion|floatformat:2 }}</div>
+    </div>
+    {% elif can_see_binder %}
+    <div class="rounded-xl border border-indigo-200 bg-white p-4 text-gray-900 shadow-sm">
+      <div class="text-xs font-semibold uppercase tracking-wide text-indigo-600">Branch Binder &amp; Markup</div>
+      <div class="mt-1 text-2xl font-bold text-indigo-700">R{{ kpis.potential_binder|floatformat:2 }}</div>
+      <div class="mt-1 text-xs text-gray-500">Branch Profit: <strong class="text-emerald-700">R{{ kpis.actual_branch_markup|floatformat:2 }}</strong></div>
+    </div>
+    {% else %}
+    <div class="rounded-xl border border-gray-200 bg-white p-4 text-gray-900 shadow-sm">
+      <div class="text-xs font-semibold uppercase tracking-wide text-gray-500">Insured Lives &amp; Arrears</div>
+      <div class="mt-1 text-2xl font-bold text-gray-900">{{ kpis.total_lives }}</div>
+      <div class="mt-1 text-xs text-gray-500">Uncollected: <strong class="text-amber-700">R{{ kpis.uncollected_potential_retail|floatformat:2 }}</strong></div>
+    </div>
+    {% endif %}
   </div>
 
-  <!-- Agent Table -->
-  <div class="mt-8">
-    <h2 class="text-xl font-semibold text-gray-800 mb-3">Agents Under This Scheme</h2>
-    <div class="overflow-x-auto bg-white rounded shadow">
-      <table class="min-w-full text-sm divide-y divide-gray-200">
-        <thead class="bg-gray-50 text-gray-700 text-xs uppercase">
+  <!-- Plan-Level Rates & Markup Breakdown (from Plan Creator) -->
+  <section class="rounded-xl border border-gray-200 bg-white text-gray-900 shadow-sm overflow-x-auto">
+    <div class="border-b border-gray-100 px-5 py-4">
+      <h2 class="text-base font-semibold text-gray-900">Plans &amp; Rate Structure Under {{ scheme.name }}</h2>
+      <p class="text-xs text-gray-500">Pulled directly from Plan Creator setup ({% if can_see_net_risk %}4-tier ladder: Net Risk, Binder, Wholesale &amp; Retail{% elif can_see_binder %}Binder, Wholesale, Branch Markup &amp; Retail{% else %}Wholesale Cost to Branch, Scheme Markup &amp; Retail{% endif %}).</p>
+    </div>
+    <table class="min-w-full text-sm">
+      <thead class="bg-gray-50 text-xs uppercase text-gray-600">
+        <tr>
+          <th class="px-4 py-3 text-left">Plan</th>
+          <th class="px-3 py-3 text-right">Active</th>
+          <th class="px-3 py-3 text-right">Retail Rate</th>
+          <th class="px-3 py-3 text-right">Wholesale Cost</th>
+          <th class="px-3 py-3 text-right">Scheme Markup</th>
+          <th class="px-3 py-3 text-right">Potential Retail</th>
+          <th class="px-3 py-3 text-right">Potential Markup</th>
+          {% if can_see_binder %}
+            <th class="px-3 py-3 text-left">Underwriter</th>
+            <th class="px-3 py-3 text-right">Binder Rate</th>
+            <th class="px-3 py-3 text-right">Branch Markup</th>
+          {% endif %}
+          {% if can_see_net_risk %}
+            <th class="px-3 py-3 text-right">Net Risk Rate</th>
+            <th class="px-3 py-3 text-right">Exec Spread</th>
+          {% endif %}
+          {% if can_request_retail_markup %}
+            <th class="px-3 py-3 text-right">Retail Price</th>
+          {% endif %}
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-gray-100">
+        {% for pr in plan_rows %}
+        <tr class="hover:bg-gray-50">
+          <td class="px-4 py-3 font-medium">
+            {% if pr.plan.template_code %}
+              <span class="mr-1.5 inline-block rounded bg-indigo-100 px-1.5 py-0.5 font-mono text-[11px] font-bold text-indigo-800">{{ pr.plan.template_code }}</span>
+            {% endif %}
+            {{ pr.plan.name }}
+          </td>
+          <td class="px-3 py-3 text-right font-semibold">{{ pr.active_policies }}</td>
+          <td class="px-3 py-3 text-right">R{{ pr.retail_premium|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-right text-amber-800">R{{ pr.wholesale_amount|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-right font-semibold text-emerald-700">R{{ pr.scheme_markup|floatformat:2 }} <span class="text-xs text-gray-400">({{ pr.scheme_margin_pct }}%)</span></td>
+          <td class="px-3 py-3 text-right">R{{ pr.potential_retail|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-right font-semibold text-emerald-700">R{{ pr.potential_scheme_markup|floatformat:2 }}</td>
+          {% if can_see_binder %}
+            <td class="px-3 py-3">{{ pr.underwriter|default:'-' }}</td>
+            <td class="px-3 py-3 text-right text-indigo-700">R{{ pr.binder_rate|floatformat:2 }}</td>
+            <td class="px-3 py-3 text-right font-medium text-indigo-700">R{{ pr.branch_markup|floatformat:2 }}</td>
+          {% endif %}
+          {% if can_see_net_risk %}
+            <td class="px-3 py-3 text-right text-slate-700">R{{ pr.uw_premium|floatformat:2 }}</td>
+            <td class="px-3 py-3 text-right font-semibold text-emerald-700">R{{ pr.exec_spread|floatformat:2 }}</td>
+          {% endif %}
+          {% if can_request_retail_markup %}
+            <td class="px-3 py-3 text-right">
+              <button type="button"
+                @click="openMarkupModal('{% url 'schemes:request_retail_markup' scheme.pk pr.plan.pk %}', '{{ pr.plan.name|escapejs }}', '{{ pr.wholesale_amount|floatformat:2 }}', '{{ pr.retail_premium|floatformat:2 }}')"
+                class="rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-100">
+                Request Markup
+              </button>
+            </td>
+          {% endif %}
+        </tr>
+        {% empty %}
+        <tr><td colspan="13" class="px-4 py-6 text-center text-gray-500">No plans configured under this scheme yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  {% if scheme_markup_requests %}
+  <section class="rounded-xl border border-gray-200 bg-white text-gray-900 shadow-sm overflow-x-auto">
+    <div class="flex items-center justify-between border-b border-gray-100 px-5 py-4">
+      <div>
+        <h2 class="text-base font-semibold text-gray-900">Recent Retail Markup Requests</h2>
+        <p class="text-xs text-gray-500">Submitted retail selling price changes awaiting or completed by Branch Owner review.</p>
+      </div>
+      <a href="{% url 'schemes:retail_markup_requests' %}" class="text-xs font-medium text-blue-600 hover:underline">View All &rarr;</a>
+    </div>
+    <table class="min-w-full text-sm">
+      <thead class="bg-gray-50 text-xs uppercase text-gray-600">
+        <tr>
+          <th class="px-4 py-2 text-left">Plan</th>
+          <th class="px-3 py-2 text-right">Wholesale Cost</th>
+          <th class="px-3 py-2 text-right">Old Retail</th>
+          <th class="px-3 py-2 text-right">Requested Retail</th>
+          <th class="px-3 py-2 text-right">New Markup</th>
+          <th class="px-3 py-2 text-center">Status</th>
+          <th class="px-3 py-2 text-left">Notes</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-gray-100">
+        {% for req in scheme_markup_requests %}
+        <tr>
+          <td class="px-4 py-2.5 font-medium">{{ req.plan.name }}</td>
+          <td class="px-3 py-2.5 text-right text-amber-800">R{{ req.current_wholesale_rate|floatformat:2 }}</td>
+          <td class="px-3 py-2.5 text-right text-gray-500">R{{ req.current_retail_rate|floatformat:2 }}</td>
+          <td class="px-3 py-2.5 text-right font-semibold text-gray-900">R{{ req.requested_retail_rate|floatformat:2 }}</td>
+          <td class="px-3 py-2.5 text-right font-semibold text-emerald-700">R{{ req.requested_markup|floatformat:2 }}</td>
+          <td class="px-3 py-2.5 text-center">
+            {% if req.status == 'pending' %}
+              <span class="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">Pending</span>
+            {% elif req.status == 'approved' %}
+              <span class="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">Approved</span>
+            {% else %}
+              <span class="rounded-full bg-rose-100 px-2 py-0.5 text-xs font-semibold text-rose-800">Rejected</span>
+            {% endif %}
+          </td>
+          <td class="px-3 py-2.5 text-xs text-gray-600">{{ req.review_notes|default:req.reason|default:'-' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+  {% endif %}
+
+  {% if can_request_retail_markup %}
+  {# Retail Markup Request Modal (Scheme-safe: Wholesale Cost & Retail Selling Price only) #}
+  <div x-cloak x-show="markupModalOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm" @keydown.escape.window="markupModalOpen = false">
+    <div class="w-full max-w-md rounded-2xl border border-gray-200 bg-white p-6 text-gray-900 shadow-2xl" @click.away="markupModalOpen = false">
+      <div class="flex items-start justify-between border-b border-gray-100 pb-3">
+        <div>
+          <h3 class="!mb-0 text-base font-bold !text-gray-900">Request Retail Price Change</h3>
+          <p class="mt-0.5 text-xs text-gray-500" x-text="planName"></p>
+        </div>
+        <button type="button" @click="markupModalOpen = false" class="text-gray-400 hover:text-gray-600">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <form method="post" :action="actionUrl" class="mt-4 space-y-4">
+        {% csrf_token %}
+        <div class="grid grid-cols-2 gap-3 rounded-xl bg-gray-50 p-3 text-xs">
+          <div>
+            <div class="text-gray-500">Wholesale Cost (to Branch)</div>
+            <div class="mt-0.5 text-sm font-bold text-amber-800">R<span x-text="wholesaleRate.toFixed(2)"></span></div>
+          </div>
+          <div>
+            <div class="text-gray-500">Current Retail Price</div>
+            <div class="mt-0.5 text-sm font-bold text-gray-900">R<span x-text="currentRetail.toFixed(2)"></span></div>
+          </div>
+        </div>
+
+        <div>
+          <label class="!text-gray-700">New Retail Selling Price (R)</label>
+          <input type="number" step="0.01" :min="wholesaleRate.toFixed(2)" name="requested_retail_rate" x-model="requestedRetail" required class="!bg-white !text-gray-900 !border-gray-300">
+          <p class="mt-1 text-xs" :class="parseFloat(projectedMarkup) < 0 ? 'text-rose-600 font-semibold' : 'text-emerald-700'">
+            Projected Scheme Markup: <strong>R<span x-text="projectedMarkup"></span></strong> (<span x-text="projectedMarginPct"></span>%)
+          </p>
+        </div>
+
+        <div>
+          <label class="!text-gray-700">Reason for Adjustment</label>
+          <textarea name="reason" rows="2" placeholder="e.g. Aligning parlour selling price with local market" class="!bg-white !text-gray-900 !border-gray-300 text-sm"></textarea>
+        </div>
+
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" @click="markupModalOpen = false" class="rounded-lg border border-gray-300 bg-white px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50">Cancel</button>
+          <button type="submit" :disabled="parseFloat(projectedMarkup) < 0" class="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">Submit Request</button>
+        </div>
+      </form>
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- Agents + Recent Policies -->
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <section class="rounded-xl border border-gray-200 bg-white text-gray-900 shadow-sm overflow-x-auto">
+      <div class="border-b border-gray-100 px-5 py-4">
+        <h2 class="text-base font-semibold text-gray-900">Agents Under {{ scheme.name }}</h2>
+      </div>
+      <table class="min-w-full text-sm">
+        <thead class="bg-gray-50 text-xs uppercase text-gray-600">
           <tr>
-            <th class="px-4 py-2 text-left">Full Name</th>
-            <th class="px-4 py-2 text-left">Email</th>
-            <th class="px-4 py-2 text-right">Policies Sold</th>
+            <th class="px-4 py-2 text-left">Agent</th>
+            <th class="px-3 py-2 text-left">Code</th>
+            <th class="px-3 py-2 text-right">Policies Sold</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-gray-100">
           {% for agent in agents %}
-          <tr class="hover:bg-gray-50">
-            <td class="px-4 py-2">{{ agent.full_name }}</td>
-            <td class="px-4 py-2">{{ agent.email }}</td>
-            <td class="px-4 py-2 text-right font-semibold text-blue-600">{{ agent.policy_count }}</td>
+          <tr>
+            <td class="px-4 py-2.5 font-medium">{{ agent.full_name }} {{ agent.surname }}</td>
+            <td class="px-3 py-2.5 text-gray-500">{{ agent.code }}</td>
+            <td class="px-3 py-2.5 text-right font-semibold text-blue-700">{{ agent.policy_count }}</td>
           </tr>
           {% empty %}
-          <tr>
-            <td colspan="3" class="text-center text-gray-500 italic px-4 py-6">No agents found.</td>
-          </tr>
+          <tr><td colspan="3" class="px-4 py-6 text-center text-gray-500">No agents assigned to this scheme.</td></tr>
           {% endfor %}
         </tbody>
       </table>
-    </div>
-  </div>
+    </section>
 
+    <section class="rounded-xl border border-gray-200 bg-white text-gray-900 shadow-sm overflow-x-auto">
+      <div class="border-b border-gray-100 px-5 py-4">
+        <h2 class="text-base font-semibold text-gray-900">Recent Policies</h2>
+      </div>
+      <table class="min-w-full text-sm">
+        <thead class="bg-gray-50 text-xs uppercase text-gray-600">
+          <tr>
+            <th class="px-4 py-2 text-left">Policy</th>
+            <th class="px-3 py-2 text-left">Member</th>
+            <th class="px-3 py-2 text-left">Plan</th>
+            <th class="px-3 py-2 text-right">Status</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-gray-100">
+          {% for p in recent_policies %}
+          <tr class="hover:bg-gray-50">
+            <td class="px-4 py-2.5 font-medium">
+              <a href="{% url 'members:policy_detail' p.pk %}" class="text-blue-700 hover:underline">{{ p.effective_policy_number }}</a>
+            </td>
+            <td class="px-3 py-2.5">{{ p.member.first_name }} {{ p.member.last_name }}</td>
+            <td class="px-3 py-2.5 text-xs text-gray-600">{{ p.plan.name|default:'-' }}</td>
+            <td class="px-3 py-2.5 text-right"><span class="rounded-full bg-gray-100 px-2 py-0.5 text-xs">{{ p.get_status_display }}</span></td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="4" class="px-4 py-6 text-center text-gray-500">No policies in this scheme yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+  </div>
+  {% endif %}
 </div>
 {% endblock %}

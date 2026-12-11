@@ -1,0 +1,381 @@
+import io
+from datetime import date
+from decimal import Decimal
+from unittest.mock import patch
+
+from dateutil.relativedelta import relativedelta
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
+from django.core import mail
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase, override_settings
+from django.urls import reverse
+from django.utils import timezone
+from openpyxl import Workbook
+
+from audit.models import AuditLog
+from branches.models import Bank, Branch
+from members.communications.models import EmailLog, SMSLog, WhatsAppLog
+from members.models import Member, Policy, PolicyNote
+from members.models_public_enrollment import EnrollmentLink, PublicApplication
+from members.utils_public_enrollment import convert_application_to_policy
+from payments.models import Payment, PaymentAllocation
+from payments.views_paid_policies import _match_policy
+from schemes.models import Plan, Scheme
+
+
+class Stage2PolicyServicingAndEnrollmentTests(TestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.superuser = User.objects.create_user(
+            username='admin_s2', password='password123', is_superuser=True, is_staff=True
+        )
+        self.g_branch_owner, _ = Group.objects.get_or_create(name='Branch Owner')
+        self.g_auditor, _ = Group.objects.get_or_create(name='Compliance Auditor')
+
+        self.bank = Bank.objects.create(name='FNB', branch_code='250655')
+        self.branch_a = Branch.objects.create(name='KZN Branch', bank=self.bank, code='KZN01')
+        self.branch_b = Branch.objects.create(name='Cape Branch', bank=self.bank, code='WC01')
+
+        self.scheme_a = Scheme.objects.create(
+            branch=self.branch_a,
+            name='Shepstone Funeral Scheme',
+            prefix='SFS',
+            registration_no='REG-SFS',
+            fsp_number='FSP-SFS',
+            email='sfs@example.com',
+            phone='0390001111',
+            debit_order_no='DO-SFS',
+            account_no='620001111',
+        )
+        self.plan_a = Plan.objects.create(
+            name='SFS Family R30k',
+            template_code='SFS30K',
+            scheme=self.scheme_a,
+            underwriter='Clientele',
+            policy_type='cash',
+            premium=Decimal('195.00'),
+            main_premium=Decimal('195.00'),
+            main_cover=Decimal('30000.00'),
+            main_uw_cover=Decimal('30000.00'),
+            main_uw_premium=Decimal('85.00'),
+            admin_fee=Decimal('25.00'),
+            scheme_fee=Decimal('15.00'),
+            office_fee=Decimal('10.00'),
+            waiting_period=6,
+            lapse_period=2,
+        )
+        self.member = Member.objects.create(
+            first_name='Sipho',
+            last_name='Dlamini',
+            id_number='9001015009087',
+            gender='Male',
+            date_of_birth=date(1990, 1, 1),
+            phone_number='0821234567',
+            email='sipho@example.com',
+        )
+        self.policy = Policy.objects.create(
+            member=self.member,
+            scheme=self.scheme_a,
+            plan=self.plan_a,
+            policy_number='SFS00001',
+            membership_number='SFS00001',
+            underwriter_policy_number='CL-2026-99881',
+            status='active',
+            start_date=date(2026, 1, 1),
+            inception_date=date(2026, 2, 1),
+            cover_date=date(2026, 8, 1),
+            payment_method='EFT',
+            cover_amount=Decimal('30000.00'),
+            premium_amount=Decimal('195.00'),
+        )
+
+        self.other_branch_owner = User.objects.create_user(
+            username='wc_owner', password='password123', branch=self.branch_b
+        )
+        self.other_branch_owner.groups.add(self.g_branch_owner)
+
+        self.auditor = User.objects.create_user(username='auditor_s2', password='password123')
+        self.auditor.groups.add(self.g_auditor)
+
+    # ── 1. Hyphen & Underscore URL Aliases ────────────────────────────────────
+    def test_hyphenated_url_aliases_do_not_404(self):
+        self.client.force_login(self.superuser)
+
+        # /import-data/ai-branch-import/ redirects cleanly to /import_data/ai-branch-import/
+        resp_imp = self.client.get('/import-data/ai-branch-import/', follow=True)
+        self.assertEqual(resp_imp.status_code, 200)
+
+        # /reports/insurer-bordereau/ and /reports/reconciliation-summary/ resolve directly (200)
+        resp_b = self.client.get('/reports/insurer-bordereau/')
+        self.assertEqual(resp_b.status_code, 200)
+
+        resp_r = self.client.get('/reports/reconciliation-summary/')
+        self.assertEqual(resp_r.status_code, 200)
+
+    # ── 2. Underwriter Policy Number: Search, Detail Edit, Paid Match & Bordereau
+    def test_underwriter_policy_number_find_edit_match_and_bordereau(self):
+        self.client.force_login(self.superuser)
+
+        # Exact-match search on underwriter_policy_number redirects straight to policy_detail
+        resp_jump = self.client.get(f"{reverse('members:find_policy')}?q=CL-2026-99881")
+        self.assertRedirects(resp_jump, reverse('members:policy_detail', args=[self.policy.id]))
+
+        # Partial search on underwriter_policy_number displays policy in results table
+        resp_list = self.client.get(f"{reverse('members:find_policy')}?q=9988")
+        self.assertEqual(resp_list.status_code, 200)
+        self.assertContains(resp_list, 'CL-2026-99881')
+        self.assertContains(resp_list, 'Sipho Dlamini')
+
+        # Edit underwriter_policy_number on Policy & Servicing tab -> persists + creates PolicyNote & AuditLog
+        resp_edit = self.client.post(
+            f"{reverse('members:policy_detail', args=[self.policy.id])}?tab=policy",
+            {
+                'save_policy': '1',
+                'tab': 'policy',
+                'policy-scheme': self.scheme_a.pk,
+                'policy-plan': self.plan_a.pk,
+                'policy-membership_number': 'SFS00001',
+                'policy-uw_membership_number': self.policy.uw_membership_number or '',
+                'policy-underwriter_policy_number': 'CL-2026-NEW777',
+                'policy-member_branch': 'Port Shepstone',
+                'policy-start_date': '2026-01-01',
+                'policy-inception_date': '2026-02-01',
+                'policy-cover_date': '2026-08-01',
+                'policy-status': 'active',
+                'policy-servicing_notes': 'Updated UW ref from Clientele schedule.',
+            },
+        )
+        self.assertEqual(resp_edit.status_code, 302)
+        self.policy.refresh_from_db()
+        self.assertEqual(self.policy.underwriter_policy_number, 'CL-2026-NEW777')
+        self.assertTrue(PolicyNote.objects.filter(policy=self.policy, category='underwriting').exists())
+        self.assertTrue(AuditLog.objects.filter(object_id=str(self.policy.pk), action='update').exists())
+
+        # Paid Policies matching accepts underwriter_policy_number!
+        matched, _ = _match_policy('CL-2026-NEW777', Policy.objects.all())
+        self.assertEqual(matched.pk, self.policy.pk)
+
+        # Insurer Bordereau renders UW Policy No
+        pay = Payment.objects.create(
+            policy=self.policy, member=self.member, amount=Decimal('195.00'),
+            date=date(2026, 6, 5), payment_method='EFT', status='COMPLETED',
+        )
+        PaymentAllocation.objects.create(
+            payment=pay, policy=self.policy, member=self.member,
+            scheme=self.scheme_a, branch=self.branch_a, plan=self.plan_a,
+            coverage_month=date(2026, 6, 1), allocated_amount=Decimal('195.00'),
+            retail_premium=Decimal('195.00'), underwriter_premium=Decimal('85.00'),
+            underwriter_name='Clientele', admin_fee=Decimal('25.00'),
+            allocation_status='ALLOCATED',
+        )
+        resp_bord = self.client.get(f"{reverse('reports:insurer_bordereau_report')}?cover_month=2026-06")
+        self.assertEqual(resp_bord.status_code, 200)
+        self.assertContains(resp_bord, 'CL-2026-NEW777')
+
+    # ── 3. Cancel & Reinstate Policy Lifecycle + Permissions ──────────────────
+    def test_cancel_and_reinstate_policy_lifecycle_and_permissions(self):
+        # Cross-branch owner & read-only auditor are blocked (403)
+        self.client.force_login(self.other_branch_owner)
+        resp_403 = self.client.post(
+            reverse('members:cancel_policy', args=[self.policy.id]),
+            {'cancellation_reason': 'Unauthorized'},
+        )
+        self.assertEqual(resp_403.status_code, 403)
+
+        self.client.force_login(self.auditor)
+        resp_aud = self.client.post(
+            reverse('members:cancel_policy', args=[self.policy.id]),
+            {'cancellation_reason': 'Read only'},
+        )
+        self.assertEqual(resp_aud.status_code, 403)
+
+        # Superuser cancels policy
+        self.client.force_login(self.superuser)
+        resp_cancel = self.client.post(
+            reverse('members:cancel_policy', args=[self.policy.id]),
+            {'cancellation_reason': 'Member requested cancellation'},
+        )
+        self.assertEqual(resp_cancel.status_code, 302, msg=resp_cancel.content.decode('utf-8', 'ignore')[:400])
+        self.policy.refresh_from_db()
+        self.assertEqual(self.policy.status, 'cancelled')
+        self.assertEqual(self.policy.cancelled_by, self.superuser)
+        self.assertEqual(self.policy.cancellation_reason, 'Member requested cancellation')
+        self.assertTrue(PolicyNote.objects.filter(policy=self.policy, category='cancellation').exists())
+
+        # Superuser reinstates policy
+        resp_reinstate = self.client.post(
+            reverse('members:reinstate_policy', args=[self.policy.id]),
+            {'reinstatement_notes': 'Arrears paid in full', 'new_status': 'active'},
+        )
+        self.assertEqual(resp_reinstate.status_code, 302)
+        self.policy.refresh_from_db()
+        self.assertEqual(self.policy.status, 'active')
+        self.assertEqual(self.policy.lapse_warning, 'none')
+        self.assertEqual(self.policy.reinstated_by, self.superuser)
+        self.assertTrue(PolicyNote.objects.filter(policy=self.policy, category='reinstatement').exists())
+
+    # ── 4. Policy Notes & Communications (BulkSMS / Email / WhatsApp) ─────────
+    @override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
+    def test_policy_notes_and_communications_dispatch(self):
+        self.client.force_login(self.superuser)
+
+        # Add note
+        resp_add = self.client.post(
+            reverse('members:add_policy_note', args=[self.policy.id]),
+            {
+                'content': 'Confirmed banking details over phone.',
+                'category': 'billing',
+                'priority': 'high',
+                'tags': 'debit-order,verified',
+                'important': '1',
+                'follow_up': '1',
+            },
+        )
+        self.assertEqual(resp_add.status_code, 302)
+        note = PolicyNote.objects.get(policy=self.policy, category='billing')
+        self.assertTrue(note.is_important)
+        self.assertTrue(note.needs_follow_up)
+        self.assertEqual(note.tag_list, ['debit-order', 'verified'])
+
+        # Notes tab renders the saved note
+        resp_notes_tab = self.client.get(f"{reverse('members:policy_detail', args=[self.policy.id])}?tab=notes")
+        self.assertEqual(resp_notes_tab.status_code, 200)
+        self.assertContains(resp_notes_tab, 'Confirmed banking details over phone.')
+
+        # Delete note
+        resp_del = self.client.post(reverse('members:delete_policy_note', args=[self.policy.id, note.id]))
+        self.assertEqual(resp_del.status_code, 302)
+        self.assertFalse(PolicyNote.objects.filter(pk=note.id).exists())
+
+        # Send SMS (mocked in test mode via env patch)
+        with patch.dict('os.environ', {'OTP_TEST_MODE': 'True'}):
+            resp_sms = self.client.post(
+                reverse('members:send_sms', args=[self.policy.id]),
+                {'to': '0821234567', 'message': 'Reminder: Your June premium is due.'},
+            )
+        self.assertEqual(resp_sms.status_code, 302)
+        sms = SMSLog.objects.get(policy=self.policy)
+        self.assertEqual(sms.phone_number, '+27821234567')
+        self.assertEqual(sms.status, 'TEST')
+        self.assertEqual(sms.sent_by, self.superuser)
+
+        # Send Email
+        resp_email = self.client.post(
+            reverse('members:send_email', args=[self.policy.id]),
+            {'to': 'sipho@example.com', 'subject': 'Policy Schedule', 'body': 'Please find your policy details.'},
+        )
+        self.assertEqual(resp_email.status_code, 302)
+        self.assertEqual(len(mail.outbox), 1)
+        email_log = EmailLog.objects.get(policy=self.policy)
+        self.assertEqual(email_log.status, 'SENT')
+
+        # Send WhatsApp (logged fallback when Twilio isn't configured)
+        resp_wa = self.client.post(
+            reverse('members:send_whatsapp', args=[self.policy.id]),
+            {'to': '0821234567', 'message': 'Hello Sipho, welcome to Legacy Guard.'},
+        )
+        self.assertEqual(resp_wa.status_code, 302)
+        self.assertTrue(WhatsAppLog.objects.filter(policy=self.policy, phone_number='+27821234567').exists())
+
+        # Communications tab renders all 3 logs without NoReverseMatch
+        resp_comm = self.client.get(f"{reverse('members:policy_detail', args=[self.policy.id])}?tab=communications")
+        self.assertEqual(resp_comm.status_code, 200)
+        self.assertContains(resp_comm, 'Reminder: Your June premium is due.')
+        self.assertContains(resp_comm, 'Policy Schedule')
+        self.assertContains(resp_comm, 'Hello Sipho, welcome to Legacy Guard.')
+
+    # ── 5. convert_application_to_policy Dates, Sequential Membership No & UW No
+    @override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
+    def test_convert_application_sets_dates_sequential_membership_no_and_uw_policy_no(self):
+        link = EnrollmentLink.objects.create(scheme=self.scheme_a, branch=self.branch_a, created_by=self.superuser)
+        app = PublicApplication.objects.create(
+            enrollment_link=link,
+            scheme=self.scheme_a,
+            plan=self.plan_a,
+            first_name='Thandi',
+            last_name='Mkhize',
+            email='thandi@example.com',
+            phone_number='0839876543',
+            id_number='9404040009082',
+            date_of_birth=date(1994, 4, 4),
+            gender='Female',
+            marital_status='Single',
+            payment_method='EFT',
+            status='approved',
+            submitted_at=timezone.now(),
+        )
+
+        ok, converted = convert_application_to_policy(
+            app,
+            reviewed_by=self.superuser,
+            underwriter_policy_number='CL-2026-55001',
+        )
+        self.assertTrue(ok, msg=str(converted))
+
+        # Sequential numbering after existing SFS00001 -> SFS00002
+        self.assertEqual(converted.membership_number, 'SFS00002')
+        self.assertEqual(converted.policy_number, 'SFS00002')
+        self.assertEqual(converted.underwriter_policy_number, 'CL-2026-55001')
+
+        # Lifecycle dates & waiting-period status (plan_a has 6-month waiting period)
+        self.assertIsNotNone(converted.start_date)
+        self.assertEqual(converted.inception_date.day, 1)
+        self.assertEqual(converted.cover_date, converted.inception_date + relativedelta(months=6))
+        self.assertEqual(converted.status, 'waiting')
+        self.assertEqual(converted.cover_amount, Decimal('30000.00'))
+        self.assertEqual(converted.premium_amount, Decimal('195.00'))
+        self.assertTrue(PolicyNote.objects.filter(policy=converted, category='servicing').exists())
+
+    # ── 6. AI Branch Importer Captures & Commits Underwriter Policy Number ────
+    def test_ai_branch_importer_commits_underwriter_policy_number(self):
+        self.client.force_login(self.superuser)
+        wb = Workbook()
+        ws = wb.active
+        ws.title = 'Shepstone'
+        ws.append([
+            'Policy Number', 'Underwriter Policy Number', 'Relationship Type',
+            'Full Names', 'Surname', 'ID Number', 'Plan Name', 'Cellphone',
+        ])
+        ws.append([
+            'SFS00999', 'CL-IMPORT-8841', 'Main member',
+            'Bongani', 'Ndlovu', '9001015009086', 'SFS Family R30k', '0825551234',
+        ])
+        buf = io.BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+
+        upload = SimpleUploadedFile(
+            'schedule_uw.xlsx',
+            buf.read(),
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+        resp_stage = self.client.post(
+            reverse('import_data:branch_ai_import'),
+            {
+                'branch': self.branch_a.pk,
+                'default_scheme': self.scheme_a.pk,
+                'ai_provider': 'heuristic',
+                'import_file': upload,
+            },
+        )
+        self.assertEqual(resp_stage.status_code, 302)
+
+        from import_data.models import BranchAIImportBatch
+        batch = BranchAIImportBatch.objects.latest('id')
+        row = batch.rows.first()
+        self.assertEqual(row.underwriter_policy_number, 'CL-IMPORT-8841')
+
+        resp_commit = self.client.post(
+            reverse('import_data:branch_ai_import_commit', args=[batch.pk]),
+            {'auto_create_schemes': 'on', 'skip_errors': 'on'},
+        )
+        self.assertEqual(resp_commit.status_code, 302)
+        batch.refresh_from_db()
+        self.assertEqual(
+            batch.committed_policies,
+            1,
+            msg=f"status={batch.status} row_val={row.validation_status}:{row.validation_notes} rel={row.relationship_type}",
+        )
+        imported_policy = Policy.objects.get(membership_number='SFS00999')
+        self.assertEqual(imported_policy.underwriter_policy_number, 'CL-IMPORT-8841')

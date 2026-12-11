@@ -1,0 +1,232 @@
+from datetime import date
+from decimal import Decimal
+
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
+from django.core import mail
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase, override_settings
+from django.urls import reverse
+
+from audit.models import AuditLog
+from branches.models import Bank, Branch
+from dashboard.services import build_financial_snapshot
+from import_data.models import BankReconciliationImport, BankReconciliationRowLog
+from members.communications.models import EmailLog
+from members.models import Member, Policy, PolicyNote
+from payments.models import Payment, PaymentAllocation, PaymentReceipt
+from schemes.models import Plan, Scheme
+
+
+class Stage3BillingReversalsReceiptsAndBankReconTests(TestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.superuser = User.objects.create_user(
+            username='exec_s3', password='password123', is_superuser=True, is_staff=True
+        )
+        self.g_scheme_mgr, _ = Group.objects.get_or_create(name='Scheme Manager')
+        self.g_finance, _ = Group.objects.get_or_create(name='Finance Officer')
+
+        self.bank = Bank.objects.create(name='FNB', branch_code='250655')
+        self.branch = Branch.objects.create(name='KZN Branch', bank=self.bank, code='KZN01')
+        self.scheme = Scheme.objects.create(
+            branch=self.branch,
+            name='Shepstone Funeral Scheme',
+            prefix='SFS',
+            registration_no='REG-S3',
+            fsp_number='FSP-S3',
+            email='sfs@example.com',
+            phone='0390001111',
+            debit_order_no='DO-S3',
+            account_no='620001111',
+        )
+        # 4-tier plan: Net Risk R65, Binder R85, Wholesale R120, Retail R200
+        self.plan = Plan.objects.create(
+            name='SFS Platinum R30k',
+            template_code='SFSP30K',
+            scheme=self.scheme,
+            underwriter='Clientele',
+            policy_type='cash',
+            premium=Decimal('200.00'),
+            main_premium=Decimal('200.00'),
+            main_cover=Decimal('30000.00'),
+            main_uw_cover=Decimal('30000.00'),
+            main_uw_premium=Decimal('65.00'),
+            binder_rate=Decimal('85.00'),
+            wholesale_rate=Decimal('120.00'),
+            waiting_period=6,
+            lapse_period=2,
+        )
+        self.member = Member.objects.create(
+            first_name='Sipho',
+            last_name='Dlamini',
+            id_number='9001015009086',
+            gender='Male',
+            date_of_birth=date(1990, 1, 1),
+            phone_number='0821234567',
+            email='sipho@example.com',
+        )
+        self.policy = Policy.objects.create(
+            member=self.member,
+            scheme=self.scheme,
+            plan=self.plan,
+            policy_number='SFS00100',
+            membership_number='SFS00100',
+            underwriter_policy_number='CL-2026-88100',
+            status='active',
+            start_date=date(2026, 1, 1),
+            inception_date=date(2026, 2, 1),
+            cover_date=date(2026, 8, 1),
+            payment_method='BANK_TRANSFER',
+            cover_amount=Decimal('30000.00'),
+            premium_amount=Decimal('200.00'),
+        )
+        self.payment = Payment.objects.create(
+            member=self.member,
+            policy=self.policy,
+            amount=Decimal('200.00'),
+            date=date(2026, 6, 5),
+            payment_method='BANK_TRANSFER',
+            status='COMPLETED',
+            reference_number='EFT-JUNE-100',
+            created_by=self.superuser,
+        )
+        self.allocation = PaymentAllocation.objects.create(
+            payment=self.payment,
+            policy=self.policy,
+            member=self.member,
+            coverage_month=date(2026, 6, 1),
+            allocated_amount=Decimal('200.00'),
+            allocation_status='ALLOCATED',
+        )
+
+        self.scheme_manager = User.objects.create_user(
+            username='sfs_mgr_s3', password='password123', branch=self.branch
+        )
+        self.scheme_manager.groups.add(self.g_scheme_mgr)
+        self.scheme_manager.assigned_schemes.add(self.scheme)
+
+        self.finance_officer = User.objects.create_user(
+            username='fin_s3', password='password123'
+        )
+        self.finance_officer.groups.add(self.g_finance)
+
+    # ── 1. Payment Detail, Reversal, Ledger Sync & Permissions ────────────────
+    def test_payment_reversal_updates_allocations_dashboard_notes_and_enforces_rbac(self):
+        # Verify 4-tier snapshot populated automatically on allocation save
+        self.assertEqual(self.allocation.underwriter_premium, Decimal('65.00'))
+        self.assertEqual(self.allocation.binder_rate, Decimal('85.00'))
+        self.assertEqual(self.allocation.wholesale_amount, Decimal('120.00'))
+        self.assertEqual(self.allocation.executive_spread, Decimal('20.00'))
+        self.assertEqual(self.allocation.branch_markup, Decimal('35.00'))
+        self.assertEqual(self.allocation.scheme_markup, Decimal('80.00'))
+
+        # Scheme Manager cannot reverse a payment (403)
+        self.client.force_login(self.scheme_manager)
+        resp_403 = self.client.post(
+            reverse('payments:reverse_payment', args=[self.payment.pk]),
+            {'reversal_reason': 'Unauthorized reversal'},
+        )
+        self.assertEqual(resp_403.status_code, 403)
+
+        # Finance Officer can view payment detail & reverse payment
+        self.client.force_login(self.finance_officer)
+        resp_detail = self.client.get(reverse('payments:detail', args=[self.payment.pk]))
+        self.assertEqual(resp_detail.status_code, 200)
+        self.assertContains(resp_detail, 'R200.00')
+        self.assertContains(resp_detail, 'Download Receipt PDF')
+
+        resp_rev = self.client.post(
+            reverse('payments:reverse_payment', args=[self.payment.pk]),
+            {'reversal_reason': 'Debit order returned unpaid (R/D)'},
+        )
+        self.assertEqual(resp_rev.status_code, 302)
+
+        self.payment.refresh_from_db()
+        self.allocation.refresh_from_db()
+        self.assertEqual(self.payment.status, 'REVERSED')
+        self.assertEqual(self.payment.reversed_by, self.finance_officer)
+        self.assertEqual(self.payment.reversal_reason, 'Debit order returned unpaid (R/D)')
+        self.assertEqual(self.allocation.allocation_status, 'REVERSED')
+
+        # Reversed payment is immediately excluded from Dashboard financial snapshot
+        snap = build_financial_snapshot(
+            cover_month=date(2026, 6, 1),
+            branches_qs=Branch.objects.all(),
+            schemes_qs=Scheme.objects.all(),
+            policies_qs=Policy.objects.all(),
+            allocations_qs=PaymentAllocation.objects.all(),
+        )
+        self.assertEqual(snap['kpis']['actual_allocated'], Decimal('0.00'))
+        self.assertEqual(snap['kpis']['paid_policies'], 0)
+
+        # PolicyNote and AuditLog recorded
+        self.assertTrue(PolicyNote.objects.filter(policy=self.policy, category='billing').exists())
+        self.assertTrue(AuditLog.objects.filter(object_id=str(self.payment.pk), action='update').exists())
+
+    # ── 2. PaymentReceipt PDF Download & Email Dispatch ───────────────────────
+    @override_settings(EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
+    def test_payment_receipt_pdf_download_and_email_dispatch(self):
+        self.client.force_login(self.finance_officer)
+
+        # Download PDF receipt
+        resp_pdf = self.client.get(reverse('payments:receipt_pdf', args=[self.payment.pk]))
+        self.assertEqual(resp_pdf.status_code, 200)
+        self.assertEqual(resp_pdf['Content-Type'], 'application/pdf')
+        self.assertTrue(resp_pdf.content.startswith(b'%PDF'))
+
+        receipt = PaymentReceipt.objects.get(payment=self.payment)
+        self.assertEqual(receipt.status, 'DOWNLOADED')
+
+        # Email PDF receipt
+        resp_email = self.client.post(
+            reverse('payments:receipt_email', args=[self.payment.pk]),
+            {'email': 'sipho@example.com'},
+        )
+        self.assertEqual(resp_email.status_code, 302)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(len(mail.outbox[0].attachments), 1)
+        self.assertIn('.pdf', mail.outbox[0].attachments[0][0])
+
+        receipt.refresh_from_db()
+        self.assertEqual(receipt.status, 'EMAILED')
+        self.assertEqual(receipt.sent_to, 'sipho@example.com')
+        self.assertTrue(EmailLog.objects.filter(policy=self.policy, to='sipho@example.com', status='SENT').exists())
+
+    # ── 3. Bank Statement Reconciliation -> Live Payment + PaymentAllocation ──
+    def test_bank_statement_reconciliation_posts_payments_allocations_and_skips_duplicates(self):
+        self.client.force_login(self.superuser)
+
+        csv_body = (
+            "transaction_date,amount,reference,description\n"
+            "2026-07-03,200.00,SFS00100,EFT JULY PREMIUM\n"
+            "2026-07-03,200.00,SFS00100,EFT JULY PREMIUM\n"
+            "2026-07-04,200.00,,DEPOSIT CL-2026-88100 CLIENTELE REF\n"
+            "2026-07-05,150.00,UNKNOWN999,UNMATCHED DEPOSIT\n"
+        ).encode('utf-8')
+
+        batch = BankReconciliationImport.objects.create(
+            file=SimpleUploadedFile('july_bank.csv', csv_body, content_type='text/csv')
+        )
+
+        resp = self.client.post(
+            reverse('import_data:bank_reconciliation_preview'),
+            {'batch_id': batch.pk},
+        )
+        self.assertEqual(resp.status_code, 200)
+
+        # Row 1 (SFS00100) posted, Row 2 (duplicate) skipped, Row 3 (UW policy CL-2026-88100 in narrative) posted, Row 4 unmatched
+        july_payments = Payment.objects.filter(policy=self.policy, date__month=7, status='COMPLETED')
+        self.assertEqual(july_payments.count(), 2)
+
+        # Both created live PaymentAllocations with 4-tier snapshot
+        july_allocs = PaymentAllocation.objects.filter(payment__in=july_payments, allocation_status='ALLOCATED')
+        self.assertEqual(july_allocs.count(), 2)
+        first_alloc = july_allocs.first()
+        self.assertEqual(first_alloc.underwriter_premium, Decimal('65.00'))
+        self.assertEqual(first_alloc.binder_rate, Decimal('85.00'))
+        self.assertEqual(first_alloc.wholesale_amount, Decimal('120.00'))
+
+        # Row logs reflect 2 success + 2 errors (1 duplicate + 1 unmatched)
+        self.assertEqual(BankReconciliationRowLog.objects.filter(import_batch=batch, status='success').count(), 2)
+        self.assertEqual(BankReconciliationRowLog.objects.filter(import_batch=batch, status='error').count(), 2)

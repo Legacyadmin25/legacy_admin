@@ -36,7 +36,7 @@ class SchemeForm(forms.ModelForm):
             'branch', 'name', 'prefix', 'registration_no', 'fsp_number', 'email',
             'phone', 'logo', 'terms', 'debit_order_no', 'bank', 'branch_code',
             'account_no', 'account_type', 'address', 'city', 'province', 'postal_code',
-            'allow_auto_policy_number', 'active'
+            'allow_auto_policy_number', 'allow_direct_retail_pricing', 'active'
         ]
         widgets = {
             'address': forms.TextInput(attrs={'class': 'w-full px-4 py-2 border rounded'}),
@@ -44,6 +44,7 @@ class SchemeForm(forms.ModelForm):
             'province': forms.Select(attrs={'class': 'w-full px-4 py-2 border rounded'}),
             'postal_code': forms.TextInput(attrs={'class': 'w-full px-4 py-2 border rounded'}),
             'allow_auto_policy_number': forms.CheckboxInput(attrs={'class': 'form-checkbox h-5 w-5 text-blue-600'}),
+            'allow_direct_retail_pricing': forms.CheckboxInput(attrs={'class': 'form-checkbox h-5 w-5 text-emerald-600'}),
             'active': forms.CheckboxInput(attrs={'class': 'form-checkbox h-5 w-5 text-blue-600'}),
             'bank': forms.Select(attrs={'class': 'w-full px-4 py-2 border rounded'}),
             'branch_code': forms.TextInput(attrs={'class': 'w-full px-4 py-2 border rounded', 'readonly': True}),
@@ -641,6 +642,7 @@ class PlanForm(forms.ModelForm):
     lapse_period = forms.IntegerField(initial=2, help_text="Months before lapse")
 
     def __init__(self, *args, **kwargs):
+        user = kwargs.pop('user', None)
         super().__init__(*args, **kwargs)
 
         underwriter_choices = [('', '— Select Underwriter —')]
@@ -655,6 +657,63 @@ class PlanForm(forms.ModelForm):
 
         self.fields['underwriter'].choices = underwriter_choices
         self.fields['underwriter'].initial = current_underwriter
+
+        # Plan Code & Catalog Scope labels
+        if 'template_code' in self.fields:
+            self.fields['template_code'].label = 'Plan Code (Central Lookup)'
+            self.fields['template_code'].required = False
+        if 'plan_type_group' in self.fields:
+            self.fields['plan_type_group'].label = 'Plan Type Group'
+            self.fields['plan_type_group'].required = False
+        if 'is_master_template' in self.fields:
+            self.fields['is_master_template'].label = 'Central Master Plan Template'
+            self.fields['is_master_template'].required = False
+        if 'catalog_scope' in self.fields:
+            self.fields['catalog_scope'].label = 'Master Plan Visibility Scope'
+            self.fields['catalog_scope'].required = False
+            # Branch Owners can ONLY create branch-isolated master plans (never global)
+            if user is not None and not (user.is_superuser or user_has_role(user, 'Administrator')):
+                self.fields['catalog_scope'].choices = [('branch', 'Branch-Specific (Own Branch Only)')]
+                self.fields['catalog_scope'].initial = 'branch'
+        if 'spouse_counts_as_extended' in self.fields:
+            self.fields['spouse_counts_as_extended'].required = False
+        if 'total_extended_and_spouse_allowed' in self.fields:
+            self.fields['total_extended_and_spouse_allowed'].required = False
+
+        # Clear 4-tier pricing labels
+        if 'main_uw_premium' in self.fields:
+            self.fields['main_uw_premium'].label = 'Net Risk Rate (Insurer Cost)'
+        if 'binder_rate' in self.fields:
+            self.fields['binder_rate'].label = 'Binder / Branch Buy Rate'
+            self.fields['binder_rate'].required = False
+        if 'wholesale_rate' in self.fields:
+            self.fields['wholesale_rate'].label = 'Wholesale Rate (Scheme Cost)'
+            self.fields['wholesale_rate'].required = False
+        if 'main_premium' in self.fields:
+            self.fields['main_premium'].label = 'Retail Rate (Client Premium)'
+
+        # Role-gated pricing confidentiality:
+        # - Executive / Finance: see all 4 tiers
+        # - Branch Owner: hide Net Risk Rate (Insurer Cost); Binder Rate shown as Underwriting Rate
+        # - Scheme Manager: hide Net Risk Rate & Binder Rate; Wholesale Rate read-only
+        can_see_net_risk = True
+        can_see_binder = True
+        if user is not None and not user.is_superuser:
+            can_see_net_risk = user_has_role(user, 'Administrator', 'Finance Officer', 'Compliance Auditor')
+            can_see_binder = can_see_net_risk or user_has_role(user, 'Branch Owner')
+
+        if not can_see_net_risk and 'main_uw_premium' in self.fields:
+            self.fields.pop('main_uw_premium')
+            if 'binder_rate' in self.fields:
+                self.fields['binder_rate'].label = 'Underwriting Rate (Branch Cost)'
+        if not can_see_binder and 'binder_rate' in self.fields:
+            self.fields.pop('binder_rate')
+            if 'wholesale_rate' in self.fields:
+                self.fields['wholesale_rate'].widget.attrs['readonly'] = True
+                self.fields['wholesale_rate'].widget.attrs['class'] = 'w-full px-4 py-2 border rounded bg-gray-100'
+
+        if user is not None and not user.is_superuser and not user_has_role(user, 'Administrator'):
+            self.fields['scheme'].queryset = get_user_accessible_schemes(user).order_by('name')
 
         # These values are derived from the main plan fields rendered in the UI.
         for field_name in ('premium', 'min_age', 'max_age'):
@@ -673,12 +732,14 @@ class PlanForm(forms.ModelForm):
         model = SchemePlan
         fields = [
             # Plan Information
-            'name', 'description', 'policy_type', 'scheme', 'underwriter',
+            'template_code', 'plan_type_group', 'name', 'description', 'policy_type', 'scheme', 'underwriter',
 
-            # Policy Details
-            'main_cover', 'main_premium', 'main_uw_cover', 'main_uw_premium',
+            # Policy Details & 4-Tier Pricing Ladder
+            'main_cover', 'main_uw_cover',
+            'main_uw_premium', 'binder_rate', 'wholesale_rate', 'main_premium',
             'main_age_from', 'main_age_to', 'waiting_period', 'lapse_period',
             'spouses_allowed', 'children_allowed', 'extended_allowed',
+            'spouse_counts_as_extended', 'total_extended_and_spouse_allowed',
 
             # Fee Distribution
             'admin_fee', 'cash_payout', 'agent_commission', 'office_fee',
@@ -688,7 +749,7 @@ class PlanForm(forms.ModelForm):
             'terms_text', 'terms_pdf',
 
             # Other Settings
-            'is_active', 'is_diy_visible',
+            'is_active', 'is_diy_visible', 'is_master_template', 'catalog_scope',
 
             # Age range (if you want min/max age outside policy details)
             'min_age', 'max_age',
@@ -697,9 +758,12 @@ class PlanForm(forms.ModelForm):
             'premium',
         ]
         widgets = {
+            'template_code': forms.TextInput(attrs={'class':'w-full px-4 py-2 border rounded font-mono uppercase', 'placeholder': 'e.g. CNTFAM1864R10K'}),
+            'plan_type_group': forms.TextInput(attrs={'class':'w-full px-4 py-2 border rounded', 'placeholder': 'e.g. CLIENTELE FAMILY'}),
             'name': forms.TextInput(attrs={'class':'w-full px-4 py-2 border rounded'}),
             'description': forms.Textarea(attrs={'class':'w-full px-4 py-2 border rounded', 'rows': 2}),
             'policy_type': forms.Select(attrs={'class':'w-full border rounded'}),
+            'catalog_scope': forms.Select(attrs={'class':'w-full border rounded'}),
             'premium': forms.NumberInput(attrs={'class':'w-full px-4 py-2 border rounded'}),
             'scheme': forms.Select(attrs={'class':'w-full border rounded'}),
             'min_age': forms.NumberInput(attrs={'class':'w-full px-4 py-2 border rounded'}),
@@ -707,6 +771,8 @@ class PlanForm(forms.ModelForm):
             'terms_text': forms.Textarea(attrs={'class':'w-full px-4 py-2 border rounded', 'rows': 4}),
             'terms_pdf': forms.ClearableFileInput(attrs={'class':'w-full px-4 py-2'}),
             'is_diy_visible': forms.CheckboxInput(attrs={'class':'h-4 w-4 text-blue-600'}),
+            'is_master_template': forms.CheckboxInput(attrs={'class':'h-4 w-4 text-indigo-600'}),
+            'spouse_counts_as_extended': forms.CheckboxInput(attrs={'class':'h-4 w-4 text-amber-600'}),
         }
 
     def clean(self):

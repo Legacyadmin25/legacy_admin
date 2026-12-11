@@ -104,9 +104,11 @@ def approve_application(request, application_id):
         application.save()
         
         # Convert to policy (automatically sends PDF email)
+        uw_policy_number = (request.POST.get('underwriter_policy_number') or '').strip()
         success, policy = convert_application_to_policy(
             application=application,
-            reviewed_by=request.user
+            reviewed_by=request.user,
+            underwriter_policy_number=uw_policy_number,
         )
         
         if success:

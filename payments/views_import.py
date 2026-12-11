@@ -364,30 +364,51 @@ def process_bank_reconciliation_import(request, import_id):
                     })
                 )
                 
-                # Try to match to a policy
+                # Try to match to a policy (internal policy, membership, or underwriter policy number)
                 if policy_ref and len(policy_ref) >= 4:
                     policies = Policy.objects.filter(
-                        Q(policy_number__iexact=policy_ref) | 
-                        Q(membership_number__iexact=policy_ref)
+                        Q(policy_number__iexact=policy_ref)
+                        | Q(membership_number__iexact=policy_ref)
+                        | Q(uw_membership_number__iexact=policy_ref)
+                        | Q(underwriter_policy_number__iexact=policy_ref)
+                        | Q(easypay_number__iexact=policy_ref)
                     )
                     
                     if policies.exists():
                         policy = policies.first()
-                        record.status = 'MATCHED'
-                        record.save()
-                        
-                        # Create payment
-                        payment = Payment(
+                        from decimal import Decimal as _Dec
+                        from .models import PaymentAllocation, infer_coverage_month_for_payment
+
+                        amt_dec = _Dec(str(amount)).quantize(_Dec('0.01'))
+                        ext_ref = (reference or policy_ref)[:100]
+
+                        # Create live COMPLETED payment + PaymentAllocation
+                        payment = Payment.objects.create(
+                            member=policy.member,
                             policy=policy,
-                            amount=amount,
-                            payment_date=transaction_date,
+                            amount=amt_dec,
+                            date=transaction_date,
                             payment_method='BANK_TRANSFER',
-                            reference=reference,
+                            status='COMPLETED',
+                            reference_number=ext_ref,
                             notes=f"Imported from bank reconciliation: {description}",
                             created_by=request.user,
-                            import_record=record
+                            ip_address=request.META.get('REMOTE_ADDR'),
                         )
-                        payment.save()
+                        PaymentAllocation.objects.create(
+                            payment=payment,
+                            policy=policy,
+                            member=policy.member,
+                            coverage_month=infer_coverage_month_for_payment(payment),
+                            allocated_amount=amt_dec,
+                            allocation_status='ALLOCATED',
+                            notes=f"Bank reconciliation import #{payment_import.id}",
+                            created_by=request.user,
+                        )
+                        record.payment = payment
+                        record.policy = policy
+                        record.status = 'MATCHED'
+                        record.save()
                         
                         # Update policy status if needed
                         update_policy_status(policy)

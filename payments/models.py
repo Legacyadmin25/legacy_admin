@@ -59,6 +59,7 @@ class Payment(models.Model):
         ('COMPLETED', 'Completed'),
         ('FAILED', 'Failed'),
         ('REFUNDED', 'Refunded'),
+        ('REVERSED', 'Reversed'),
     ]
     
     member = models.ForeignKey(
@@ -131,6 +132,15 @@ class Payment(models.Model):
         blank=True,
         help_text="IP address of the user who created/updated this payment"
     )
+    reversed_at = models.DateTimeField(null=True, blank=True)
+    reversed_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='reversed_payments',
+    )
+    reversal_reason = models.TextField(blank=True, default='')
 
     class Meta:
         ordering = ['-date']
@@ -150,7 +160,70 @@ class Payment(models.Model):
         self._original_status = self.status
 
     def __str__(self):
-        return f"Payment #{self.id} - {self.member} (${self.amount})"
+        return f"Payment #{self.id} - {self.member} (R{self.amount})"
+
+    def reverse(self, user=None, reason=''):
+        """
+        Reverse a payment atomically:
+          - Marks Payment status = 'REVERSED' with reversal audit metadata
+          - Marks all linked PaymentAllocation rows as 'REVERSED' so dashboards & bordereaux exclude it
+          - Re-evaluates policy lapse/status
+          - Logs a PolicyNote and AuditLog entry
+        """
+        from django.db import transaction
+
+        with transaction.atomic():
+            previous_status = self.status
+            self.status = 'REVERSED'
+            self.reversed_at = timezone.now()
+            self.reversed_by = user
+            self.reversal_reason = (reason or '').strip()
+            self.updated_by = user
+            self.save()
+
+            # Mark allocations as REVERSED
+            self.allocations.exclude(allocation_status='REVERSED').update(
+                allocation_status='REVERSED',
+                notes=f"Reversed: {self.reversal_reason}" if self.reversal_reason else 'Reversed',
+            )
+
+            if self.policy_id:
+                try:
+                    from members.models import PolicyNote
+                    note_body = f"Payment #{self.pk} (R{self.amount:.2f} on {self.date}) reversed (was {previous_status})."
+                    if self.reversal_reason:
+                        note_body += f"\nReason: {self.reversal_reason}"
+                    PolicyNote.objects.create(
+                        policy=self.policy,
+                        created_by=user,
+                        content=note_body,
+                        category='billing',
+                        priority='high',
+                        is_important=True,
+                        tags='payment-reversal,billing',
+                    )
+                except Exception:
+                    pass
+                try:
+                    self.policy.check_lapse_risk()
+                except Exception:
+                    pass
+
+            try:
+                from audit.models import AuditLog
+                AuditLog.log_update(
+                    self,
+                    user=user,
+                    changes={
+                        'field': 'status',
+                        'old_value': previous_status,
+                        'new_value': 'REVERSED',
+                        'reason': self.reversal_reason,
+                    },
+                )
+            except Exception:
+                pass
+        return self
     
     def save(self, *args, **kwargs):
         """Save payment and log status changes to audit trail"""
@@ -228,6 +301,7 @@ class PaymentAllocation(models.Model):
     allocated_amount = models.DecimalField(max_digits=10, decimal_places=2)
     allocation_status = models.CharField(max_length=20, choices=ALLOCATION_STATUS, default='ALLOCATED')
     product_name = models.CharField(max_length=100, blank=True)
+    underwriter_name = models.CharField(max_length=100, blank=True, default='')
     policy_type = models.CharField(max_length=20, blank=True)
     agent_name = models.CharField(max_length=200, blank=True)
     agent_code = models.CharField(max_length=20, blank=True)
@@ -235,6 +309,8 @@ class PaymentAllocation(models.Model):
     retail_cover = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     underwriter_premium = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     underwriter_cover = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    binder_rate = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    wholesale_rate_snapshot = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     admin_fee = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     scheme_fee = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     branch_fee = models.DecimalField(max_digits=10, decimal_places=2, default=0)
@@ -242,6 +318,8 @@ class PaymentAllocation(models.Model):
     agent_commission = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     cash_payout = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     loyalty_programme = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    service_fee = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    penalty_fee = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     other_fees = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     notes = models.TextField(blank=True)
     created_by = models.ForeignKey(
@@ -269,17 +347,54 @@ class PaymentAllocation(models.Model):
         return f"Allocation #{self.id} for {self.policy.policy_number} ({self.coverage_month:%Y-%m})"
 
     @property
+    def effective_binder_rate(self):
+        binder = Decimal(self.binder_rate or 0)
+        return binder if binder > 0 else Decimal(self.underwriter_premium or 0)
+
+    @property
     def wholesale_amount(self):
+        explicit = Decimal(self.wholesale_rate_snapshot or 0)
+        if explicit > 0:
+            return explicit
         return (
-            Decimal(self.underwriter_premium or 0)
+            self.effective_binder_rate
             + Decimal(self.admin_fee or 0)
             + Decimal(self.scheme_fee or 0)
             + Decimal(self.branch_fee or 0)
             + Decimal(self.manager_fee or 0)
             + Decimal(self.cash_payout or 0)
             + Decimal(self.loyalty_programme or 0)
+            + Decimal(self.service_fee or 0)
             + Decimal(self.other_fees or 0)
         )
+
+    @property
+    def executive_spread(self):
+        """Executive / Broker spread = Binder Rate - Net Risk Rate (Insurer Cost)."""
+        return self.effective_binder_rate - Decimal(self.underwriter_premium or 0)
+
+    @property
+    def branch_markup(self):
+        """Branch profit markup = Wholesale Rate - Binder Rate."""
+        return self.wholesale_amount - self.effective_binder_rate
+
+    @property
+    def scheme_markup(self):
+        """Scheme / Parlour profit markup = Retail Premium - Wholesale Rate."""
+        return Decimal(self.retail_premium or 0) - self.wholesale_amount
+
+    @property
+    def legacy_guard_portion(self):
+        """Total margin retained above the insurer net risk payable (wholesale minus net risk rate)."""
+        return self.wholesale_amount - Decimal(self.underwriter_premium or 0)
+
+    @property
+    def net_margin_pct(self):
+        """Net margin percentage = Legacy Guard Portion / Wholesale Amount * 100."""
+        wholesale = self.wholesale_amount
+        if wholesale <= 0:
+            return Decimal('0.00')
+        return ((self.legacy_guard_portion / wholesale) * Decimal('100')).quantize(Decimal('0.01'))
 
     @property
     def internal_total(self):
@@ -304,6 +419,7 @@ class PaymentAllocation(models.Model):
 
             if self._state.adding:
                 self.product_name = self.product_name or (plan.name if plan else '')
+                self.underwriter_name = self.underwriter_name or (plan.underwriter if plan else '')
                 self.policy_type = self.policy_type or (plan.policy_type if plan else '')
                 self.agent_name = self.agent_name or (agent.full_name if agent else '')
                 self.agent_code = self.agent_code or (agent.code if agent else '')
@@ -311,12 +427,17 @@ class PaymentAllocation(models.Model):
                 self.retail_cover = self.retail_cover or Decimal((plan.main_cover if plan else policy.cover_amount) or 0)
                 self.underwriter_premium = self.underwriter_premium or Decimal((plan.main_uw_premium if plan else 0) or 0)
                 self.underwriter_cover = self.underwriter_cover or Decimal((plan.main_uw_cover if plan else 0) or 0)
+                self.binder_rate = self.binder_rate or Decimal((plan.effective_binder_rate if plan else 0) or 0)
+                if not self.wholesale_rate_snapshot and plan and Decimal(plan.wholesale_rate or 0) > 0:
+                    self.wholesale_rate_snapshot = Decimal(plan.wholesale_rate)
                 self.admin_fee = self.admin_fee or Decimal((plan.admin_fee if plan else 0) or 0)
                 self.scheme_fee = self.scheme_fee or Decimal((plan.scheme_fee if plan else 0) or 0)
                 self.branch_fee = self.branch_fee or Decimal((plan.office_fee if plan else 0) or 0)
                 self.manager_fee = self.manager_fee or Decimal((plan.manager_fee if plan else 0) or 0)
                 self.cash_payout = self.cash_payout or Decimal((plan.cash_payout if plan else 0) or 0)
                 self.loyalty_programme = self.loyalty_programme or Decimal((plan.loyalty_programme if plan else 0) or 0)
+                self.service_fee = self.service_fee or Decimal((plan.service_fee if plan else 0) or 0)
+                self.penalty_fee = self.penalty_fee or Decimal((plan.penalty_fee if plan else 0) or 0)
                 self.other_fees = self.other_fees or Decimal((plan.other_fees if plan else 0) or 0)
                 self.agent_commission = self.agent_commission or calculate_agent_commission(policy)
 
@@ -649,3 +770,62 @@ class AIRequestLog(models.Model):
     def get_summary_text(self):
         """Returns the AI-generated summary text"""
         return self.response_data
+
+
+class PaidPolicyBatch(models.Model):
+    """
+    Monthly Paid-Policy Reconciliation Batch (Step 1 of the monthly bordereau workflow).
+    Allows pasting or uploading paid policy numbers for a coverage month, matching them
+    against active policies (including -1/-2 or /1//2 sub-policies), and allocating payments.
+    """
+    STATUS_CHOICES = [
+        ('DRAFT', 'Draft / Reviewing'),
+        ('APPLIED', 'Allocated to Ledger'),
+    ]
+
+    coverage_month = models.DateField(help_text='First day of the coverage month being reconciled.')
+    branch = models.ForeignKey('branches.Branch', on_delete=models.SET_NULL, null=True, blank=True, related_name='paid_policy_batches')
+    scheme = models.ForeignKey('schemes.Scheme', on_delete=models.SET_NULL, null=True, blank=True, related_name='paid_policy_batches')
+    payment_method = models.CharField(max_length=20, choices=Payment.PAYMENT_METHODS, default='BANK_TRANSFER')
+    payment_date = models.DateField(default=timezone.now)
+    source_name = models.CharField(max_length=255, blank=True, default='Manual / Paste Input')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='DRAFT')
+    notes = models.TextField(blank=True)
+    created_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='paid_policy_batches')
+    created_at = models.DateTimeField(auto_now_add=True)
+    applied_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-coverage_month', '-created_at']
+
+    def save(self, *args, **kwargs):
+        self.coverage_month = normalize_coverage_month(self.coverage_month)
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"Paid Policies Batch #{self.pk} ({self.coverage_month:%Y-%m})"
+
+
+class PaidPolicyEntry(models.Model):
+    """Individual policy line submitted in a monthly PaidPolicyBatch."""
+    MATCH_STATUS_CHOICES = [
+        ('MATCHED', 'Matched'),
+        ('UNMATCHED', 'Unmatched'),
+        ('DUPLICATE', 'Duplicate'),
+    ]
+
+    batch = models.ForeignKey(PaidPolicyBatch, on_delete=models.CASCADE, related_name='entries')
+    raw_policy_number = models.CharField(max_length=100)
+    normalized_base_number = models.CharField(max_length=100, blank=True, db_index=True)
+    matched_policy = models.ForeignKey(Policy, on_delete=models.SET_NULL, null=True, blank=True, related_name='paid_batch_entries')
+    match_status = models.CharField(max_length=20, choices=MATCH_STATUS_CHOICES, default='UNMATCHED')
+    policies_covered_count = models.PositiveIntegerField(default=0)
+    amount_override = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    allocated_payment = models.ForeignKey(Payment, on_delete=models.SET_NULL, null=True, blank=True, related_name='paid_batch_entries')
+    notes = models.CharField(max_length=255, blank=True)
+
+    class Meta:
+        ordering = ['id']
+
+    def __str__(self):
+        return f"{self.raw_policy_number} ({self.match_status})"

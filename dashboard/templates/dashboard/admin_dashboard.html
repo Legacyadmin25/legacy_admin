@@ -1,265 +1,328 @@
 {% extends "base.html" %}
 
+{% block title %}Executive Dashboard — Legacy Core{% endblock %}
+
 {% block content %}
-<div class="w-full px-6 py-8">
-  <h1 class="text-2xl font-bold mb-6 border-b pb-2">Admin Dashboard</h1>
-
-  <!-- Summary Cards -->
-  <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
-    <!-- Plans Summary -->
-    <div class="bg-white rounded-lg shadow-md p-6">
-      <div class="flex justify-between items-center mb-4">
-        <h2 class="text-lg font-semibold text-gray-700">Plans</h2>
-        <i class="fas fa-file-alt text-blue-500 text-2xl"></i>
-      </div>
-      <div class="flex justify-between">
-        <div>
-          <p class="text-3xl font-bold text-gray-800">{{ total_plans }}</p>
-          <p class="text-sm text-gray-500">Total Plans</p>
-        </div>
-        <div class="flex flex-col items-end">
-          <div class="flex items-center">
-            <span class="text-green-500 mr-1"><i class="fas fa-check-circle"></i></span>
-            <span class="text-sm">{{ active_plans }} Active</span>
-          </div>
-          <div class="flex items-center">
-            <span class="text-red-500 mr-1"><i class="fas fa-times-circle"></i></span>
-            <span class="text-sm">{{ inactive_plans }} Inactive</span>
-          </div>
-        </div>
-      </div>
+<div class="space-y-6">
+  <!-- Header & Controls -->
+  <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+    <div>
+      <h1 class="text-2xl font-bold text-white">Executive Operations &amp; Financial Dashboard</h1>
+      <p class="mt-1 text-sm text-slate-300">
+        Branch &rarr; Scheme &rarr; Underwriter portfolio overview for <strong class="text-white">{{ cover_month|date:"F Y" }}</strong>
+        &middot; {{ kpis.branch_count }} Branch{{ kpis.branch_count|pluralize:"es" }} &middot; {{ kpis.scheme_count }} Scheme{{ kpis.scheme_count|pluralize }} &middot; {{ total_plans }} Plan{{ total_plans|pluralize }}
+      </p>
     </div>
 
-    <!-- Policies Summary -->
-    <div class="bg-white rounded-lg shadow-md p-6">
-      <div class="flex justify-between items-center mb-4">
-        <h2 class="text-lg font-semibold text-gray-700">Policies</h2>
-        <i class="fas fa-file-signature text-green-500 text-2xl"></i>
-      </div>
-      <div class="flex justify-between">
-        <div>
-          <p class="text-3xl font-bold text-gray-800">{{ total_policies }}</p>
-          <p class="text-sm text-gray-500">Total Policies</p>
-        </div>
-        <div class="flex flex-col items-end">
-          <div class="flex items-center">
-            <span class="text-green-500 mr-1"><i class="fas fa-check-circle"></i></span>
-            <span class="text-sm">{{ active_policies }} Active</span>
-          </div>
-          <div class="flex items-center">
-            <span class="text-red-500 mr-1"><i class="fas fa-times-circle"></i></span>
-            <span class="text-sm">{{ inactive_policies }} Inactive</span>
-          </div>
-        </div>
-      </div>
+    <form method="get" class="flex flex-wrap items-center gap-2">
+      <input type="month" name="month" value="{{ cover_month|date:'Y-m' }}" class="!w-auto !py-2 !px-3 text-sm">
+      <select name="branch" class="!w-auto !py-2 !px-3 text-sm">
+        <option value="">All Branches</option>
+        {% for b in all_branches %}
+          <option value="{{ b.pk }}" {% if b.pk|stringformat:'s' == filter_branch %}selected{% endif %}>{{ b.name }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit" class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700">Apply</button>
+      <a href="{% url 'dashboard:dashboard_export_excel' %}?month={{ cover_month|date:'Y-m' }}" class="rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-sm text-slate-200 hover:bg-slate-700">
+        <i class="fa-solid fa-file-excel mr-1 text-emerald-400"></i> Excel
+      </a>
+    </form>
+  </div>
+
+  <!-- Quick Actions Bar -->
+  <div class="flex flex-wrap gap-2">
+    <a href="{% url 'members:step1_personal' %}" class="inline-flex items-center rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700">
+      <i class="fa-solid fa-plus mr-1.5"></i> New Policy
+    </a>
+    <a href="{% url 'import_data:branch_ai_import' %}" class="inline-flex items-center rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700">
+      <i class="fa-solid fa-wand-magic-sparkles mr-1.5"></i> AI Branch Importer
+    </a>
+    <a href="{% url 'payments:paid_policies_input' %}" class="inline-flex items-center rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700">
+      <i class="fa-solid fa-table-list mr-1.5"></i> Step 1: Paid Policies Input
+    </a>
+    <a href="{% url 'reports:insurer_bordereau_report' %}?cover_month={{ cover_month|date:'Y-m' }}" class="inline-flex items-center rounded-lg bg-slate-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-600">
+      <i class="fa-solid fa-file-invoice-dollar mr-1.5"></i> Step 2: Insurer Bordereau
+    </a>
+    <a href="{% url 'reports:reconciliation_summary_report' %}?cover_month={{ cover_month|date:'Y-m' }}" class="inline-flex items-center rounded-lg bg-slate-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-600">
+      <i class="fa-solid fa-scale-balanced mr-1.5"></i> Step 3: Profit &amp; Reconciliation
+    </a>
+    <a href="{% url 'app_admin:applications_list' %}" class="inline-flex items-center rounded-lg border border-slate-600 bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700">
+      <i class="fa-solid fa-inbox mr-1.5"></i> Pending Apps ({{ kpis.pending_applications }})
+    </a>
+    <a href="{% url 'schemes:retail_markup_requests' %}" class="inline-flex items-center rounded-lg {% if pending_markup_requests_count %}bg-amber-600 text-white hover:bg-amber-700{% else %}border border-slate-600 bg-slate-800 text-slate-200 hover:bg-slate-700{% endif %} px-3.5 py-2 text-xs font-semibold">
+      <i class="fa-solid fa-tags mr-1.5"></i> Markup Requests ({{ pending_markup_requests_count|default:0 }})
+    </a>
+  </div>
+
+  <!-- 4-Tier Financial Waterfall KPI Strip (Net Risk -> Binder -> Wholesale -> Retail) -->
+  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
+    <div class="rounded-xl border border-indigo-200 bg-white p-4 text-gray-900 shadow-sm">
+      <div class="text-xs font-semibold uppercase tracking-wide text-indigo-600">Net Risk (Insurer Cost)</div>
+      <div class="mt-1 text-2xl font-bold text-indigo-700">R{{ kpis.potential_uw|floatformat:2 }}</div>
+      <div class="mt-1 text-xs text-gray-500">Paid Insurer Payable: <strong class="text-gray-800">R{{ kpis.actual_uw|floatformat:2 }}</strong></div>
     </div>
 
-    <!-- Members Summary -->
-    <div class="bg-white rounded-lg shadow-md p-6">
-      <div class="flex justify-between items-center mb-4">
-        <h2 class="text-lg font-semibold text-gray-700">Members</h2>
-        <i class="fas fa-users text-purple-500 text-2xl"></i>
-      </div>
-      <p class="text-3xl font-bold text-gray-800">{{ total_members }}</p>
-      <p class="text-sm text-gray-500">Total Members</p>
+    <div class="rounded-xl border border-sky-200 bg-white p-4 text-gray-900 shadow-sm">
+      <div class="text-xs font-semibold uppercase tracking-wide text-sky-700">Binder &amp; Exec Spread</div>
+      <div class="mt-1 text-2xl font-bold text-sky-900">R{{ kpis.potential_binder|floatformat:2 }}</div>
+      <div class="mt-1 text-xs text-gray-500">Exec Spread: <strong class="text-emerald-700">R{{ kpis.actual_exec_spread|floatformat:2 }}</strong> (Book: R{{ kpis.potential_exec_spread|floatformat:2 }})</div>
     </div>
 
-    <!-- Agents & Underwriters -->
-    <div class="bg-white rounded-lg shadow-md p-6">
-      <div class="flex justify-between items-center mb-4">
-        <h2 class="text-lg font-semibold text-gray-700">Agents & Underwriters</h2>
-        <i class="fas fa-user-tie text-indigo-500 text-2xl"></i>
-      </div>
-      <div class="flex justify-between">
-        <div>
-          <p class="text-2xl font-bold text-gray-800">{{ total_agents }}</p>
-          <p class="text-sm text-gray-500">Agents</p>
-        </div>
-        <div>
-          <p class="text-2xl font-bold text-gray-800">{{ total_underwriters }}</p>
-          <p class="text-sm text-gray-500">Underwriters</p>
+    <div class="rounded-xl border border-gray-200 bg-white p-4 text-gray-900 shadow-sm">
+      <div class="text-xs font-semibold uppercase tracking-wide text-gray-500">Wholesale &amp; Retail Book</div>
+      <div class="mt-1 text-2xl font-bold text-gray-900">R{{ kpis.potential_wholesale|floatformat:2 }}</div>
+      <div class="mt-1 text-xs text-gray-500">Retail: <strong class="text-gray-800">R{{ kpis.potential_retail|floatformat:2 }}</strong> &middot; Scheme Mkp: R{{ kpis.potential_scheme_markup|floatformat:2 }}</div>
+    </div>
+
+    <div class="rounded-xl border border-emerald-200 bg-white p-4 text-gray-900 shadow-sm">
+      <div class="text-xs font-semibold uppercase tracking-wide text-emerald-600">Actual Paid ({{ cover_month|date:"M" }})</div>
+      <div class="mt-1 text-2xl font-bold text-emerald-700">R{{ kpis.actual_allocated|floatformat:2 }}</div>
+      <div class="mt-1 text-xs text-gray-500">Collection: <strong class="text-emerald-700">{{ kpis.collection_rate_pct }}%</strong> ({{ kpis.paid_policies }}/{{ kpis.active_policies }})</div>
+    </div>
+
+    <div class="rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-emerald-950 shadow-sm">
+      <div class="text-xs font-semibold uppercase tracking-wide text-emerald-700">Legacy Guard Portion</div>
+      <div class="mt-1 text-2xl font-bold text-emerald-800">R{{ kpis.actual_lg_portion|floatformat:2 }}</div>
+      <div class="mt-1 text-xs text-emerald-700">Margin: <strong>{{ kpis.actual_margin_pct }}%</strong> &middot; Branch Mkp: R{{ kpis.actual_branch_markup|floatformat:2 }}</div>
+    </div>
+
+    <div class="rounded-xl border {% if kpis.unmatched_policies or kpis.underpriced_schemes %}border-rose-300 bg-rose-50{% else %}border-gray-200 bg-white{% endif %} p-4 text-gray-900 shadow-sm">
+      <div class="text-xs font-semibold uppercase tracking-wide text-gray-600">Operations Queue</div>
+      <div class="mt-1.5 space-y-1 text-xs">
+        <div class="flex justify-between"><span>Uncollected Wholesale:</span><strong class="text-amber-700">R{{ kpis.uncollected_potential_wholesale|floatformat:2 }}</strong></div>
+        <div class="flex justify-between"><span>Unmatched Paid:</span><strong class="{% if kpis.unmatched_policies %}text-rose-700{% else %}text-emerald-700{% endif %}">{{ kpis.unmatched_policies }}</strong></div>
+        <div class="flex justify-between"><span>Open Claims / Alerts:</span><strong>{{ kpis.open_claims }} / {{ kpis.underpriced_schemes }}</strong></div>
+        <div class="flex justify-between">
+          <a href="{% url 'schemes:retail_markup_requests' %}?status=pending" class="text-blue-700 hover:underline">Markup Requests:</a>
+          <strong class="{% if pending_markup_requests_count %}text-amber-700{% else %}text-emerald-700{% endif %}">{{ pending_markup_requests_count|default:0 }}</strong>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- Charts Section -->
-  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
-    <!-- Monthly Premium Chart -->
-    <div class="bg-white rounded-lg shadow-md p-6">
-      <h2 class="text-lg font-semibold text-gray-700 mb-4">Monthly Premiums</h2>
-      <canvas id="premiumChart" height="300"></canvas>
-    </div>
-
-    <!-- Monthly Policies Chart -->
-    <div class="bg-white rounded-lg shadow-md p-6">
-      <h2 class="text-lg font-semibold text-gray-700 mb-4">Monthly Policy Count</h2>
-      <canvas id="policyChart" height="300"></canvas>
-    </div>
+  <!-- Charts -->
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <section class="rounded-xl border border-gray-200 bg-white p-5 text-gray-900 shadow-sm">
+      <h2 class="text-sm font-semibold uppercase tracking-wide text-gray-600 mb-3">Branch Financial Breakdown (Potential vs. UW vs. Paid)</h2>
+      <div class="h-64"><canvas id="branchChart"></canvas></div>
+    </section>
+    <section class="rounded-xl border border-gray-200 bg-white p-5 text-gray-900 shadow-sm">
+      <h2 class="text-sm font-semibold uppercase tracking-wide text-gray-600 mb-3">6-Month Cash-Up &amp; Underwriting Payable Trend</h2>
+      <div class="h-64"><canvas id="trendChart"></canvas></div>
+    </section>
   </div>
 
-  <!-- Recent Activity -->
-  <div class="bg-white rounded-lg shadow-md p-6">
-    <div class="flex justify-between items-center mb-4">
-      <h2 class="text-lg font-semibold text-gray-700">Recent Activity</h2>
-      <a href="#" class="text-blue-500 hover:text-blue-700 text-sm">View All</a>
+  <!-- Branch Rollup Table (Drill-Down to Branch Dashboard) -->
+  <section class="rounded-xl border border-gray-200 bg-white text-gray-900 shadow-sm overflow-x-auto">
+    <div class="flex items-center justify-between border-b border-gray-100 px-5 py-4">
+      <div>
+        <h2 class="text-base font-semibold text-gray-900">Branches Overview (Click a Branch to Drill Down to Schemes)</h2>
+        <p class="text-xs text-gray-500">Aggregated from all active policies and allocated payments under each branch's schemes.</p>
+      </div>
+      <a href="{% url 'branches:branch_setup' %}" class="text-xs font-medium text-blue-600 hover:underline">Manage Branches &rarr;</a>
     </div>
-    
-    <div class="overflow-x-auto">
-      <table class="min-w-full divide-y divide-gray-200">
-        <thead class="bg-gray-50">
+    <table class="min-w-full text-sm">
+      <thead class="bg-gray-50 text-xs uppercase text-gray-600">
+        <tr>
+          <th class="px-4 py-3 text-left">Branch</th>
+          <th class="px-3 py-3 text-right">Schemes</th>
+          <th class="px-3 py-3 text-right">Active / Paid</th>
+          <th class="px-3 py-3 text-right">Collection %</th>
+          <th class="px-3 py-3 text-right">Potential UW</th>
+          <th class="px-3 py-3 text-right">Potential Wholesale</th>
+          <th class="px-3 py-3 text-right">Actual Paid</th>
+          <th class="px-3 py-3 text-right">Paid UW Payable</th>
+          <th class="px-3 py-3 text-right">LG Portion</th>
+          <th class="px-3 py-3 text-right">Margin %</th>
+          <th class="px-3 py-3 text-right">Action</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-gray-100">
+        {% for b in branch_rows %}
+        <tr class="hover:bg-gray-50">
+          <td class="px-4 py-3 font-semibold text-gray-900">
+            <a href="{% url 'dashboard:branch_dashboard_detail' b.branch_id %}?month={{ cover_month|date:'Y-m' }}" class="text-blue-700 hover:underline">{{ b.branch_name }}</a>
+            {% if b.branch_code %}<span class="ml-1 text-xs text-gray-400">({{ b.branch_code }})</span>{% endif %}
+          </td>
+          <td class="px-3 py-3 text-right">{{ b.scheme_count }}</td>
+          <td class="px-3 py-3 text-right">{{ b.active_policies }} / <strong>{{ b.paid_policies }}</strong></td>
+          <td class="px-3 py-3 text-right">{{ b.collection_rate_pct }}%</td>
+          <td class="px-3 py-3 text-right text-indigo-700">R{{ b.potential_uw|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-right">R{{ b.potential_wholesale|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-right font-medium text-emerald-700">R{{ b.actual_allocated|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-right text-indigo-700">R{{ b.actual_uw|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-right font-semibold {% if b.actual_lg_portion < 0 %}text-rose-600{% else %}text-emerald-700{% endif %}">R{{ b.actual_lg_portion|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-right">{{ b.actual_margin_pct }}%</td>
+          <td class="px-3 py-3 text-right">
+            <a href="{% url 'dashboard:branch_dashboard_detail' b.branch_id %}?month={{ cover_month|date:'Y-m' }}" class="rounded bg-slate-800 px-2.5 py-1 text-xs text-white hover:bg-slate-700">Open</a>
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="11" class="px-4 py-6 text-center text-gray-500">No branches configured yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  <!-- Schemes Breakdown Table (Branch -> Scheme Drill-Down) -->
+  <section class="rounded-xl border border-gray-200 bg-white text-gray-900 shadow-sm overflow-x-auto">
+    <div class="flex items-center justify-between border-b border-gray-100 px-5 py-4">
+      <div>
+        <h2 class="text-base font-semibold text-gray-900">Schemes Breakdown (Branch &rarr; Scheme Financial Flow)</h2>
+        <p class="text-xs text-gray-500">Click any scheme to view plan-level rates, agents, and policies.</p>
+      </div>
+      <a href="{% url 'schemes:scheme_list' %}" class="text-xs font-medium text-blue-600 hover:underline">Manage Schemes &rarr;</a>
+    </div>
+    <table class="min-w-full text-sm">
+      <thead class="bg-gray-50 text-xs uppercase text-gray-600">
+        <tr>
+          <th class="px-4 py-3 text-left">Scheme / Branch</th>
+          <th class="px-3 py-3 text-right">Active / Paid</th>
+          <th class="px-3 py-3 text-right">Collection %</th>
+          <th class="px-3 py-3 text-right">Potential Retail</th>
+          <th class="px-3 py-3 text-right">Potential Wholesale</th>
+          <th class="px-3 py-3 text-right">Potential UW</th>
+          <th class="px-3 py-3 text-right">Actual Paid</th>
+          <th class="px-3 py-3 text-right">Paid UW</th>
+          <th class="px-3 py-3 text-right">LG Portion</th>
+          <th class="px-3 py-3 text-center">Health</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-gray-100">
+        {% for s in scheme_rows %}
+        <tr class="hover:bg-gray-50 {% if s.underpriced_warning %}bg-rose-50/50{% endif %}">
+          <td class="px-4 py-3">
+            <a href="{% url 'dashboard:scheme_dashboard' s.scheme_id %}?month={{ cover_month|date:'Y-m' }}" class="font-semibold text-blue-700 hover:underline">{{ s.scheme_name }}</a>
+            <div class="text-xs text-gray-500">{{ s.branch_name }} &middot; {{ s.book_share_pct }}% of book</div>
+          </td>
+          <td class="px-3 py-3 text-right">{{ s.active_policies }} / <strong>{{ s.paid_policies }}</strong></td>
+          <td class="px-3 py-3 text-right">{{ s.collection_rate_pct }}%</td>
+          <td class="px-3 py-3 text-right">R{{ s.potential_retail|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-right">R{{ s.potential_wholesale|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-right text-indigo-700">R{{ s.potential_uw|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-right font-medium text-emerald-700">R{{ s.actual_allocated|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-right text-indigo-700">R{{ s.actual_uw|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-right font-semibold {% if s.actual_lg_portion < 0 %}text-rose-600{% else %}text-emerald-700{% endif %}">R{{ s.actual_lg_portion|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-center">
+            {% if s.underpriced_warning %}
+              <span class="rounded-full bg-rose-100 px-2 py-0.5 text-xs font-semibold text-rose-700">Underpriced</span>
+            {% else %}
+              <span class="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-700">Healthy</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="10" class="px-4 py-6 text-center text-gray-500">No schemes found for the selected filter.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  <!-- Underwriter Exposure + Recent Policies -->
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <section class="rounded-xl border border-gray-200 bg-white text-gray-900 shadow-sm overflow-x-auto">
+      <div class="border-b border-gray-100 px-5 py-4">
+        <h2 class="text-base font-semibold text-gray-900">Underwriter Exposure &amp; Remittance</h2>
+      </div>
+      <table class="min-w-full text-sm">
+        <thead class="bg-gray-50 text-xs uppercase text-gray-600">
           <tr>
-            <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Type</th>
-            <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Item</th>
-            <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Action</th>
-            <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Date</th>
-            <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Details</th>
+            <th class="px-4 py-2 text-left">Underwriter</th>
+            <th class="px-3 py-2 text-right">Active / Paid</th>
+            <th class="px-3 py-2 text-right">Potential UW</th>
+            <th class="px-3 py-2 text-right">Paid UW Payable</th>
           </tr>
         </thead>
-        <tbody class="bg-white divide-y divide-gray-200">
-          {% for activity in recent_activities %}
-            <tr class="hover:bg-gray-50">
-              <td class="px-6 py-4 whitespace-nowrap">
-                <div class="flex items-center">
-                  {% if activity.type == 'policy' %}
-                    <span class="bg-green-100 text-green-800 px-2 py-1 rounded-full text-xs">Policy</span>
-                  {% elif activity.type == 'plan' %}
-                    <span class="bg-blue-100 text-blue-800 px-2 py-1 rounded-full text-xs">Plan</span>
-                  {% endif %}
-                </div>
-              </td>
-              <td class="px-6 py-4 whitespace-nowrap">
-                <div class="text-sm text-gray-900">
-                  {% if activity.type == 'policy' %}
-                    Policy #{{ activity.item.id }}
-                  {% elif activity.type == 'plan' %}
-                    {{ activity.item.name }}
-                  {% endif %}
-                </div>
-              </td>
-              <td class="px-6 py-4 whitespace-nowrap">
-                <div class="text-sm text-gray-900">{{ activity.action|title }}</div>
-              </td>
-              <td class="px-6 py-4 whitespace-nowrap">
-                <div class="text-sm text-gray-500">{{ activity.date|date:"M d, Y" }}</div>
-              </td>
-              <td class="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
-                {% if activity.type == 'policy' %}
-                  <a href="#" class="text-indigo-600 hover:text-indigo-900">View Policy</a>
-                {% elif activity.type == 'plan' %}
-                  <a href="#" class="text-indigo-600 hover:text-indigo-900">View Plan</a>
-                {% endif %}
-              </td>
-            </tr>
+        <tbody class="divide-y divide-gray-100">
+          {% for uw in underwriter_rows %}
+          <tr>
+            <td class="px-4 py-2.5 font-medium">{{ uw.underwriter }}</td>
+            <td class="px-3 py-2.5 text-right">{{ uw.active_policies }} / <strong>{{ uw.paid_policies }}</strong></td>
+            <td class="px-3 py-2.5 text-right">R{{ uw.potential_uw|floatformat:2 }}</td>
+            <td class="px-3 py-2.5 text-right font-semibold text-indigo-700">R{{ uw.actual_uw|floatformat:2 }}</td>
+          </tr>
           {% empty %}
-            <tr>
-              <td colspan="5" class="px-6 py-4 text-center text-sm text-gray-500">No recent activity found.</td>
-            </tr>
+          <tr><td colspan="4" class="px-4 py-6 text-center text-gray-500">No underwriter data yet.</td></tr>
           {% endfor %}
         </tbody>
       </table>
-    </div>
+    </section>
+
+    <section class="rounded-xl border border-gray-200 bg-white text-gray-900 shadow-sm overflow-x-auto">
+      <div class="flex items-center justify-between border-b border-gray-100 px-5 py-4">
+        <h2 class="text-base font-semibold text-gray-900">Recent Policies</h2>
+        <a href="{% url 'members:find_policy' %}" class="text-xs font-medium text-blue-600 hover:underline">Find Policy &rarr;</a>
+      </div>
+      <table class="min-w-full text-sm">
+        <thead class="bg-gray-50 text-xs uppercase text-gray-600">
+          <tr>
+            <th class="px-4 py-2 text-left">Policy</th>
+            <th class="px-3 py-2 text-left">Member</th>
+            <th class="px-3 py-2 text-left">Scheme / Plan</th>
+            <th class="px-3 py-2 text-right">Status</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-gray-100">
+          {% for p in recent_policies %}
+          <tr class="hover:bg-gray-50">
+            <td class="px-4 py-2.5 font-medium">
+              <a href="{% url 'members:policy_detail' p.pk %}" class="text-blue-700 hover:underline">{{ p.effective_policy_number }}</a>
+            </td>
+            <td class="px-3 py-2.5">{{ p.member.first_name }} {{ p.member.last_name }}</td>
+            <td class="px-3 py-2.5 text-xs text-gray-600">
+              <div>{{ p.scheme.name|default:'-' }}</div>
+              <div class="text-gray-400">{{ p.plan.name|default:'-' }}</div>
+            </td>
+            <td class="px-3 py-2.5 text-right">
+              <span class="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-800">{{ p.get_status_display }}</span>
+            </td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="4" class="px-4 py-6 text-center text-gray-500">No policies captured yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
   </div>
 </div>
-{% endblock %}
 
-{% block extra_js %}
 <script>
-  document.addEventListener('DOMContentLoaded', function() {
-    // Safely parse the data from Django template variables
-    const monthsJson = '{{ months_json|default:"[]" }}'.replace(/&quot;/g, '"');
-    const premiumDataJson = '{{ premium_data_json|default:"[]" }}'.replace(/&quot;/g, '"');
-    const policyCountsJson = '{{ policy_counts_json|default:"[]" }}'.replace(/&quot;/g, '"');
-    
-    let months = [];
-    let premiumData = [];
-    let policyCountData = [];
-    
-    try {
-      months = JSON.parse(monthsJson);
-      premiumData = JSON.parse(premiumDataJson);
-      policyCountData = JSON.parse(policyCountsJson);
-    } catch (e) {
-      console.error('Error parsing chart data:', e);
-    }
-    
-    // Initialize Premium Chart
-    if (document.getElementById('premiumChart')) {
-      const premiumCtx = document.getElementById('premiumChart').getContext('2d');
-      new Chart(premiumCtx, {
-        type: 'bar',
-        data: {
-          labels: months,
-          datasets: [{
-            label: 'Premium (R)',
-            data: premiumData,
-            backgroundColor: 'rgba(54, 162, 235, 0.5)',
-            borderColor: 'rgba(54, 162, 235, 1)',
-            borderWidth: 1
-          }]
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          scales: {
-            y: {
-              beginAtZero: true,
-              ticks: {
-                callback: function(value) {
-                  return 'R' + value.toLocaleString();
-                }
-              }
-            }
-          },
-          plugins: {
-            tooltip: {
-              callbacks: {
-                label: function(context) {
-                  let label = context.dataset.label || '';
-                  if (label) {
-                    label += ': ';
-                  }
-                  label += 'R' + context.raw.toLocaleString();
-                  return label;
-                }
-              }
-            }
-          }
-        }
-      });
-    }
-    
-    // Initialize Policy Count Chart
-    if (document.getElementById('policyChart')) {
-      const policyCtx = document.getElementById('policyChart').getContext('2d');
-      new Chart(policyCtx, {
-        type: 'line',
-        data: {
-          labels: months,
-          datasets: [{
-            label: 'Policies Created',
-            data: policyCountData,
-            backgroundColor: 'rgba(75, 192, 192, 0.2)',
-            borderColor: 'rgba(75, 192, 192, 1)',
-            borderWidth: 2,
-            tension: 0.3,
-            fill: true
-          }]
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          scales: {
-            y: {
-              beginAtZero: true,
-              ticks: {
-                precision: 0
-              }
-            }
-          }
-        }
-      });
-    }
-  });
+document.addEventListener('DOMContentLoaded', function() {
+  if (typeof Chart === 'undefined') return;
+  const branchPayload = {{ branch_chart_json|safe }};
+  const bCtx = document.getElementById('branchChart');
+  if (bCtx && branchPayload.labels.length) {
+    new Chart(bCtx, {
+      type: 'bar',
+      data: {
+        labels: branchPayload.labels,
+        datasets: [
+          { label: 'Potential Wholesale (R)', data: branchPayload.potential_wholesale, backgroundColor: '#CBD5E1' },
+          { label: 'Potential UW (R)', data: branchPayload.potential_uw, backgroundColor: '#6366F1' },
+          { label: 'Actual Paid (R)', data: branchPayload.actual_allocated, backgroundColor: '#0A2540' },
+          { label: 'LG Portion (R)', data: branchPayload.actual_lg, backgroundColor: '#10B981' }
+        ]
+      },
+      options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true } } }
+    });
+  }
+
+  const trendPayload = {{ trend_chart_json|safe }};
+  const tCtx = document.getElementById('trendChart');
+  if (tCtx && trendPayload.labels.length) {
+    new Chart(tCtx, {
+      type: 'line',
+      data: {
+        labels: trendPayload.labels,
+        datasets: [
+          { label: 'Actual Paid (R)', data: trendPayload.actual_paid, borderColor: '#0A2540', backgroundColor: 'rgba(10,37,64,0.1)', fill: true, tension: 0.3 },
+          { label: 'UW Payable (R)', data: trendPayload.actual_uw, borderColor: '#4F46E5', tension: 0.3 },
+          { label: 'LG Portion (R)', data: trendPayload.actual_lg, borderColor: '#10B981', tension: 0.3 }
+        ]
+      },
+      options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true } } }
+    });
+  }
+});
 </script>
 {% endblock %}

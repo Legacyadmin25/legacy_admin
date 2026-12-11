@@ -1,4 +1,4 @@
-﻿# import_data/urls.py
+# import_data/urls.py
 
 from django.urls import path
 from . import root_views
@@ -17,6 +17,12 @@ from import_data.views.logs import ImportLogListView
 from import_data.views.errors import download_error_csv
 from import_data.views.bank_statement_import import BankReconciliationPreviewView
 from import_data.views.plan_import import PlanImportUploadView, PlanImportPreviewView
+from import_data.views.ai_branch_import import (
+    branch_ai_import_upload,
+    branch_ai_import_preview,
+    branch_ai_import_row_update,
+    branch_ai_import_commit,
+)
 
 app_name = 'import_data'
 
@@ -59,6 +65,13 @@ urlpatterns = [
     path('plans/import/', PlanImportUploadView.as_view(), name='plan_import_upload'),
     path('plans/import/preview/', PlanImportPreviewView.as_view(), name='plan_import_preview'),
     path('plans/import/template/download/', root_views.download_plan_import_template, name='download_plan_import_template'),
+
+    # AI-Assisted Branch Data Import (Gemini / OpenAI / Local / Heuristic)
+    path('branch/ai-import/', branch_ai_import_upload, name='branch_ai_import'),
+    path('ai-branch-import/', branch_ai_import_upload),
+    path('branch/ai-import/<int:batch_id>/', branch_ai_import_preview, name='branch_ai_import_preview'),
+    path('branch/ai-import/row/<int:row_id>/update/', branch_ai_import_row_update, name='branch_ai_import_row_update'),
+    path('branch/ai-import/<int:batch_id>/commit/', branch_ai_import_commit, name='branch_ai_import_commit'),
 
     # Logs & Errors
     path('logs/', ImportLogListView.as_view(), name='import_logs'),

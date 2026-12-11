@@ -2,73 +2,94 @@
 {% load static %}
 {% load widget_tweaks %}
 
-{% block title %}Policy #{{ policy.uw_membership_number|default:policy.id }} - {{ policy.member.full_name }}{% endblock %}
+{% block title %}Policy {{ policy.membership_number|default:policy.policy_number }} - {{ policy.member.full_name }}{% endblock %}
 
 {% block content %}
-<div class="max-w-7xl mx-auto px-4 py-6">
+<div class="max-w-7xl mx-auto px-4 py-6 text-gray-900">
   <!-- Policy Header -->
   <div class="bg-white rounded-lg shadow overflow-hidden mb-6">
     <div class="bg-gray-50 px-6 py-4 border-b border-gray-200">
-      <div class="flex justify-between items-center">
+      <div class="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3">
         <div>
-          <h1 class="text-2xl font-bold text-gray-900">
-            {{ policy.member.full_name }}
-            <span class="text-sm font-normal text-gray-500 ml-2">#{{ policy.uw_membership_number|default:'-' }}</span>
-          </h1>
-          <p class="mt-1 text-sm text-gray-500">
-            {{ policy.plan.name }} • {{ policy.plan.scheme.name }}
-          </p>
+          <div class="flex flex-wrap items-center gap-2">
+            <h1 class="text-2xl font-bold text-gray-900">{{ policy.member.full_name }}</h1>
+            <span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold
+              {% if policy.status == 'active' %}bg-emerald-100 text-emerald-800
+              {% elif policy.status == 'waiting' %}bg-sky-100 text-sky-800
+              {% elif policy.status == 'grace' %}bg-amber-100 text-amber-800
+              {% elif policy.status == 'lapsed' %}bg-orange-100 text-orange-800
+              {% elif policy.status == 'cancelled' %}bg-rose-100 text-rose-800
+              {% else %}bg-gray-100 text-gray-800{% endif %}">
+              {{ policy.get_status_display }}
+            </span>
+          </div>
+          <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-gray-600">
+            <span>Policy: <strong class="font-mono text-gray-900">{{ policy.membership_number|default:policy.policy_number }}</strong></span>
+            {% if policy.underwriter_policy_number %}
+              <span class="inline-flex items-center rounded bg-indigo-50 px-2 py-0.5 text-xs font-semibold text-indigo-700 ring-1 ring-inset ring-indigo-200">
+                UW Policy No: {{ policy.underwriter_policy_number }}
+              </span>
+            {% endif %}
+            <span>&middot; {{ policy.plan.name|default:"No Plan" }}</span>
+            {% if policy.scheme %}
+              <span>&middot; {{ policy.scheme.name }}{% if policy.scheme.branch %} ({{ policy.scheme.branch.name }}){% endif %}</span>
+            {% endif %}
+          </div>
         </div>
-        <div class="flex space-x-2">
-          <a href="{% url 'members:download_policy_certificate' policy.id %}" 
-             class="inline-flex items-center px-4 py-2 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 bg-white hover:bg-gray-50">
-            <i class="fa-solid fa-file-pdf mr-2"></i> Download
+        <div class="flex flex-wrap gap-2">
+          <a href="{% url 'claims:submit_for_policy' policy.id %}"
+             class="inline-flex items-center px-4 py-2 border border-amber-300 rounded-md shadow-sm text-sm font-medium text-amber-800 bg-amber-50 hover:bg-amber-100">
+            <i class="fa-solid fa-file-medical mr-2 text-amber-600"></i> Submit Claim
           </a>
-          <a href="{% url 'members:find_policy' %}" 
+          <a href="{% url 'members:download_policy_certificate' policy.id %}"
+             class="inline-flex items-center px-4 py-2 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 bg-white hover:bg-gray-50">
+            <i class="fa-solid fa-file-pdf mr-2 text-rose-600"></i> Certificate
+          </a>
+          <a href="{% url 'members:find_policy' %}"
              class="inline-flex items-center px-4 py-2 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 bg-white hover:bg-gray-50">
             <i class="fa-solid fa-arrow-left mr-2"></i> Back to Search
           </a>
         </div>
       </div>
     </div>
-    
+
     <!-- Tabs -->
-    <div class="border-b border-gray-200">
-      <nav class="-mb-px flex space-x-8 px-6" aria-label="Tabs">
-        <a href="?tab=personal" 
+    <div class="border-b border-gray-200 overflow-x-auto">
+      <nav class="-mb-px flex space-x-6 px-6" aria-label="Tabs">
+        <a href="?tab=personal"
            class="{% if active_tab == 'personal' %}border-blue-500 text-blue-600{% else %}border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300{% endif %} whitespace-nowrap py-4 px-1 border-b-2 font-medium text-sm">
           Personal
         </a>
-        <a href="?tab=address" 
+        <a href="?tab=address"
            class="{% if active_tab == 'address' %}border-blue-500 text-blue-600{% else %}border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300{% endif %} whitespace-nowrap py-4 px-1 border-b-2 font-medium text-sm">
           Address
         </a>
-        <a href="?tab=policy" 
+        <a href="?tab=policy"
            class="{% if active_tab == 'policy' %}border-blue-500 text-blue-600{% else %}border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300{% endif %} whitespace-nowrap py-4 px-1 border-b-2 font-medium text-sm">
-          Policy Details
+          Policy &amp; Servicing
         </a>
-        <a href="?tab=dependents" 
+        <a href="?tab=dependents"
            class="{% if active_tab == 'dependents' %}border-blue-500 text-blue-600{% else %}border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300{% endif %} whitespace-nowrap py-4 px-1 border-b-2 font-medium text-sm">
-          Dependents
+          Dependents ({{ dependents|length }})
         </a>
-        <a href="?tab=beneficiaries" 
+        <a href="?tab=beneficiaries"
            class="{% if active_tab == 'beneficiaries' %}border-blue-500 text-blue-600{% else %}border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300{% endif %} whitespace-nowrap py-4 px-1 border-b-2 font-medium text-sm">
-          Beneficiaries
+          Beneficiaries ({{ beneficiaries|length }})
         </a>
-        <a href="?tab=payment" 
+        <a href="?tab=payment"
            class="{% if active_tab == 'payment' %}border-blue-500 text-blue-600{% else %}border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300{% endif %} whitespace-nowrap py-4 px-1 border-b-2 font-medium text-sm">
           Payment
         </a>
-        <a href="?tab=communications" 
+        <a href="?tab=communications"
            class="{% if active_tab == 'communications' %}border-blue-500 text-blue-600{% else %}border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300{% endif %} whitespace-nowrap py-4 px-1 border-b-2 font-medium text-sm">
           Communications
         </a>
-        <a href="?tab=notes" 
+        <a href="?tab=notes"
            class="{% if active_tab == 'notes' %}border-blue-500 text-blue-600{% else %}border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300{% endif %} whitespace-nowrap py-4 px-1 border-b-2 font-medium text-sm">
-          Notes
+          Notes ({{ notes|length }})
         </a>
-        {% if request.user.role.role_type == 'internal_admin' or request.user.role.role_type == 'scheme_manager' %}
-        <a href="?tab=ai_summary" 
+        {% if can_see_ai_summary %}
+        <a href="?tab=ai_summary"
            class="{% if active_tab == 'ai_summary' %}border-purple-500 text-purple-600{% else %}border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300{% endif %} whitespace-nowrap py-4 px-1 border-b-2 font-medium text-sm flex items-center">
           <i class="fas fa-brain mr-1"></i> AI Summary
         </a>
@@ -79,9 +100,9 @@
 
   <!-- Tab Content -->
   <div class="bg-white shadow overflow-hidden sm:rounded-lg">
-    {% include 'members/find_policy/tabs/personal.html' %}
-    
-    {% if active_tab == 'address' %}
+    {% if active_tab == 'personal' %}
+      {% include 'members/find_policy/tabs/personal.html' %}
+    {% elif active_tab == 'address' %}
       {% include 'members/find_policy/tabs/address.html' %}
     {% elif active_tab == 'policy' %}
       {% include 'members/find_policy/tabs/policy.html' %}
@@ -97,92 +118,13 @@
       {% include 'members/find_policy/tabs/notes.html' %}
     {% elif active_tab == 'ai_summary' %}
       {% include 'members/find_policy/tabs/ai_summary_tab.html' %}
+    {% else %}
+      {% include 'members/find_policy/tabs/personal.html' %}
     {% endif %}
   </div>
 </div>
 {% endblock %}
 
 {% block extra_js %}
-<!-- Include marked.js for markdown parsing -->
 <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-<script>
-$(document).ready(function() {
-  // Initialize tooltips
-  $('[data-toggle="tooltip"]').tooltip();
-  
-  // Handle form submissions with tabs
-  $('form[data-tab-submit]').on('submit', function(e) {
-    e.preventDefault();
-    var $form = $(this);
-    var $submitBtn = $form.find('button[type="submit"]');
-    var originalText = $submitBtn.html();
-    
-    // Show loading state
-    $submitBtn.prop('disabled', true).html('<i class="fa fa-spinner fa-spin mr-2"></i>Saving...');
-    
-    // Submit form via AJAX
-    $.ajax({
-      type: 'POST',
-      url: $form.attr('action'),
-      data: $form.serialize(),
-      success: function(response) {
-        if (response.success) {
-          // Show success message
-          showAlert('success', response.message || 'Changes saved successfully.');
-          
-          // If there's a redirect, follow it after a short delay
-          if (response.redirect) {
-            setTimeout(function() {
-              window.location.href = response.redirect;
-            }, 1000);
-          }
-        } else {
-          // Show error message
-          showAlert('error', response.message || 'An error occurred. Please try again.');
-        }
-      },
-      error: function(xhr) {
-        var errorMsg = 'An error occurred. Please try again.';
-        if (xhr.responseJSON && xhr.responseJSON.message) {
-          errorMsg = xhr.responseJSON.message;
-        }
-        showAlert('error', errorMsg);
-      },
-      complete: function() {
-        // Reset button state
-        $submitBtn.prop('disabled', false).html(originalText);
-      }
-    });
-  });
-  
-  // Show alert message
-  function showAlert(type, message) {
-    var alertHtml = `
-      <div class="rounded-md p-4 mb-4 alert-${type} animate-fade-in">
-        <div class="flex">
-          <div class="flex-shrink-0">
-            <i class="fa ${type === 'success' ? 'fa-check-circle' : 'fa-exclamation-circle'} text-${type === 'success' ? 'green' : 'red'}-400"></i>
-          </div>
-          <div class="ml-3">
-            <p class="text-sm font-medium text-${type === 'success' ? 'green' : 'red'}-800">
-              ${message}
-            </p>
-          </div>
-        </div>
-      </div>
-    `;
-    
-    // Remove any existing alerts
-    $('.alert-messages').remove();
-    
-    // Add new alert
-    $('.content-wrapper').prepend('<div class="alert-messages">' + alertHtml + '</div>');
-    
-    // Auto-remove after 5 seconds
-    setTimeout(function() {
-      $('.alert-messages').fadeOut(300, function() { $(this).remove(); });
-    }, 5000);
-  }
-});
-</script>
 {% endblock %}

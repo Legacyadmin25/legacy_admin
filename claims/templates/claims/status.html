@@ -1,84 +1,68 @@
-{% extends 'base.html' %}
+{% extends "base.html" %}
+
+{% block title %}Claim Status Tracker{% endblock %}
 
 {% block content %}
-<div class="max-w-6xl mx-auto bg-white rounded-lg shadow-md p-6">
-    <h1 class="text-2xl font-bold text-blue-600 mb-6">Claim Status</h1>
-    
-    <div class="mb-6">
-        <form method="get" class="flex items-center space-x-4">
-            <input type="text" name="search" placeholder="Search by member name or claim ID"
-                   class="flex-1 px-4 py-2 border rounded-lg focus:ring-blue-500 focus:border-blue-500"
-                   value="{{ request.GET.search }}">
-            <button type="submit" 
-                    class="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700">
-                Search
-            </button>
-        </form>
+<div class="space-y-6 text-gray-900">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <div class="text-xs uppercase tracking-wider text-emerald-400 font-semibold">Claims Administration</div>
+      <h1 class="text-2xl font-bold text-white">Claim Status Tracker</h1>
     </div>
-
-    <div class="overflow-x-auto">
-        <table class="min-w-full divide-y divide-gray-200">
-            <thead class="bg-gray-50">
-                <tr>
-                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Claim ID</th>
-                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Member</th>
-                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Type</th>
-                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Amount</th>
-                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Date</th>
-                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
-                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</th>
-                </tr>
-            </thead>
-            <tbody class="bg-white divide-y divide-gray-200">
-                {% for claim in claims %}
-                <tr>
-                    <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">#{{ claim.id }}</td>
-                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ claim.member.first_name }} {{ claim.member.last_name }}</td>
-                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ claim.get_claim_type_display }}</td>
-                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">${{ claim.amount }}</td>
-                    <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{{ claim.submitted_date|date:"M d, Y" }}</td>
-                    <td class="px-6 py-4 whitespace-nowrap">
-                        <span class="px-2 py-1 text-xs font-semibold rounded-full 
-                                    {% if claim.status == 'approved' %}bg-green-100 text-green-800
-                                    {% elif claim.status == 'rejected' %}bg-red-100 text-red-800
-                                    {% else %}bg-yellow-100 text-yellow-800{% endif %}">
-                            {{ claim.get_status_display }}
-                        </span>
-                    </td>
-                    <td class="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                        <a href="#" class="text-blue-600 hover:text-blue-900">View</a>
-                    </td>
-                </tr>
-                {% empty %}
-                <tr>
-                    <td colspan="7" class="px-6 py-4 text-center text-sm text-gray-500">No claims found</td>
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-    </div>
-
-    {% if is_paginated %}
-    <div class="mt-6 flex justify-between items-center">
-        <div>
-            <p class="text-sm text-gray-700">
-                Showing <span class="font-medium">{{ page_obj.start_index }}</span> to 
-                <span class="font-medium">{{ page_obj.end_index }}</span> of 
-                <span class="font-medium">{{ page_obj.paginator.count }}</span> results
-            </p>
-        </div>
-        <div class="flex space-x-2">
-            {% if page_obj.has_previous %}
-                <a href="?page={{ page_obj.previous_page_number }}{% if request.GET.search %}&search={{ request.GET.search }}{% endif %}"
-                   class="px-4 py-2 border rounded-lg text-sm font-medium">Previous</a>
-            {% endif %}
-            
-            {% if page_obj.has_next %}
-                <a href="?page={{ page_obj.next_page_number }}{% if request.GET.search %}&search={{ request.GET.search }}{% endif %}"
-                   class="px-4 py-2 border rounded-lg text-sm font-medium">Next</a>
-            {% endif %}
-        </div>
-    </div>
+    {% if can_submit_claim %}
+    <a href="{% url 'claims:submit' %}" class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700">
+      <i class="fa-solid fa-plus mr-1.5"></i> Submit Claim
+    </a>
     {% endif %}
+  </div>
+
+  <div class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+    <form method="get" class="flex gap-2">
+      <input type="text" name="search" value="{{ search_term }}" placeholder="Search by Claim #, Policy #, UW Policy #, or Deceased name..." class="flex-1 rounded-md border border-gray-300 px-3 py-2 text-sm">
+      <button type="submit" class="rounded-md bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700">Search</button>
+    </form>
+  </div>
+
+  <div class="rounded-xl border border-gray-200 bg-white shadow-sm overflow-x-auto">
+    <table class="min-w-full divide-y divide-gray-200 text-sm">
+      <thead class="bg-gray-50 text-xs uppercase text-gray-600">
+        <tr>
+          <th class="px-4 py-3 text-left">Claim #</th>
+          <th class="px-4 py-3 text-left">Policy</th>
+          <th class="px-4 py-3 text-left">Deceased</th>
+          <th class="px-4 py-3 text-right">Amount</th>
+          <th class="px-4 py-3 text-left">Status</th>
+          <th class="px-4 py-3 text-left">Payout Ref</th>
+          <th class="px-4 py-3 text-right">Action</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-gray-100">
+        {% for c in claims %}
+        <tr class="hover:bg-gray-50">
+          <td class="px-4 py-3 font-mono text-xs font-semibold">{{ c.claim_number|default:c.id }}</td>
+          <td class="px-4 py-3 font-mono text-xs">{% if c.policy %}{{ c.policy.membership_number|default:c.policy.policy_number }}{% else %}—{% endif %}</td>
+          <td class="px-4 py-3">{{ c.effective_deceased_name }}</td>
+          <td class="px-4 py-3 text-right font-semibold">R{{ c.approved_amount|default:c.amount|floatformat:2 }}</td>
+          <td class="px-4 py-3">
+            <span class="inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold
+              {% if c.status == 'paid' %}bg-emerald-100 text-emerald-800
+              {% elif c.status == 'approved' %}bg-indigo-100 text-indigo-800
+              {% elif c.status == 'under_review' %}bg-sky-100 text-sky-800
+              {% elif c.status == 'rejected' %}bg-rose-100 text-rose-800
+              {% else %}bg-amber-100 text-amber-800{% endif %}">
+              {{ c.get_status_display }}
+            </span>
+          </td>
+          <td class="px-4 py-3 font-mono text-xs">{{ c.payout_reference|default:"—" }}</td>
+          <td class="px-4 py-3 text-right">
+            <a href="{% url 'claims:detail' c.pk %}" class="text-blue-600 hover:underline font-semibold text-xs">View Details</a>
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="7" class="px-4 py-8 text-center text-gray-500">No claims recorded yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
 </div>
 {% endblock %}

@@ -180,6 +180,14 @@ def parse_plan_import_file(file_obj):
         errors.append(ParseError('Plan Setup', 0, 'sheet', 'Sheet "Plan Setup" not found'))
     else:
         ws = wb['Plan Setup']
+        header_row = next(ws.iter_rows(min_row=1, max_row=1, values_only=True), ())
+        code_col_idx = None
+        for idx, h in enumerate(header_row):
+            h_norm = str(h or '').strip().lower()
+            if h_norm in {'plan code', 'plan_code', 'template code', 'template_code', 'code'}:
+                code_col_idx = idx
+                break
+
         for row_idx, row in enumerate(ws.iter_rows(min_row=2, values_only=True), start=2):
             plan_name = (row[_PLAN_SETUP_COLS['plan_name']] or '').strip() if row[_PLAN_SETUP_COLS['plan_name']] else ''
             if not plan_name:
@@ -201,8 +209,13 @@ def parse_plan_import_file(file_obj):
                     row_errors.append(ParseError('Plan Setup', row_idx, col_key, str(e)))
                     return 0
 
+            template_code = ''
+            if code_col_idx is not None and code_col_idx < len(row) and row[code_col_idx]:
+                template_code = str(row[code_col_idx]).strip().upper()
+
             plan_data = {
                 'plan_name':         plan_name,
+                'template_code':     template_code,
                 'description':       str(row[_PLAN_SETUP_COLS['description']] or '').strip(),
                 'main_premium':      _get_dec('main_premium'),
                 'main_cover':        _get_dec('main_cover'),
@@ -361,7 +374,10 @@ class PlanImportPreviewView(View):
                 plan_map = {}
 
                 for pd in data['plans']:
+                    t_code = (pd.get('template_code') or '').strip().upper()
                     defaults = dict(
+                        name=pd['plan_name'],
+                        template_code=t_code,
                         description=pd['description'],
                         main_premium=Decimal(pd['main_premium']),
                         main_cover=Decimal(pd['main_cover']),
@@ -388,31 +404,37 @@ class PlanImportPreviewView(View):
                         scheme=scheme,
                     )
 
-                    if update_existing:
-                        plan_obj, created = Plan.objects.update_or_create(
-                            name=pd['plan_name'], scheme=scheme, defaults=defaults
-                        )
-                        if created:
-                            created_count += 1
-                        else:
+                    existing_plan = None
+                    if t_code:
+                        existing_plan = Plan.objects.filter(template_code__iexact=t_code, scheme=scheme).first()
+                    if not existing_plan:
+                        existing_plan = Plan.objects.filter(name=pd['plan_name'], scheme=scheme).first()
+
+                    if existing_plan:
+                        plan_obj = existing_plan
+                        if update_existing:
+                            for field, val in defaults.items():
+                                setattr(plan_obj, field, val)
+                            plan_obj.save()
                             updated_count += 1
                     else:
-                        plan_obj, created = Plan.objects.get_or_create(
-                            name=pd['plan_name'], scheme=scheme, defaults=defaults
-                        )
-                        if created:
-                            created_count += 1
+                        plan_obj = Plan.objects.create(**defaults)
+                        created_count += 1
 
                     plan_map[pd['plan_name']] = plan_obj
+                    if t_code:
+                        plan_map[t_code] = plan_obj
 
                 # ── Create Tiers ──────────────────────────────────────────────
                 for td in data['tiers']:
-                    plan_obj = plan_map.get(td['plan_name'])
+                    plan_obj = plan_map.get(td['plan_name']) or plan_map.get(td['plan_name'].strip().upper())
                     if not plan_obj:
-                        # Try to find an existing plan by name in this scheme
-                        try:
-                            plan_obj = Plan.objects.get(name=td['plan_name'], scheme=scheme)
-                        except Plan.DoesNotExist:
+                        # Try to find an existing plan by plan code or name in this scheme
+                        plan_obj = (
+                            Plan.objects.filter(template_code__iexact=td['plan_name'].strip(), scheme=scheme).first()
+                            or Plan.objects.filter(name=td['plan_name'], scheme=scheme).first()
+                        )
+                        if not plan_obj:
                             continue  # Skip tiers for plans not in this import
 
                     PlanTier.objects.update_or_create(

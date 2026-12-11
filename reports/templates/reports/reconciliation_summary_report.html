@@ -1,0 +1,206 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<div class="space-y-6">
+  <div class="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+    <div>
+      <h1 class="text-2xl font-semibold text-gray-900">Profit &amp; Reconciliation Summary</h1>
+      <p class="mt-1 text-sm text-gray-600">Executive KPIs comparing Paid Policies against Potential Full Book per Scheme, with Underwriter Payable, Net Margin %, and Unmatched checks.</p>
+    </div>
+    <div class="flex flex-wrap gap-2">
+      <a href="{% url 'payments:paid_policies_input' %}" class="inline-flex items-center rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700">Step 1: Paid Policies Input</a>
+      <a href="{% url 'reports:insurer_bordereau_report' %}?cover_month={{ cover_month|date:'Y-m' }}" class="inline-flex items-center rounded-md bg-slate-700 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800">Step 2: Insurer Bordereau</a>
+      <a href="{{ report_hub_url }}" class="inline-flex items-center rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">Change Filters</a>
+    </div>
+  </div>
+
+  <section class="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
+    <form method="get" class="grid grid-cols-1 gap-4 md:grid-cols-5 items-end">
+      <div>
+        <label for="cover_month" class="block text-sm font-medium text-gray-700 mb-1">Cover Month</label>
+        <input type="month" name="cover_month" id="cover_month" value="{{ cover_month|date:'Y-m' }}" class="w-full border rounded-md px-3 py-2 text-sm">
+      </div>
+      <div>
+        <label for="branch" class="block text-sm font-medium text-gray-700 mb-1">Branch</label>
+        <select name="branch" id="branch" class="w-full border rounded-md px-3 py-2 text-sm">
+          <option value="">All Branches</option>
+          {% for b in branches %}
+            <option value="{{ b.id }}" {% if b.id|stringformat:'s' == filter_branch|stringformat:'s' %}selected{% endif %}>{{ b.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label for="scheme" class="block text-sm font-medium text-gray-700 mb-1">Scheme</label>
+        <select name="scheme" id="scheme" class="w-full border rounded-md px-3 py-2 text-sm">
+          <option value="">All Schemes</option>
+          {% for s in schemes %}
+            <option value="{{ s.id }}" {% if s.id|stringformat:'s' == filter_scheme|stringformat:'s' %}selected{% endif %}>{{ s.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label for="underwriter" class="block text-sm font-medium text-gray-700 mb-1">Underwriter</label>
+        <select name="underwriter" id="underwriter" class="w-full border rounded-md px-3 py-2 text-sm">
+          <option value="">All Underwriters</option>
+          {% for uw in underwriters %}
+            <option value="{{ uw }}" {% if uw == filter_underwriter %}selected{% endif %}>{{ uw }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="flex gap-2">
+        <button type="submit" class="inline-flex items-center rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700">Apply</button>
+        <a href="{% url 'reports:reconciliation_summary_report' %}" class="inline-flex items-center rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">Reset</a>
+      </div>
+    </form>
+  </section>
+
+  <!-- EXECUTIVE KPI ROW -->
+  <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+    <div class="bg-white rounded-lg border border-gray-200 p-4 shadow-sm">
+      <div class="text-xs uppercase tracking-wide text-gray-500">Paid / Potential Policies</div>
+      <div class="text-2xl font-semibold text-gray-900 mt-1">{{ totals.paid_policies }} <span class="text-sm font-normal text-gray-500">/ {{ totals.potential_policies }}</span></div>
+      <div class="text-xs text-gray-500 mt-1">Collection: {{ totals.collection_rate_pct }}%</div>
+    </div>
+    <div class="bg-white rounded-lg border border-gray-200 p-4 shadow-sm">
+      <div class="text-xs uppercase tracking-wide text-gray-500">Actual Wholesale</div>
+      <div class="text-2xl font-semibold text-gray-900 mt-1">R{{ totals.actual_wholesale|floatformat:2 }}</div>
+      <div class="text-xs text-gray-500 mt-1">Potential: R{{ totals.potential_wholesale|floatformat:2 }}</div>
+    </div>
+    <div class="bg-white rounded-lg border border-indigo-200 p-4 shadow-sm">
+      <div class="text-xs uppercase tracking-wide text-indigo-600">Ultimate UW Payable</div>
+      <div class="text-2xl font-semibold text-indigo-700 mt-1">R{{ totals.actual_uw|floatformat:2 }}</div>
+      <div class="text-xs text-gray-500 mt-1">Potential UW: R{{ totals.potential_uw|floatformat:2 }}</div>
+    </div>
+    <div class="bg-white rounded-lg border border-emerald-200 p-4 shadow-sm">
+      <div class="text-xs uppercase tracking-wide text-emerald-600">Legacy Guard Portion</div>
+      <div class="text-2xl font-semibold text-emerald-700 mt-1">R{{ totals.actual_lg_portion|floatformat:2 }}</div>
+      <div class="text-xs text-gray-500 mt-1">Potential: R{{ totals.potential_lg_portion|floatformat:2 }}</div>
+    </div>
+    <div class="bg-white rounded-lg border border-gray-200 p-4 shadow-sm">
+      <div class="text-xs uppercase tracking-wide text-gray-500">Net Margin %</div>
+      <div class="text-2xl font-semibold {% if totals.actual_margin_pct < 0 %}text-rose-600{% else %}text-emerald-700{% endif %} mt-1">{{ totals.actual_margin_pct }}%</div>
+      <div class="text-xs text-gray-500 mt-1">Book Margin: {{ totals.potential_margin_pct }}%</div>
+    </div>
+    <div class="rounded-lg border p-4 shadow-sm {% if totals.unmatched_policies == 0 %}border-emerald-300 bg-emerald-50{% else %}border-rose-300 bg-rose-50{% endif %}">
+      <div class="text-xs uppercase tracking-wide {% if totals.unmatched_policies == 0 %}text-emerald-700{% else %}text-rose-700{% endif %}">Unmatched Policies</div>
+      <div class="text-2xl font-bold {% if totals.unmatched_policies == 0 %}text-emerald-800{% else %}text-rose-800{% endif %} mt-1">{{ totals.unmatched_policies }}</div>
+      <div class="text-xs {% if totals.unmatched_policies == 0 %}text-emerald-700{% else %}text-rose-700{% endif %} mt-1">{% if totals.unmatched_policies == 0 %}Reconciled (0 unmatched){% else %}Action needed in Step 1{% endif %}</div>
+    </div>
+  </div>
+
+  {% if scheme_rows %}
+  <section class="rounded-lg border border-gray-200 bg-white p-5 shadow-sm">
+    <h2 class="text-sm font-semibold uppercase tracking-wide text-gray-600 mb-3">Potential vs. Paid Wholesale &amp; Margin by Scheme ({{ cover_month|date:'F Y' }})</h2>
+    <div class="h-72">
+      <canvas id="reconciliationChart"></canvas>
+    </div>
+  </section>
+  {% endif %}
+
+  <!-- SCHEME-BY-SCHEME RECONCILIATION & POTENTIAL BOOK TABLE -->
+  <div class="bg-white rounded-lg border border-gray-200 shadow-sm overflow-x-auto">
+    <table class="min-w-full text-sm">
+      <thead class="bg-gray-50 text-gray-700">
+        <tr>
+          <th class="px-3 py-3 text-left">Scheme</th>
+          <th class="px-3 py-3 text-right">Potential Policies</th>
+          <th class="px-3 py-3 text-right">Paid Policies</th>
+          <th class="px-3 py-3 text-right">Collection %</th>
+          <th class="px-3 py-3 text-right">Potential Wholesale</th>
+          <th class="px-3 py-3 text-right">Actual Wholesale</th>
+          <th class="px-3 py-3 text-right">UW Payable</th>
+          <th class="px-3 py-3 text-right">LG Portion</th>
+          <th class="px-3 py-3 text-right">Net Margin %</th>
+          <th class="px-3 py-3 text-right">% of Book</th>
+          <th class="px-3 py-3 text-center">Health</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-gray-100 text-gray-900">
+        {% for row in scheme_rows %}
+        <tr class="hover:bg-gray-50 {% if row.underpriced_warning %}bg-rose-50/60{% endif %}">
+          <td class="px-3 py-3 font-medium">
+            {{ row.scheme_name }}
+            <div class="text-xs text-gray-500">{{ row.branch_name }}</div>
+          </td>
+          <td class="px-3 py-3 text-right">{{ row.potential_policies }}</td>
+          <td class="px-3 py-3 text-right font-semibold">{{ row.paid_policies }}</td>
+          <td class="px-3 py-3 text-right">{{ row.collection_rate_pct }}%</td>
+          <td class="px-3 py-3 text-right">R{{ row.potential_wholesale|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-right font-medium">R{{ row.actual_wholesale|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-right text-indigo-700">R{{ row.actual_uw|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-right font-semibold {% if row.actual_lg_portion < 0 %}text-rose-600{% else %}text-emerald-700{% endif %}">R{{ row.actual_lg_portion|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-right">{{ row.actual_margin_pct }}%</td>
+          <td class="px-3 py-3 text-right">{{ row.book_share_pct }}%</td>
+          <td class="px-3 py-3 text-center">
+            {% if row.underpriced_warning %}
+              <span class="inline-flex items-center rounded-full bg-rose-100 px-2 py-0.5 text-xs font-semibold text-rose-700">Underpriced</span>
+            {% else %}
+              <span class="inline-flex items-center rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-700">Healthy</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% empty %}
+        <tr>
+          <td colspan="11" class="px-4 py-8 text-center text-gray-500">No schemes with active policies or payments found.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      {% if scheme_rows %}
+      <tfoot class="bg-gray-100 font-semibold text-gray-900">
+        <tr>
+          <td class="px-3 py-3">TOTAL</td>
+          <td class="px-3 py-3 text-right">{{ totals.potential_policies }}</td>
+          <td class="px-3 py-3 text-right">{{ totals.paid_policies }}</td>
+          <td class="px-3 py-3 text-right">{{ totals.collection_rate_pct }}%</td>
+          <td class="px-3 py-3 text-right">R{{ totals.potential_wholesale|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-right">R{{ totals.actual_wholesale|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-right text-indigo-700">R{{ totals.actual_uw|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-right text-emerald-700">R{{ totals.actual_lg_portion|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-right">{{ totals.actual_margin_pct }}%</td>
+          <td class="px-3 py-3 text-right">100%</td>
+          <td class="px-3 py-3 text-center">
+            {% if totals.underpriced_schemes_count %}
+              <span class="text-xs text-rose-700">{{ totals.underpriced_schemes_count }} Alert(s)</span>
+            {% else %}
+              <span class="text-xs text-emerald-700">All OK</span>
+            {% endif %}
+          </td>
+        </tr>
+      </tfoot>
+      {% endif %}
+    </table>
+  </div>
+
+  <section class="rounded-lg border border-emerald-200 overflow-hidden bg-white shadow-sm">
+    <div class="bg-emerald-500 px-4 py-3 text-sm font-semibold text-white">Export Profit &amp; Reconciliation Summary</div>
+    <div class="p-5 flex flex-wrap gap-2">
+      <a href="?branch={{ filter_branch|urlencode }}&scheme={{ filter_scheme|urlencode }}&underwriter={{ filter_underwriter|urlencode }}&cover_month={{ cover_month|date:'Y-m' }}&export=excel" class="inline-flex items-center rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700">Excel</a>
+      <a href="?branch={{ filter_branch|urlencode }}&scheme={{ filter_scheme|urlencode }}&underwriter={{ filter_underwriter|urlencode }}&cover_month={{ cover_month|date:'Y-m' }}&export=csv" class="inline-flex items-center rounded-md bg-slate-600 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700">CSV</a>
+      <a href="?branch={{ filter_branch|urlencode }}&scheme={{ filter_scheme|urlencode }}&underwriter={{ filter_underwriter|urlencode }}&cover_month={{ cover_month|date:'Y-m' }}&export=pdf" class="inline-flex items-center rounded-md bg-rose-600 px-4 py-2 text-sm font-medium text-white hover:bg-rose-700">PDF</a>
+    </div>
+  </section>
+</div>
+
+{% if scheme_rows %}
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  const ctx = document.getElementById('reconciliationChart');
+  if (!ctx || typeof Chart === 'undefined') return;
+  const payload = {{ chart_payload|safe }};
+  new Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels: payload.labels,
+      datasets: [
+        { label: 'Potential Wholesale (R)', data: payload.potential_wholesale, backgroundColor: '#CBD5E1' },
+        { label: 'Actual Paid Wholesale (R)', data: payload.actual_wholesale, backgroundColor: '#0A2540' },
+        { label: 'UW Payable (R)', data: payload.actual_uw, backgroundColor: '#4F46E5' },
+        { label: 'Legacy Guard Portion (R)', data: payload.actual_lg, backgroundColor: '#10B981' }
+      ]
+    },
+    options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true } } }
+  });
+});
+</script>
+{% endif %}
+{% endblock %}

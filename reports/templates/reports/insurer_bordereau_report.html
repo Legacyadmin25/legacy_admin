@@ -1,0 +1,170 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<div class="space-y-6">
+  <div class="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+    <div>
+      <h1 class="text-2xl font-semibold text-gray-900">Insurer Bordereau</h1>
+      <p class="mt-1 text-sm text-gray-600">Insurer-facing monthly bordereau with automatic sub-policy expansion (-1/-2, /1//2) and underwriter payable summary.</p>
+    </div>
+    <div class="flex flex-wrap gap-2">
+      <a href="{% url 'payments:paid_policies_input' %}" class="inline-flex items-center rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700">Step 1: Paid Policies Input</a>
+      <a href="{% url 'reports:reconciliation_summary_report' %}{% if cover_month %}?cover_month={{ cover_month|date:'Y-m' }}{% endif %}" class="inline-flex items-center rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700">Step 3: Profit &amp; Reconciliation</a>
+      <a href="{{ report_hub_url }}" class="inline-flex items-center rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">Change Filters</a>
+    </div>
+  </div>
+
+  <section class="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
+    <form method="get" class="grid grid-cols-1 gap-4 md:grid-cols-6 items-end">
+      <div>
+        <label for="cover_month" class="block text-sm font-medium text-gray-700 mb-1">Cover Month</label>
+        <input type="month" name="cover_month" id="cover_month" value="{% if cover_month %}{{ cover_month|date:'Y-m' }}{% endif %}" class="w-full border rounded-md px-3 py-2 text-sm">
+      </div>
+      <div>
+        <label for="branch" class="block text-sm font-medium text-gray-700 mb-1">Branch</label>
+        <select name="branch" id="branch" class="w-full border rounded-md px-3 py-2 text-sm">
+          <option value="">All Branches</option>
+          {% for b in branches %}
+            <option value="{{ b.id }}" {% if b.id|stringformat:'s' == filter_branch|stringformat:'s' %}selected{% endif %}>{{ b.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label for="scheme" class="block text-sm font-medium text-gray-700 mb-1">Scheme</label>
+        <select name="scheme" id="scheme" class="w-full border rounded-md px-3 py-2 text-sm">
+          <option value="">All Schemes</option>
+          {% for s in schemes %}
+            <option value="{{ s.id }}" {% if s.id|stringformat:'s' == filter_scheme|stringformat:'s' %}selected{% endif %}>{{ s.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label for="underwriter" class="block text-sm font-medium text-gray-700 mb-1">Underwriter</label>
+        <select name="underwriter" id="underwriter" class="w-full border rounded-md px-3 py-2 text-sm">
+          <option value="">All Underwriters</option>
+          {% for uw in underwriters %}
+            <option value="{{ uw }}" {% if uw == filter_underwriter %}selected{% endif %}>{{ uw }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label for="expand_sub" class="block text-sm font-medium text-gray-700 mb-1">Sub-Policies</label>
+        <select name="expand_sub" id="expand_sub" class="w-full border rounded-md px-3 py-2 text-sm">
+          <option value="1" {% if expand_sub %}selected{% endif %}>Auto-Expand (-1 / /1)</option>
+          <option value="0" {% if not expand_sub %}selected{% endif %}>Base Paid Only</option>
+        </select>
+      </div>
+      <div class="flex gap-2">
+        <button type="submit" class="inline-flex items-center rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700">Apply</button>
+        <a href="{% url 'reports:insurer_bordereau_report' %}" class="inline-flex items-center rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">Reset</a>
+      </div>
+    </form>
+  </section>
+
+  <!-- TOTAL PAYABLE SUMMARY -->
+  <div class="grid grid-cols-1 md:grid-cols-5 gap-4">
+    <div class="bg-white rounded-lg border border-gray-200 shadow-sm p-4">
+      <div class="text-xs uppercase tracking-wide text-gray-500">Paid Policies Covered</div>
+      <div class="text-2xl font-semibold text-gray-900 mt-1">{{ summary.paid_policy_count }}</div>
+      <div class="text-xs text-gray-500 mt-1">Includes {{ summary.sub_policy_count }} sub-polic{{ summary.sub_policy_count|pluralize:"y,ies" }}</div>
+    </div>
+    <div class="bg-white rounded-lg border border-gray-200 shadow-sm p-4">
+      <div class="text-xs uppercase tracking-wide text-gray-500">Wholesale Premium</div>
+      <div class="text-2xl font-semibold text-gray-900 mt-1">R{{ summary.total_wholesale|floatformat:2 }}</div>
+    </div>
+    <div class="bg-white rounded-lg border border-indigo-200 shadow-sm p-4">
+      <div class="text-xs uppercase tracking-wide text-indigo-600">Total Underwriter Payable</div>
+      <div class="text-2xl font-semibold text-indigo-700 mt-1">R{{ summary.total_underwriter_payable|floatformat:2 }}</div>
+    </div>
+    <div class="bg-white rounded-lg border border-emerald-200 shadow-sm p-4">
+      <div class="text-xs uppercase tracking-wide text-emerald-600">Legacy Guard Portion</div>
+      <div class="text-2xl font-semibold text-emerald-700 mt-1">R{{ summary.total_legacy_guard_portion|floatformat:2 }}</div>
+    </div>
+    <div class="bg-white rounded-lg border border-gray-200 shadow-sm p-4">
+      <div class="text-xs uppercase tracking-wide text-gray-500">Net Margin %</div>
+      <div class="text-2xl font-semibold {% if summary.net_margin_pct < 0 %}text-rose-600{% else %}text-emerald-700{% endif %} mt-1">{{ summary.net_margin_pct }}%</div>
+    </div>
+  </div>
+
+  {% if summary.underwriter_breakdown %}
+  <section class="rounded-lg border border-gray-200 bg-white shadow-sm overflow-x-auto">
+    <div class="bg-slate-800 px-4 py-3 text-sm font-semibold text-white">Remittance Summary by Underwriter</div>
+    <table class="min-w-full text-sm">
+      <thead class="bg-gray-50 text-gray-700">
+        <tr>
+          <th class="px-4 py-2 text-left">Underwriter</th>
+          <th class="px-4 py-2 text-right">Policies Covered</th>
+          <th class="px-4 py-2 text-right">Wholesale Premium</th>
+          <th class="px-4 py-2 text-right">Underwriter Payable</th>
+          <th class="px-4 py-2 text-right">Legacy Guard Portion</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-gray-100 text-gray-900">
+        {% for uw in summary.underwriter_breakdown %}
+        <tr>
+          <td class="px-4 py-2 font-medium">{{ uw.underwriter }}</td>
+          <td class="px-4 py-2 text-right">{{ uw.policy_count }}</td>
+          <td class="px-4 py-2 text-right">R{{ uw.wholesale_premium|floatformat:2 }}</td>
+          <td class="px-4 py-2 text-right font-semibold text-indigo-700">R{{ uw.underwriter_payable|floatformat:2 }}</td>
+          <td class="px-4 py-2 text-right font-semibold text-emerald-700">R{{ uw.legacy_guard_portion|floatformat:2 }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+  {% endif %}
+
+  <div class="bg-white rounded-lg border border-gray-200 shadow-sm overflow-x-auto">
+    <table class="min-w-full text-sm">
+      <thead class="bg-gray-50 text-gray-700">
+        <tr>
+          <th class="px-3 py-3 text-left">Policy Number</th>
+          <th class="px-3 py-3 text-left">UW Policy No.</th>
+          <th class="px-3 py-3 text-left">Scheme</th>
+          <th class="px-3 py-3 text-left">Underwriter</th>
+          <th class="px-3 py-3 text-left">Main Member</th>
+          <th class="px-3 py-3 text-left">Plan Type</th>
+          <th class="px-3 py-3 text-right">Wholesale Premium</th>
+          <th class="px-3 py-3 text-right">UW Payable</th>
+          <th class="px-3 py-3 text-right">Legacy Guard Portion</th>
+          <th class="px-3 py-3 text-right">Margin %</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-gray-100 text-gray-900">
+        {% for r in rows %}
+        <tr class="hover:bg-gray-50 {% if r.is_sub_policy %}bg-indigo-50/40{% endif %}">
+          <td class="px-3 py-3 font-medium">
+            {{ r.policy_number }}
+            {% if r.is_sub_policy %}
+              <span class="ml-1 inline-flex items-center rounded-full bg-indigo-100 px-2 py-0.5 text-xs font-medium text-indigo-700">Sub-Policy</span>
+            {% endif %}
+          </td>
+          <td class="px-3 py-3 font-mono text-xs text-indigo-700">{{ r.underwriter_policy_number|default:'-' }}</td>
+          <td class="px-3 py-3">{{ r.scheme_name }}</td>
+          <td class="px-3 py-3">{{ r.underwriter|default:'-' }}</td>
+          <td class="px-3 py-3">{{ r.main_member }}</td>
+          <td class="px-3 py-3">{{ r.plan_name }}</td>
+          <td class="px-3 py-3 text-right">R{{ r.wholesale_premium|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-right font-medium text-indigo-700">R{{ r.underwriter_payable|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-right font-medium {% if r.legacy_guard_portion < 0 %}text-rose-600{% else %}text-emerald-700{% endif %}">R{{ r.legacy_guard_portion|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-right">{{ r.net_margin_pct }}%</td>
+        </tr>
+        {% empty %}
+        <tr>
+          <td colspan="10" class="px-4 py-8 text-center text-gray-500">No matched paid policies found for the selected period.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <section class="rounded-lg border border-emerald-200 overflow-hidden bg-white shadow-sm">
+    <div class="bg-emerald-500 px-4 py-3 text-sm font-semibold text-white">Export Insurer Bordereau</div>
+    <div class="p-5 flex flex-wrap gap-2">
+      <a href="?branch={{ filter_branch|urlencode }}&scheme={{ filter_scheme|urlencode }}&underwriter={{ filter_underwriter|urlencode }}&search={{ search_term|urlencode }}&cover_month={% if cover_month %}{{ cover_month|date:'Y-m' }}{% endif %}&expand_sub={% if expand_sub %}1{% else %}0{% endif %}&export=excel" class="inline-flex items-center rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700">Excel (+ UW Summary Sheet)</a>
+      <a href="?branch={{ filter_branch|urlencode }}&scheme={{ filter_scheme|urlencode }}&underwriter={{ filter_underwriter|urlencode }}&search={{ search_term|urlencode }}&cover_month={% if cover_month %}{{ cover_month|date:'Y-m' }}{% endif %}&expand_sub={% if expand_sub %}1{% else %}0{% endif %}&export=csv" class="inline-flex items-center rounded-md bg-slate-600 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700">CSV</a>
+      <a href="?branch={{ filter_branch|urlencode }}&scheme={{ filter_scheme|urlencode }}&underwriter={{ filter_underwriter|urlencode }}&search={{ search_term|urlencode }}&cover_month={% if cover_month %}{{ cover_month|date:'Y-m' }}{% endif %}&expand_sub={% if expand_sub %}1{% else %}0{% endif %}&export=pdf" class="inline-flex items-center rounded-md bg-rose-600 px-4 py-2 text-sm font-medium text-white hover:bg-rose-700">PDF</a>
+    </div>
+  </section>
+</div>
+{% endblock %}

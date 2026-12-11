@@ -1,65 +1,183 @@
 {% extends 'base.html' %}
 
+{% block title %}Payment #{{ payment.id }} — Legacy Core{% endblock %}
+
 {% block content %}
-<div class="max-w-2xl mx-auto bg-white rounded-lg shadow-md overflow-hidden">
-    <div class="bg-blue-600 p-4">
-        <h1 class="text-2xl font-bold text-white">Payment Details</h1>
+<div class="max-w-5xl mx-auto space-y-6 text-gray-900">
+  <!-- Header & Actions -->
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <div class="text-xs uppercase tracking-wider text-emerald-400 font-semibold">Billing &amp; Receipts</div>
+      <h1 class="text-2xl font-bold text-white">Payment #{{ payment.id }}</h1>
     </div>
-    
-    <div class="p-6">
-        <div class="grid grid-cols-2 gap-4 mb-6">
-            <div>
-                <p class="text-gray-600 font-medium">Payment ID</p>
-                <p class="text-lg">{{ payment.id }}</p>
-            </div>
-            <div>
-                <p class="text-gray-600 font-medium">Date</p>
-                <p class="text-lg">{{ payment.date }}</p>
-            </div>
-            <div>
-                <p class="text-gray-600 font-medium">Member</p>
-                <p class="text-lg">{{ payment.member }}</p>
-            </div>
-            <div>
-                <p class="text-gray-600 font-medium">Amount</p>
-                <p class="text-lg font-bold">${{ payment.amount }}</p>
-            </div>
-            <div>
-                <p class="text-gray-600 font-medium">Payment Method</p>
-                <p class="text-lg">{{ payment.get_payment_method_display }}</p>
-            </div>
-            <div>
-                <p class="text-gray-600 font-medium">Status</p>
-                <p class="text-lg">Completed</p>  <!-- Adjust if you have status field -->
-            </div>
-        </div>
+    <div class="flex flex-wrap gap-2">
+      <a href="{% url 'payments:receipt_pdf' payment.pk %}" class="inline-flex items-center rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700">
+        <i class="fa-solid fa-file-pdf mr-1.5"></i> Download Receipt PDF
+      </a>
+      {% if can_edit_payment %}
+      <a href="{% url 'payments:update' payment.pk %}" class="inline-flex items-center rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700">
+        <i class="fa-solid fa-pen mr-1.5"></i> Edit
+      </a>
+      {% endif %}
+      <a href="{% url 'payments:payment_list' %}" class="inline-flex items-center rounded-lg border border-slate-600 bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700">
+        <i class="fa-solid fa-arrow-left mr-1.5"></i> Back to Payments
+      </a>
+    </div>
+  </div>
 
-        {% if payment.notes %}
-        <div class="mb-6">
-            <p class="text-gray-600 font-medium">Notes</p>
-            <p class="text-gray-800">{{ payment.notes }}</p>
-        </div>
-        {% endif %}
+  {% if payment.status == 'REVERSED' %}
+  <div class="rounded-xl border border-rose-300 bg-rose-50 p-4 text-sm text-rose-900">
+    <div class="font-bold">Payment Reversed{% if payment.reversed_at %} on {{ payment.reversed_at|date:"d M Y H:i" }}{% endif %}{% if payment.reversed_by %} by {{ payment.reversed_by.get_full_name|default:payment.reversed_by.username }}{% endif %}</div>
+    {% if payment.reversal_reason %}
+      <p class="mt-1">Reason: {{ payment.reversal_reason }}</p>
+    {% endif %}
+  </div>
+  {% endif %}
 
-        <div class="flex space-x-4 mt-6">
-            <a href="{% url 'payments:update' payment.pk %}" 
-               class="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700">
-                Edit
-            </a>
-            <a href="{% url 'payments:delete' payment.pk %}" 
-               class="px-4 py-2 bg-red-600 text-white rounded hover:bg-red-700">
-                Delete
-            </a>
-            <a href="{% url 'payments:list' %}" 
-               class="px-4 py-2 bg-gray-500 text-white rounded hover:bg-gray-600">
-                Back to List
-            </a>
+  <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+    <!-- Payment Details Card -->
+    <div class="lg:col-span-2 rounded-xl border border-gray-200 bg-white shadow-sm overflow-hidden">
+      <div class="px-5 py-4 border-b border-gray-100 bg-gray-50 flex items-center justify-between">
+        <h2 class="text-base font-semibold text-gray-900">Transaction Summary</h2>
+        <span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold
+          {% if payment.status == 'COMPLETED' %}bg-emerald-100 text-emerald-800
+          {% elif payment.status == 'REVERSED' %}bg-rose-100 text-rose-800
+          {% elif payment.status == 'PENDING' %}bg-amber-100 text-amber-800
+          {% else %}bg-gray-100 text-gray-800{% endif %}">
+          {{ payment.get_status_display }}
+        </span>
+      </div>
+      <div class="p-5 grid grid-cols-2 sm:grid-cols-3 gap-4 text-sm">
+        <div>
+          <div class="text-xs font-semibold text-gray-500">Amount</div>
+          <div class="text-xl font-bold text-emerald-700">R{{ payment.amount|floatformat:2 }}</div>
         </div>
+        <div>
+          <div class="text-xs font-semibold text-gray-500">Payment Date</div>
+          <div class="font-medium">{{ payment.date|date:"d M Y" }}</div>
+        </div>
+        <div>
+          <div class="text-xs font-semibold text-gray-500">Method</div>
+          <div class="font-medium">{{ payment.get_payment_method_display }}</div>
+        </div>
+        <div>
+          <div class="text-xs font-semibold text-gray-500">Reference Number</div>
+          <div class="font-mono text-xs">{{ payment.reference_number|default:"—" }}</div>
+        </div>
+        <div>
+          <div class="text-xs font-semibold text-gray-500">Member</div>
+          <div class="font-medium">{{ payment.member.full_name }}</div>
+        </div>
+        <div>
+          <div class="text-xs font-semibold text-gray-500">Policy</div>
+          {% if payment.policy %}
+            <a href="{% url 'members:policy_detail' payment.policy.id %}" class="font-mono text-xs font-semibold text-blue-700 hover:underline">
+              {{ payment.policy.membership_number|default:payment.policy.policy_number }}
+            </a>
+            {% if payment.policy.underwriter_policy_number %}
+              <div class="text-[11px] text-indigo-700">UW: {{ payment.policy.underwriter_policy_number }}</div>
+            {% endif %}
+          {% else %}
+            <span>—</span>
+          {% endif %}
+        </div>
+      </div>
+      {% if payment.notes %}
+      <div class="px-5 pb-4 text-xs text-gray-600 border-t border-gray-100 pt-3">
+        <strong>Notes:</strong> {{ payment.notes }}
+      </div>
+      {% endif %}
     </div>
 
-    <div class="bg-gray-100 p-4 text-sm text-gray-600">
-        <p>Created: {{ payment.created_at }}</p>
-        <p>Last Updated: {{ payment.updated_at }}</p>
+    <!-- Email Receipt Card -->
+    <div class="rounded-xl border border-gray-200 bg-white shadow-sm p-5 space-y-4">
+      <h2 class="text-base font-semibold text-gray-900"><i class="fa-solid fa-envelope mr-1.5 text-blue-600"></i> Email Receipt PDF</h2>
+      {% if can_manage_receipts %}
+      <form method="post" action="{% url 'payments:receipt_email' payment.pk %}" class="space-y-3">
+        {% csrf_token %}
+        <div>
+          <label class="block text-xs font-semibold text-gray-700 mb-1">Recipient Email</label>
+          <input type="email" name="email" value="{{ payment.member.email|default_if_none:'' }}" required class="block w-full rounded-md border border-gray-300 px-3 py-2 text-sm" placeholder="member@example.com">
+        </div>
+        <button type="submit" class="w-full inline-flex justify-center items-center rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700">
+          <i class="fa-solid fa-paper-plane mr-1.5"></i> Send PDF Receipt
+        </button>
+      </form>
+      {% endif %}
+
+      <div class="border-t border-gray-100 pt-3">
+        <div class="text-xs font-semibold uppercase text-gray-500 mb-2">Issued Receipts ({{ receipts|length }})</div>
+        <ul class="space-y-1.5 text-xs">
+          {% for r in receipts %}
+          <li class="flex items-center justify-between rounded bg-gray-50 px-2.5 py-1.5">
+            <div>
+              <div class="font-mono font-semibold text-gray-800">{{ r.receipt_number }}</div>
+              <div class="text-[11px] text-gray-500">{{ r.get_status_display }}{% if r.sent_to %} &rarr; {{ r.sent_to }}{% endif %}</div>
+            </div>
+            <a href="{% url 'payments:receipt_pdf' payment.pk %}" class="text-blue-600 hover:underline font-medium">PDF</a>
+          </li>
+          {% empty %}
+          <li class="text-gray-400">No receipts generated yet. Click Download or Send PDF Receipt above.</li>
+          {% endfor %}
+        </ul>
+      </div>
     </div>
+  </div>
+
+  <!-- Allocation Ledger -->
+  <div class="rounded-xl border border-gray-200 bg-white shadow-sm overflow-x-auto">
+    <div class="px-5 py-3 border-b border-gray-100 bg-gray-50">
+      <h2 class="text-sm font-bold text-gray-800">Payment Allocations ({{ allocations|length }})</h2>
+    </div>
+    <table class="min-w-full text-sm">
+      <thead class="bg-gray-50 text-xs uppercase text-gray-600">
+        <tr>
+          <th class="px-4 py-2 text-left">Coverage Month</th>
+          <th class="px-4 py-2 text-left">Scheme / Plan</th>
+          <th class="px-4 py-2 text-right">Allocated</th>
+          <th class="px-4 py-2 text-right">Wholesale</th>
+          <th class="px-4 py-2 text-left">Status</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-gray-100">
+        {% for a in allocations %}
+        <tr>
+          <td class="px-4 py-2.5 font-medium">{{ a.coverage_month|date:"F Y" }}</td>
+          <td class="px-4 py-2.5 text-xs text-gray-600">{{ a.scheme.name|default:'-' }} &middot; {{ a.product_name|default:'-' }}</td>
+          <td class="px-4 py-2.5 text-right font-semibold">R{{ a.allocated_amount|floatformat:2 }}</td>
+          <td class="px-4 py-2.5 text-right">R{{ a.wholesale_amount|floatformat:2 }}</td>
+          <td class="px-4 py-2.5">
+            <span class="inline-flex rounded-full px-2 py-0.5 text-xs font-semibold
+              {% if a.allocation_status == 'ALLOCATED' %}bg-emerald-100 text-emerald-800
+              {% elif a.allocation_status == 'REVERSED' %}bg-rose-100 text-rose-800
+              {% else %}bg-gray-100 text-gray-700{% endif %}">
+              {{ a.get_allocation_status_display }}
+            </span>
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="5" class="px-4 py-6 text-center text-gray-500 text-xs">No allocations linked to this payment.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Payment Reversal Panel -->
+  {% if can_reverse_payment %}
+  <div class="rounded-xl border border-rose-200 bg-rose-50/50 p-5">
+    <h2 class="text-sm font-bold text-rose-800 mb-1"><i class="fa-solid fa-rotate-left mr-1.5"></i> Reverse Payment</h2>
+    <p class="text-xs text-rose-700 mb-3">Reversing marks this payment and all linked allocations as <strong>REVERSED</strong>, removes it from dashboards and insurer bordereaux, recalculates policy lapse risk, and records an audit note.</p>
+    <form method="post" action="{% url 'payments:reverse_payment' payment.pk %}" onsubmit="return confirm('Reverse Payment #{{ payment.id }} (R{{ payment.amount|floatformat:2 }})?');" class="space-y-3">
+      {% csrf_token %}
+      <div>
+        <label class="block text-xs font-semibold text-rose-900 mb-1">Reversal Reason *</label>
+        <textarea name="reversal_reason" rows="2" required class="block w-full rounded-md border border-rose-300 bg-white px-3 py-2 text-sm" placeholder="e.g. Unpaid debit order / R/D return / Duplicate EFT entry"></textarea>
+      </div>
+      <button type="submit" class="inline-flex items-center rounded-md bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700">
+        Reverse Payment
+      </button>
+    </form>
+  </div>
+  {% endif %}
 </div>
 {% endblock %}

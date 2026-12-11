@@ -1,0 +1,436 @@
+{% extends "base.html" %}
+
+{% block title %}Central Plan Code Catalog — Legacy Core{% endblock %}
+
+{% block content %}
+<div class="space-y-6" x-data="{
+  pullModalOpen: false,
+  execImportModalOpen: false,
+  branchSheetModalOpen: false,
+  masterPlanId: '',
+  planCode: '',
+  planName: '',
+  underwriterName: '',
+  scopeLabel: '',
+  wholesaleRate: '',
+  retailRate: '',
+  binderRate: '',
+  openPullModal(id, code, name, underwriter, scope, wholesale, retail, binder) {
+    this.masterPlanId = id;
+    this.planCode = code;
+    this.planName = name;
+    this.underwriterName = underwriter;
+    this.scopeLabel = scope;
+    this.wholesaleRate = wholesale;
+    this.retailRate = retail;
+    this.binderRate = binder;
+    this.pullModalOpen = true;
+  }
+}">
+  {% if messages %}
+    <div class="space-y-2">
+      {% for message in messages %}
+        <div class="rounded-xl border px-4 py-3 text-sm {% if 'error' in message.tags %}border-rose-400/40 bg-rose-950/60 text-rose-100{% elif 'warning' in message.tags %}border-amber-400/40 bg-amber-950/60 text-amber-100{% else %}border-emerald-400/40 bg-emerald-950/60 text-emerald-100{% endif %}">
+          {{ message }}
+        </div>
+      {% endfor %}
+    </div>
+  {% endif %}
+
+  <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+    <div>
+      <div class="text-xs uppercase tracking-wider text-indigo-400 font-semibold">Per-Branch &amp; Per-Underwriter Product Registry</div>
+      <h1 class="text-2xl font-bold text-white mt-0.5">Central Plan Code Catalog</h1>
+      <p class="mt-1 text-sm text-slate-300">
+        Manage isolated master plans per branch and underwriter. Pull standardized plans, cover limits, age rules, waiting/lapse periods, and dependent tiers into any scheme in one click.
+      </p>
+    </div>
+    <div class="flex flex-wrap gap-2">
+      {% if is_exec_admin %}
+      <a href="{% url 'schemes:download_master_template' %}?mode=blank" class="inline-flex items-center rounded-lg border border-sky-400/50 bg-sky-950/70 px-3.5 py-2 text-xs font-semibold text-sky-100 hover:bg-sky-900/80">
+        <i class="fa-solid fa-file-excel mr-1.5 text-sky-300"></i> Download 2-Tab Template (Blank)
+      </a>
+      <a href="{% url 'schemes:download_master_template' %}?mode=clientele" class="inline-flex items-center rounded-lg border border-indigo-400/50 bg-indigo-950/70 px-3.5 py-2 text-xs font-semibold text-indigo-100 hover:bg-indigo-900/80">
+        <i class="fa-solid fa-file-excel mr-1.5 text-emerald-400"></i> Download 144-Plan Clientele Template
+      </a>
+      <button type="button" @click="execImportModalOpen = true" class="inline-flex items-center rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700">
+        <i class="fa-solid fa-cloud-arrow-up mr-1.5"></i> Import Executive Master (2-Tab)
+      </button>
+      {% endif %}
+      {% if can_pull %}
+      <a href="{% url 'schemes:download_branch_rate_sheet' %}?underwriter={{ underwriter_filter|urlencode }}&branch={{ branch_filter|urlencode }}&plan_group={{ plan_group_filter|urlencode }}"
+         class="inline-flex items-center rounded-lg border border-emerald-400/50 bg-emerald-950/70 px-3.5 py-2 text-xs font-semibold text-emerald-100 hover:bg-emerald-900/80">
+        <i class="fa-solid fa-file-arrow-down mr-1.5"></i> Download Branch Rate Sheet
+      </a>
+      <button type="button" @click="branchSheetModalOpen = true" class="inline-flex items-center rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700">
+        <i class="fa-solid fa-file-arrow-up mr-1.5"></i> Upload Branch Rate Sheet
+      </button>
+      <a href="{% url 'settings:plan_create' %}" class="inline-flex items-center rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700">
+        <i class="fa-solid fa-plus mr-1.5"></i> Create Master Plan
+      </a>
+      {% endif %}
+      <a href="{% url 'schemes:retail_pricing' %}" class="inline-flex items-center rounded-lg border border-slate-600 bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700">
+        <i class="fa-solid fa-tags mr-1.5 text-emerald-400"></i> Parlour Retail Pricing
+      </a>
+    </div>
+  </div>
+
+  <!-- Filters -->
+  <form method="get" class="flex flex-wrap items-center gap-3 rounded-xl border border-slate-700 bg-slate-900/60 p-4">
+    <input type="text" name="q" value="{{ search }}" placeholder="Search Plan Code (e.g. CNTFAM1864R10K), Name, or Underwriter..." class="!mt-0 flex-1 min-w-[220px] !py-2 !px-3 text-sm">
+
+    <select name="branch" class="!mt-0 !w-auto !py-2 !px-3 text-sm">
+      <option value="">All Accessible Scopes</option>
+      <option value="global" {% if branch_filter == 'global' %}selected{% endif %}>Global (All Branches)</option>
+      {% for b in accessible_branches %}
+        <option value="{{ b.pk }}" {% if branch_filter == b.pk|stringformat:'s' %}selected{% endif %}>Branch: {{ b.name }}</option>
+      {% endfor %}
+    </select>
+
+    <select name="underwriter" class="!mt-0 !w-auto !py-2 !px-3 text-sm">
+      <option value="">All Underwriters</option>
+      {% for uw in underwriters %}
+        <option value="{{ uw }}" {% if underwriter_filter == uw %}selected{% endif %}>{{ uw }}</option>
+      {% endfor %}
+    </select>
+
+    {% if plan_groups %}
+    <select name="plan_group" class="!mt-0 !w-auto !py-2 !px-3 text-sm">
+      <option value="">All Plan Groups</option>
+      {% for pg in plan_groups %}
+        <option value="{{ pg }}" {% if plan_group_filter == pg %}selected{% endif %}>{{ pg }}</option>
+      {% endfor %}
+    </select>
+    {% endif %}
+
+    <label class="inline-flex items-center gap-2 text-xs text-slate-200">
+      <input type="checkbox" name="master_only" value="1" {% if master_only %}checked{% endif %} class="!w-4 !h-4 rounded">
+      Master / Wholesale Only
+    </label>
+    <button type="submit" class="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700">Filter</button>
+    {% if search or underwriter_filter or branch_filter or plan_group_filter or master_only %}
+      <a href="{% url 'schemes:plan_catalog' %}" class="text-xs text-slate-300 hover:text-white underline">Reset</a>
+    {% endif %}
+  </form>
+
+  <!-- Catalog Table -->
+  <section class="rounded-xl border border-gray-200 bg-white text-gray-900 shadow-sm overflow-x-auto">
+    <table class="min-w-full text-sm">
+      <thead class="bg-gray-50 text-xs uppercase text-gray-600">
+        <tr>
+          <th class="px-4 py-3 text-left">Plan Code &amp; Scope</th>
+          <th class="px-3 py-3 text-left">Plan, Underwriter &amp; Group</th>
+          <th class="px-3 py-3 text-left">Rules (Cover / Age / Wait / Allowances)</th>
+          <th class="px-3 py-3 text-center">Tiers</th>
+          {% if can_see_net_risk %}
+            <th class="px-3 py-3 text-right">Net Risk</th>
+          {% endif %}
+          {% if can_see_binder %}
+            <th class="px-3 py-3 text-right">{% if can_see_net_risk %}Binder Rate{% else %}Branch Rate{% endif %}</th>
+          {% endif %}
+          <th class="px-3 py-3 text-right">Wholesale</th>
+          <th class="px-3 py-3 text-right">Retail</th>
+          {% if can_pull %}
+            <th class="px-4 py-3 text-right">Actions</th>
+          {% endif %}
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-gray-100">
+        {% for plan in catalog_plans %}
+        <tr class="hover:bg-gray-50 align-top">
+          <td class="px-4 py-3">
+            <span class="inline-flex items-center rounded-md bg-indigo-100 px-2.5 py-1 font-mono text-xs font-bold text-indigo-900">
+              {{ plan.template_code }}
+            </span>
+            <div class="mt-1.5 flex flex-wrap gap-1">
+              {% if plan.catalog_scope == 'global' and plan.is_master_template %}
+                <span class="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-semibold text-sky-800">Global</span>
+              {% elif plan.effective_branch %}
+                <span class="rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-semibold text-purple-800">Branch: {{ plan.effective_branch.name }}</span>
+              {% endif %}
+              {% if plan.is_master_template %}
+                <span class="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">Master</span>
+              {% elif plan.is_wholesale %}
+                <span class="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">Wholesale</span>
+              {% endif %}
+              {% if plan.derived_count %}
+                <span class="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-700">{{ plan.derived_count }} linked</span>
+              {% endif %}
+            </div>
+          </td>
+          <td class="px-3 py-3">
+            <div class="font-semibold text-gray-900">{{ plan.name }}</div>
+            <div class="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-gray-500">
+              {% if plan.underwriter %}
+                <span class="rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-700">{{ plan.underwriter }}</span>
+              {% endif %}
+              {% if plan.plan_type_group %}
+                <span class="text-indigo-700 font-medium">{{ plan.plan_type_group }}</span>
+              {% endif %}
+            </div>
+            <div class="text-xs text-gray-400 mt-0.5">{{ plan.scheme.name }}</div>
+            {% if plan.master_plan %}
+              <div class="mt-0.5 text-[11px] text-indigo-700">Linked to master: <strong>{{ plan.master_plan.template_code|default:plan.master_plan.name }}</strong></div>
+            {% endif %}
+          </td>
+          <td class="px-3 py-3 text-xs text-gray-700">
+            <div>Cover: <strong>R{{ plan.main_cover|floatformat:2 }}</strong> ({{ plan.get_policy_type_display }})</div>
+            <div class="text-gray-500">
+              Age {{ plan.main_age_from }}&ndash;{{ plan.main_age_to }} &middot; Wait {{ plan.waiting_period }}m &middot; Lapse {{ plan.lapse_period }}m
+            </div>
+            <div class="text-gray-500">
+              Spouses: {{ plan.spouses_allowed }} &middot; Children: {{ plan.children_allowed }} &middot; Extended: {{ plan.extended_allowed }}
+              {% if plan.spouse_counts_as_extended %}
+                <span class="ml-1 rounded bg-amber-100 px-1 py-0.5 text-[10px] font-semibold text-amber-800">Spouse+Ext Cap: {{ plan.total_extended_and_spouse_allowed }}</span>
+              {% endif %}
+            </div>
+          </td>
+          <td class="px-3 py-3 text-center text-xs font-semibold text-gray-700">
+            {% if plan.member_tier_count %}{{ plan.member_tier_count }}{% else %}{{ plan.plan_tier_count }}{% endif %}
+          </td>
+          {% if can_see_net_risk %}
+            <td class="px-3 py-3 text-right text-slate-700">R{{ plan.effective_net_risk_rate|floatformat:2 }}</td>
+          {% endif %}
+          {% if can_see_binder %}
+            <td class="px-3 py-3 text-right text-indigo-700 font-medium">R{{ plan.effective_binder_rate|floatformat:2 }}</td>
+          {% endif %}
+          <td class="px-3 py-3 text-right text-amber-800 font-medium">R{{ plan.effective_wholesale_rate|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-right font-bold text-emerald-800">R{{ plan.effective_retail_rate|floatformat:2 }}</td>
+          {% if can_pull %}
+          <td class="px-4 py-3 text-right whitespace-nowrap">
+            <div class="flex flex-col items-end gap-1.5">
+              <button type="button"
+                @click="openPullModal('{{ plan.pk }}', '{{ plan.template_code|escapejs }}', '{{ plan.name|escapejs }}', '{{ plan.underwriter|default:'-'|escapejs }}', '{% if plan.catalog_scope == 'global' %}Global{% elif plan.effective_branch %}{{ plan.effective_branch.name|escapejs }}{% else %}Branch{% endif %}', '{{ plan.effective_wholesale_rate|floatformat:2 }}', '{{ plan.effective_retail_rate|floatformat:2 }}', '{{ plan.effective_binder_rate|floatformat:2 }}')"
+                class="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700">
+                <i class="fa-solid fa-download mr-1"></i> Pull into Scheme
+              </button>
+              {% if plan.master_plan %}
+              <form method="post" action="{% url 'schemes:sync_plan_from_master' plan.pk %}">
+                {% csrf_token %}
+                <input type="hidden" name="sync_tiers" value="on">
+                <button type="submit" class="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100">
+                  <i class="fa-solid fa-arrows-rotate mr-1"></i> Sync Rules
+                </button>
+              </form>
+              {% endif %}
+            </div>
+          </td>
+          {% endif %}
+        </tr>
+        {% empty %}
+        <tr>
+          <td colspan="9" class="px-4 py-8 text-center text-gray-500">
+            No coded plans found for this filter. Open <a href="{% url 'settings:plan_create' %}" class="text-blue-600 underline">Plan Creator</a> and assign a <strong>Plan Code</strong> and <strong>Underwriter</strong> to publish plans into the Central Catalog.
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  {% if can_pull %}
+  <!-- Pull Central Plan into Scheme Modal -->
+  <div x-cloak x-show="pullModalOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm" @keydown.escape.window="pullModalOpen = false">
+    <div class="w-full max-w-lg rounded-2xl border border-gray-200 bg-white p-6 text-gray-900 shadow-2xl" @click.away="pullModalOpen = false">
+      <div class="flex items-start justify-between border-b border-gray-100 pb-3">
+        <div>
+          <h3 class="!mb-0 text-base font-bold !text-gray-900">Pull Master Plan &amp; Rules into Scheme</h3>
+          <p class="mt-0.5 text-xs text-gray-500">
+            Code: <span class="font-mono font-bold text-indigo-700" x-text="planCode"></span>
+            &middot; UW: <strong x-text="underwriterName"></strong>
+            &middot; Scope: <strong x-text="scopeLabel"></strong>
+          </p>
+        </div>
+        <button type="button" @click="pullModalOpen = false" class="text-gray-400 hover:text-gray-600">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <form method="post" action="{% url 'schemes:pull_plan_to_scheme' %}" class="mt-4 space-y-4">
+        {% csrf_token %}
+        <input type="hidden" name="master_plan_id" :value="masterPlanId">
+        <input type="hidden" name="plan_code" :value="planCode">
+        <input type="hidden" name="underwriter" :value="underwriterName">
+
+        <div>
+          <label class="block text-xs font-semibold text-gray-700 mb-1">Target Scheme / Funeral Parlour*</label>
+          <select name="target_scheme" required class="!mt-0 !bg-white !text-gray-900 !border-gray-300 !py-2 !px-3 !text-sm !rounded-lg">
+            <option value="">— Select Scheme —</option>
+            {% for s in accessible_schemes %}
+              <option value="{{ s.pk }}">{{ s.name }} ({{ s.branch.name }})</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-gray-700 mb-1">Plan Name in Scheme</label>
+          <input type="text" name="plan_name" x-model="planName" required class="!mt-0 !bg-white !text-gray-900 !border-gray-300 !py-2 !px-3 !text-sm !rounded-lg">
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {% if can_see_net_risk %}
+          <div class="sm:col-span-2">
+            <label class="block text-xs font-semibold text-indigo-700 mb-1">Binder / Branch Buy Rate (R)</label>
+            <input type="number" step="0.01" min="0" name="binder_rate" x-model="binderRate" class="!mt-0 !bg-white !text-gray-900 !border-gray-300 !py-2 !px-3 !text-sm !rounded-lg">
+          </div>
+          {% endif %}
+          <div>
+            <label class="block text-xs font-semibold text-amber-800 mb-1">Wholesale Rate for Scheme (R)</label>
+            <input type="number" step="0.01" min="0" name="wholesale_rate" x-model="wholesaleRate" required class="!mt-0 !bg-white !text-gray-900 !border-gray-300 !py-2 !px-3 !text-sm !rounded-lg">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-emerald-800 mb-1">Initial Retail Selling Price (R)</label>
+            <input type="number" step="0.01" min="0" name="retail_premium" x-model="retailRate" required class="!mt-0 !bg-white !text-gray-900 !border-gray-300 !py-2 !px-3 !text-sm !rounded-lg">
+          </div>
+        </div>
+
+        <p class="rounded-lg bg-indigo-50 border border-indigo-200 px-3 py-2 text-xs text-indigo-800">
+          Pulls exact rules (cover, ages, waiting/lapse periods, member allowances, spouse+extended caps, and dependent tiers) from <strong x-text="planCode"></strong> (<span x-text="underwriterName"></span>).
+        </p>
+
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" @click="pullModalOpen = false" class="rounded-lg border border-gray-300 px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50">Cancel</button>
+          <button type="submit" class="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700">
+            Pull Plan &amp; Rules
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Upload Branch-Safe Rate Sheet Modal (Branch Owner & Admin) -->
+  <div x-cloak x-show="branchSheetModalOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm" @keydown.escape.window="branchSheetModalOpen = false">
+    <div class="w-full max-w-lg rounded-2xl border border-gray-200 bg-white p-6 text-gray-900 shadow-2xl" @click.away="branchSheetModalOpen = false">
+      <div class="flex items-start justify-between border-b border-gray-100 pb-3">
+        <div>
+          <h3 class="!mb-0 text-base font-bold !text-gray-900">Upload Completed Branch Rate Sheet</h3>
+          <p class="mt-0.5 text-xs text-gray-500">Bulk-create or update all plans for a Funeral Parlour / Scheme from your downloaded rate sheet.</p>
+        </div>
+        <button type="button" @click="branchSheetModalOpen = false" class="text-gray-400 hover:text-gray-600">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <form method="post" action="{% url 'schemes:import_branch_rate_sheet' %}" enctype="multipart/form-data" class="mt-4 space-y-4">
+        {% csrf_token %}
+        <div>
+          <label class="block text-xs font-semibold text-gray-700 mb-1">Target Scheme / Funeral Parlour*</label>
+          <select name="target_scheme" required class="!mt-0 !bg-white !text-gray-900 !border-gray-300 !py-2 !px-3 !text-sm !rounded-lg">
+            <option value="">— Select Scheme —</option>
+            {% for s in accessible_schemes %}
+              <option value="{{ s.pk }}">{{ s.name }} ({{ s.branch.name }})</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-gray-700 mb-1">Completed Branch Rate Sheet (.xlsx)*</label>
+          <input type="file" name="branch_sheet_file" accept=".xlsx" required class="!mt-0 !bg-white !text-gray-900 !border-gray-300 !py-2 !px-3 !text-xs !rounded-lg">
+        </div>
+        <label class="inline-flex items-center gap-2 text-xs text-gray-700">
+          <input type="checkbox" name="update_existing" checked class="!w-4 !h-4 rounded">
+          Update existing scheme plans that match the same Plan Code / Master Plan
+        </label>
+        <p class="rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs text-emerald-800">
+          Enforces <strong>Wholesale Rate &ge; Your Branch Rate</strong> and <strong>Retail Price &ge; Wholesale Rate</strong>. All central underwriting rules &amp; caps are inherited automatically.
+        </p>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" @click="branchSheetModalOpen = false" class="rounded-lg border border-gray-300 px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50">Cancel</button>
+          <button type="submit" class="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700">
+            Import Rate Sheet into Scheme
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+  {% endif %}
+
+  {% if is_exec_admin %}
+  <!-- Executive Master 2-Tab Importer Modal (Admin / Executive ONLY) -->
+  <div x-cloak x-show="execImportModalOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm" @keydown.escape.window="execImportModalOpen = false">
+    <div class="w-full max-w-xl rounded-2xl border border-gray-200 bg-white p-6 text-gray-900 shadow-2xl max-h-[90vh] overflow-y-auto" @click.away="execImportModalOpen = false">
+      <div class="flex items-start justify-between border-b border-gray-100 pb-3">
+        <div>
+          <h3 class="!mb-0 text-base font-bold !text-gray-900">Import Executive Master Plans &amp; Rules (2-Tab)</h3>
+          <p class="mt-0.5 text-xs text-gray-500">Upload a combined 2-tab workbook (<code>Policy Fields</code> + <code>Plan Rules</code>) or two separate .xlsx files keyed by <strong>Policy Type Code</strong>.</p>
+        </div>
+        <button type="button" @click="execImportModalOpen = false" class="text-gray-400 hover:text-gray-600">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <form method="post" action="{% url 'schemes:import_master_plans' %}" enctype="multipart/form-data" class="mt-4 space-y-4">
+        {% csrf_token %}
+        <div class="rounded-xl border border-indigo-200 bg-indigo-50/70 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span class="font-semibold text-indigo-900">Need the 2-tab template (Policy Fields + Plan Rules)?</span>
+          <div class="flex flex-wrap gap-2">
+            <a href="{% url 'schemes:download_master_template' %}?mode=blank" class="rounded-lg bg-white border border-indigo-300 px-2.5 py-1 font-semibold text-indigo-800 hover:bg-indigo-100">
+              <i class="fa-solid fa-download mr-1"></i> Blank 2-Tab (.xlsx)
+            </a>
+            <a href="{% url 'schemes:download_master_template' %}?mode=clientele" class="rounded-lg bg-white border border-emerald-300 px-2.5 py-1 font-semibold text-emerald-800 hover:bg-emerald-100">
+              <i class="fa-solid fa-download mr-1"></i> 144-Plan Clientele (.xlsx)
+            </a>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-gray-700 mb-1">Catalog Scope*</label>
+            <select name="catalog_scope" class="!mt-0 !bg-white !text-gray-900 !border-gray-300 !py-2 !px-3 !text-sm !rounded-lg">
+              <option value="branch">Branch-Specific (Isolated to Target Branch)</option>
+              <option value="global">Global (Shared Across All Branches)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-gray-700 mb-1">Target Branch</label>
+            <select name="target_branch" class="!mt-0 !bg-white !text-gray-900 !border-gray-300 !py-2 !px-3 !text-sm !rounded-lg">
+              {% for b in accessible_branches %}
+                <option value="{{ b.pk }}">{{ b.name }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-gray-700 mb-1">Policy Fields / Combined 2-Tab Workbook (.xlsx)*</label>
+          <input type="file" name="master_file" accept=".xlsx" required class="!mt-0 !bg-white !text-gray-900 !border-gray-300 !py-2 !px-3 !text-xs !rounded-lg">
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-gray-700 mb-1">Separate Plan Rules File (.xlsx, optional if already Tab 2)</label>
+          <input type="file" name="rules_file" accept=".xlsx" class="!mt-0 !bg-white !text-gray-900 !border-gray-300 !py-2 !px-3 !text-xs !rounded-lg">
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-gray-700 mb-1">Underwriter Override</label>
+            <input type="text" name="underwriter_override" placeholder="Leave blank to use Col T" class="!mt-0 !bg-white !text-gray-900 !border-gray-300 !py-2 !px-3 !text-xs !rounded-lg">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-indigo-700 mb-1">Auto Executive Spread</label>
+            <select name="spread_type" class="!mt-0 !bg-white !text-gray-900 !border-gray-300 !py-2 !px-3 !text-xs !rounded-lg">
+              <option value="none">Use Binder Col / Net Risk</option>
+              <option value="flat">+ Flat Rand (R)</option>
+              <option value="pct">+ Percentage (%)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-indigo-700 mb-1">Spread Amount</label>
+            <input type="number" step="0.01" min="0" name="spread_value" placeholder="e.g. 15.00" class="!mt-0 !bg-white !text-gray-900 !border-gray-300 !py-2 !px-3 !text-xs !rounded-lg">
+          </div>
+        </div>
+
+        <div class="space-y-1.5 text-xs text-gray-700">
+          <label class="flex items-center gap-2">
+            <input type="checkbox" name="update_existing" checked class="!w-4 !h-4 rounded">
+            Update existing master plans matching the same Plan Code, Scope, Branch &amp; Underwriter
+          </label>
+        </div>
+
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" @click="execImportModalOpen = false" class="rounded-lg border border-gray-300 px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50">Cancel</button>
+          <button type="submit" class="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700">
+            Import Master Plans &amp; Rules
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

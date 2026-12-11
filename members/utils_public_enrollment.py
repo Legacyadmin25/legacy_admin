@@ -2,16 +2,19 @@
 Utilities for managing public applications and converting to policies
 """
 
-from django.db import transaction
-from django.utils import timezone
-from django.core.mail import send_mail
-from django.template.loader import render_to_string
-import logging
 from datetime import date
+import logging
+import re
 
-from members.models import Member, Policy, Dependent, Beneficiary
-from members.models_public_enrollment import PublicApplication
+from dateutil.relativedelta import relativedelta
+from django.core.mail import send_mail
+from django.db import transaction
+from django.template.loader import render_to_string
+from django.utils import timezone
+
 from branches.models import Bank
+from members.models import Beneficiary, Dependent, Member, Policy, PolicyNote
+from members.models_public_enrollment import PublicApplication
 from payments.models import Payment
 
 logger = logging.getLogger(__name__)
@@ -40,58 +43,124 @@ def extract_gender_from_id(id_number):
         return None
 
 
-def convert_application_to_policy(application, reviewed_by=None):
+def generate_scheme_membership_number(scheme):
     """
-    Convert approved PublicApplication to actual Policy
-    Creates Member record if doesn't exist, then creates Policy
-    
+    Generate the next unique scheme-prefixed membership/policy number
+    (e.g. GFS00001, GFS00002), safely avoiding collisions with existing policies.
+    """
+    raw_prefix = ''
+    if scheme:
+        raw_prefix = (getattr(scheme, 'prefix', '') or '').strip().upper()
+        if not raw_prefix and getattr(scheme, 'name', ''):
+            raw_prefix = re.sub(r'[^A-Z0-9]', '', scheme.name.upper())[:4]
+    prefix = (raw_prefix or 'POL')[:8]
+
+    existing_qs = Policy.objects.filter(scheme=scheme) if scheme else Policy.objects.all()
+    existing_nums = list(existing_qs.values_list('membership_number', 'policy_number'))
+
+    max_seq = 0
+    pattern = re.compile(rf'^{re.escape(prefix)}[-/]?0*(\d+)$', re.IGNORECASE)
+    for m_num, p_num in existing_nums:
+        for candidate in (m_num, p_num):
+            if not candidate:
+                continue
+            match = pattern.match(candidate.strip())
+            if match:
+                max_seq = max(max_seq, int(match.group(1)))
+
+    seq = max_seq + 1
+    while True:
+        candidate = f"{prefix}{seq:05d}"[:20]
+        if not Policy.objects.filter(policy_number=candidate).exists() and not Policy.objects.filter(
+            membership_number=candidate
+        ).exists():
+            return candidate
+        seq += 1
+
+
+def convert_application_to_policy(application, reviewed_by=None, underwriter_policy_number=''):
+    """
+    Convert approved PublicApplication to actual Policy.
+    Creates Member record if it doesn't exist, computes start/inception/cover dates
+    and waiting-period status, assigns a sequential scheme membership number,
+    stores optional underwriter_policy_number, and copies spouse/children/beneficiary.
+
     Args:
         application: PublicApplication instance
         reviewed_by: User approving the conversion
-    
+        underwriter_policy_number: Optional policy number issued by the underwriter
+
     Returns:
         (success, policy_or_error_msg)
     """
-    
     if application.status != 'approved':
         return False, "Application must be approved before conversion"
-    
+
     if application.converted_policy:
         return False, "Application already converted to policy"
-    
+
     try:
         with transaction.atomic():
-            # Get or create member
-            member, created = Member.objects.get_or_create(
-                email=application.email,
-                defaults={
-                    'first_name': application.first_name,
-                    'last_name': application.last_name,
-                    'id_number': application.id_number or '',
-                    'passport_number': application.passport_number or '',  # Ensure not NULL
-                    'gender': application.gender,
-                    'date_of_birth': application.date_of_birth,
-                    'phone_number': application.phone_number,
-                    'marital_status': application.marital_status,
-                    'physical_address_line_1': application.physical_address_line_1,
-                    'physical_address_line_2': application.physical_address_line_2,
-                    'physical_address_city': application.physical_address_city,
-                    'physical_address_postal_code': application.physical_address_postal_code,
-                }
-            )
-            
-            # Create policy
+            member_defaults = {
+                'first_name': application.first_name,
+                'last_name': application.last_name,
+                'id_number': application.id_number or '',
+                'passport_number': application.passport_number or '',
+                'gender': application.gender,
+                'date_of_birth': application.date_of_birth,
+                'phone_number': application.phone_number,
+                'email': application.email or '',
+                'marital_status': application.marital_status,
+                'physical_address_line_1': application.physical_address_line_1,
+                'physical_address_line_2': application.physical_address_line_2,
+                'physical_address_city': application.physical_address_city,
+                'physical_address_postal_code': application.physical_address_postal_code,
+            }
+
+            if (application.email or '').strip():
+                member, _ = Member.objects.get_or_create(
+                    email=application.email.strip(),
+                    defaults=member_defaults,
+                )
+            else:
+                member = Member.objects.create(**member_defaults)
+
+            # Compute lifecycle dates & waiting-period status
+            today = timezone.localdate()
+            start_date = application.submitted_at.date() if getattr(application, 'submitted_at', None) else today
+            inception_date = today if today.day == 1 else (today.replace(day=1) + relativedelta(months=1))
+            waiting_months = int(getattr(application.plan, 'waiting_period', 0) or 0) if application.plan else 0
+            cover_date = inception_date + relativedelta(months=waiting_months)
+            initial_status = 'waiting' if waiting_months > 0 else 'active'
+
+            membership_number = generate_scheme_membership_number(application.scheme)
+            uw_policy_num = (underwriter_policy_number or '').strip()
+
             policy = Policy.objects.create(
                 member=member,
                 scheme=application.scheme,
                 plan=application.plan,
+                policy_number=membership_number,
+                membership_number=membership_number,
+                base_policy_number=Policy.extract_base_policy_number(membership_number),
+                underwriter_policy_number=uw_policy_num,
+                start_date=start_date,
+                inception_date=inception_date,
+                cover_date=cover_date,
+                status=initial_status,
                 payment_method=application.payment_method,
-                underwritten_by=application.enrollment_link.agent if application.enrollment_link and application.enrollment_link.agent else None,
+                underwritten_by=(
+                    application.enrollment_link.agent
+                    if application.enrollment_link and application.enrollment_link.agent
+                    else None
+                ),
+                cover_amount=application.plan.main_cover if application.plan else 0,
+                premium_amount=application.plan.premium if application.plan else 0,
                 is_complete=True,
                 created_at=timezone.now(),
                 updated_at=timezone.now(),
             )
-            
+
             # Add payment details if debit order
             if application.payment_method == 'DEBIT_ORDER' and application.bank:
                 policy.bank = application.bank
@@ -99,15 +168,14 @@ def convert_application_to_policy(application, reviewed_by=None):
                 policy.account_holder_name = application.account_holder_name
                 policy.account_number = application.account_number
                 policy.debit_instruction_day = application.debit_instruction_day
-                policy.save()
-            
-            # Add cover amount from plan
-            if application.plan:
-                policy.cover_amount = application.plan.main_cover
-                policy.premium_amount = application.plan.premium
-                policy.save()
+                policy.save(
+                    update_fields=[
+                        'bank', 'branch_code', 'account_holder_name',
+                        'account_number', 'debit_instruction_day', 'updated_at',
+                    ]
+                )
 
-            # Create beneficiaries captured during public enrollment.
+            # Create spouse / children / beneficiaries captured during public enrollment.
             answer_map = {
                 a.question_key: (a.answer or '').strip()
                 for a in application.answers.all()
@@ -187,7 +255,7 @@ def convert_application_to_policy(application, reviewed_by=None):
                         id_number=id_number,
                         share=share,
                     )
-            
+
             # Link application to policy
             application.converted_member = member
             application.converted_policy = policy
@@ -195,24 +263,42 @@ def convert_application_to_policy(application, reviewed_by=None):
             application.status = 'completed'
             application.reviewed_by = reviewed_by
             application.save()
-            
-            # Send policy document (PDF) to applicant
+
+            note_lines = [
+                f"Converted from Public Application {application.application_id}.",
+                f"Start: {start_date} | Inception: {inception_date} | Cover Date: {cover_date} ({waiting_months}m waiting).",
+            ]
+            if uw_policy_num:
+                note_lines.append(f"Underwriter Policy No: {uw_policy_num}")
+            PolicyNote.objects.create(
+                policy=policy,
+                created_by=reviewed_by,
+                content='\n'.join(note_lines),
+                category='servicing',
+                priority='medium',
+                tags='enrollment,conversion',
+            )
+
+            # Send policy document (PDF) & confirmation email (non-fatal if SMTP is not configured locally)
             try:
                 from members.policy_documents import send_policy_document_email
                 send_policy_document_email(application)
             except Exception as e:
                 logger.error(f"Failed to send policy document email: {str(e)}")
-            
-            # Send confirmation to applicant
-            send_policy_confirmation_email(application, policy, member)
-            
+
+            try:
+                if (application.email or '').strip():
+                    send_policy_confirmation_email(application, policy, member)
+            except Exception as e:
+                logger.error(f"Failed to send policy confirmation email: {str(e)}")
+
             logger.info(
                 f"Successfully converted application {application.application_id} "
-                f"to policy {policy.id} for {member.first_name} {member.last_name}"
+                f"to policy {policy.membership_number} (id={policy.id}) for {member.full_name}"
             )
-            
+
             return True, policy
-    
+
     except Exception as e:
         logger.error(f"Error converting application {application.id} to policy: {str(e)}")
         return False, str(e)

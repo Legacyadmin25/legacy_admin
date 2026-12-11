@@ -1,186 +1,180 @@
-import os
 import logging
-from io import BytesIO
 from datetime import datetime
-from django.template.loader import get_template
+from io import BytesIO
+
 from django.conf import settings
 from django.core.files.base import ContentFile
 from django.core.mail import EmailMessage
+from django.template.loader import get_template
 from django.utils import timezone
 
-from payments.models import Payment, PaymentReceipt
+from payments.models import PaymentReceipt
 
 logger = logging.getLogger(__name__)
 
 
 def _get_weasyprint():
     try:
-        from weasyprint import HTML, CSS
+        from weasyprint import CSS, HTML
     except ImportError as exc:
         raise RuntimeError(
             'WeasyPrint is not installed or its system dependencies are unavailable.'
         ) from exc
     return HTML, CSS
 
-def generate_payment_receipt_pdf(payment):
+
+def generate_payment_receipt_pdf(payment, receipt_number=''):
     """
-    Generate a PDF receipt for a payment.
-    
-    Args:
-        payment: The Payment model instance
-        
-    Returns:
-        ContentFile: A Django ContentFile containing the PDF
+    Generate an A4 PDF receipt for a Payment instance using WeasyPrint.
+    Returns a Django ContentFile containing the PDF bytes.
     """
-    # Get related data
     member = payment.member
     policy = payment.policy
-    
-    # Prepare context for template
+    scheme = policy.scheme if policy and policy.scheme_id else None
+    branch = scheme.branch if scheme and scheme.branch_id else None
+    allocations = list(payment.allocations.all())
+
+    if not receipt_number:
+        receipt_number = f"RCP-{payment.id}-{datetime.now().strftime('%Y%m%d%H%M%S')}"
+
     context = {
         'payment': payment,
         'member': member,
         'policy': policy,
+        'scheme': scheme,
+        'branch': branch,
+        'allocations': allocations,
+        'receipt_number': receipt_number,
         'generated_at': timezone.now(),
         'company_name': getattr(settings, 'COMPANY_NAME', 'Legacy Guard'),
-        'company_address': getattr(settings, 'COMPANY_ADDRESS', '123 Main Street, Pretoria'),
-        'company_phone': getattr(settings, 'COMPANY_PHONE', '012 345 6789'),
+        'company_address': getattr(settings, 'COMPANY_ADDRESS', 'South Africa'),
+        'company_phone': getattr(settings, 'COMPANY_PHONE', ''),
         'company_email': getattr(settings, 'COMPANY_EMAIL', 'info@legacyguard.co.za'),
         'company_website': getattr(settings, 'COMPANY_WEBSITE', 'www.legacyguard.co.za'),
-        'company_logo': getattr(settings, 'COMPANY_LOGO', '/static/img/logo.png'),
     }
-    
-    # Render HTML template
+
     template = get_template('payments/pdf/payment_receipt.html')
     html_string = template.render(context)
     HTML, CSS = _get_weasyprint()
-    
-    # Create PDF
-    pdf_file = BytesIO()
+
+    pdf_buffer = BytesIO()
     HTML(string=html_string).write_pdf(
-        pdf_file,
-        stylesheets=[
-            CSS(string='@page { size: A4; margin: 1cm }')
-        ]
+        pdf_buffer,
+        stylesheets=[CSS(string='@page { size: A4; margin: 1.5cm }')],
     )
-    
-    # Reset file pointer
-    pdf_file.seek(0)
-    
-    # Create a ContentFile
+    pdf_buffer.seek(0)
+
     filename = f"receipt_{payment.id}_{datetime.now().strftime('%Y%m%d%H%M%S')}.pdf"
-    return ContentFile(pdf_file.read(), name=filename)
+    return ContentFile(pdf_buffer.read(), name=filename)
+
 
 def create_payment_receipt(payment, user=None):
     """
-    Create a payment receipt record and generate the PDF.
-    
-    Args:
-        payment: The Payment model instance
-        user: The User creating the receipt (optional)
-        
-    Returns:
-        PaymentReceipt: The created receipt instance
+    Create a PaymentReceipt record and persist its generated PDF file.
     """
     try:
-        # Generate receipt number
-        receipt_number = f"R{payment.id}-{datetime.now().strftime('%Y%m%d%H%M%S')}"
-        
-        # Generate PDF
-        pdf_content = generate_payment_receipt_pdf(payment)
-        
-        # Create receipt record
+        receipt_number = f"RCP-{payment.id}-{datetime.now().strftime('%Y%m%d%H%M%S')}"
+        pdf_content = generate_payment_receipt_pdf(payment, receipt_number=receipt_number)
+
         receipt = PaymentReceipt.objects.create(
             payment=payment,
             receipt_number=receipt_number,
             status='GENERATED',
-            sent_by=user
+            sent_by=user,
         )
-        
-        # Save PDF to receipt
-        receipt.pdf_file.save(pdf_content.name, pdf_content)
-        
+        receipt.pdf_file.save(pdf_content.name, pdf_content, save=True)
         return receipt
-        
-    except Exception as e:
-        logger.error(f"Error creating payment receipt: {str(e)}")
+    except Exception as exc:
+        logger.error("Error creating payment receipt for payment #%s: %s", payment.id, exc)
         return None
 
-def send_receipt_email(receipt, email_address):
+
+def get_or_create_payment_receipt(payment, user=None):
+    """Return the latest receipt with a valid PDF, or generate a new one."""
+    existing = payment.receipts.order_by('-created_at').first()
+    if existing and existing.pdf_file:
+        try:
+            if existing.pdf_file.storage.exists(existing.pdf_file.name):
+                return existing
+        except Exception:
+            pass
+    return create_payment_receipt(payment, user=user)
+
+
+def send_receipt_email(receipt, email_address, user=None):
     """
-    Send a payment receipt via email.
-    
-    Args:
-        receipt: The PaymentReceipt instance
-        email_address: Email address to send to
-        
-    Returns:
-        bool: True if sent successfully, False otherwise
+    Email a PaymentReceipt PDF to the recipient and record an EmailLog entry.
     """
+    payment = receipt.payment
+    member = payment.member
+    policy = payment.policy
+    policy_ref = (
+        (policy.membership_number or policy.policy_number)
+        if policy
+        else f"Payment #{payment.id}"
+    )
+
+    subject = f"Payment Receipt {receipt.receipt_number} - Policy {policy_ref}"
+    body = (
+        f"Dear {member.first_name} {member.last_name},\n\n"
+        f"Thank you for your payment of R{payment.amount:.2f} received on {payment.date}.\n"
+        f"Policy Number: {policy_ref}\n"
+        f"Payment Method: {payment.get_payment_method_display()}\n"
+        f"Reference: {payment.reference_number or '—'}\n\n"
+        f"Your official PDF receipt ({receipt.receipt_number}) is attached to this email.\n\n"
+        f"Best regards,\n"
+        f"{getattr(settings, 'COMPANY_NAME', 'Legacy Guard')} Administration"
+    )
+    from_email = getattr(settings, 'DEFAULT_FROM_EMAIL', 'receipts@legacyguard.co.za')
+
+    status = 'SENT'
+    error_detail = ''
     try:
-        payment = receipt.payment
-        member = payment.member
-        
-        # Prepare email
-        subject = f"Payment Receipt - {receipt.receipt_number}"
-        body = f"""Dear {member.first_name} {member.last_name},
-
-Thank you for your payment of R{payment.amount} on {payment.date}.
-
-Your receipt is attached to this email.
-
-Best regards,
-{getattr(settings, 'COMPANY_NAME', 'Legacy Guard')} Support Team
-"""
-        from_email = getattr(settings, 'DEFAULT_FROM_EMAIL', 'receipts@legacyguard.co.za')
-        
-        # Create email message
-        email = EmailMessage(
-            subject=subject,
-            body=body,
-            from_email=from_email,
-            to=[email_address],
-        )
-        
-        # Attach the receipt
-        receipt_name = f"Receipt_{receipt.receipt_number}.pdf"
-        email.attach(receipt_name, receipt.pdf_file.read(), 'application/pdf')
-        
-        # Send email
+        email = EmailMessage(subject=subject, body=body, from_email=from_email, to=[email_address])
+        if receipt.pdf_file:
+            receipt.pdf_file.open('rb')
+            pdf_bytes = receipt.pdf_file.read()
+            receipt.pdf_file.close()
+        else:
+            pdf_bytes = generate_payment_receipt_pdf(payment, receipt_number=receipt.receipt_number).read()
+        email.attach(f"Receipt_{receipt.receipt_number}.pdf", pdf_bytes, 'application/pdf')
         email.send(fail_silently=False)
-        
-        # Update receipt status
+
         receipt.status = 'EMAILED'
         receipt.sent_to = email_address
         receipt.sent_at = timezone.now()
+        if user:
+            receipt.sent_by = user
         receipt.save()
-        
-        return True
-        
-    except Exception as e:
-        logger.error(f"Error sending receipt email: {str(e)}")
-        return False
+        ok = True
+    except Exception as exc:
+        logger.error("Error sending receipt email #%s: %s", receipt.receipt_number, exc)
+        status = 'FAILED'
+        error_detail = str(exc)
+        ok = False
+
+    try:
+        from members.communications.models import EmailLog
+        EmailLog.objects.create(
+            policy=policy,
+            sent_by=user,
+            to=email_address,
+            subject=subject,
+            body=body,
+            status=status,
+            error=error_detail,
+        )
+    except Exception:
+        pass
+
+    return ok
+
 
 def get_whatsapp_link(phone_number, receipt_number):
-    """
-    Generate a WhatsApp link for sending a message about the receipt.
-    
-    Args:
-        phone_number: The phone number to send to
-        receipt_number: The receipt number
-        
-    Returns:
-        str: WhatsApp link
-    """
-    # Format phone number (remove spaces, add country code if needed)
+    if not phone_number:
+        return ''
     if phone_number.startswith('0'):
         phone_number = '+27' + phone_number[1:]
-    
-    # Remove any non-numeric characters
     phone_number = ''.join(c for c in phone_number if c.isdigit() or c == '+')
-    
-    # Create message
-    message = f"Your payment receipt {receipt_number} is ready. Thank you for your payment."
-    
-    # Generate link
-    return f"https://wa.me/{phone_number}?text={message}"
+    clean = phone_number.lstrip('+')
+    return f"https://wa.me/{clean}?text=Your%20payment%20receipt%20{receipt_number}%20is%20ready."

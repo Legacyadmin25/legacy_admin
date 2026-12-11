@@ -59,14 +59,21 @@ def should_use_local_sqlite():
 SECRET_KEY = env('SECRET_KEY', 'django-insecure-dev-key-change-in-production')
 DEBUG = env_bool('DEBUG', False)
 ALLOWED_HOSTS = env_csv('ALLOWED_HOSTS', 'localhost,127.0.0.1')
+CSRF_TRUSTED_ORIGINS = env_csv('CSRF_TRUSTED_ORIGINS', '')
 
 # ─── HTTPS & SECURITY HEADERS ─────────────────────────────────────────────────
 SECURE_SSL_REDIRECT = env_bool('SECURE_SSL_REDIRECT', False)
 SESSION_COOKIE_SECURE = env_bool('SESSION_COOKIE_SECURE', False)
+SESSION_COOKIE_HTTPONLY = True
 CSRF_COOKIE_SECURE = env_bool('CSRF_COOKIE_SECURE', False)
 SECURE_HSTS_SECONDS = env_int('SECURE_HSTS_SECONDS', 0)
 SECURE_HSTS_INCLUDE_SUBDOMAINS = env_bool('SECURE_HSTS_INCLUDE_SUBDOMAINS', False)
 SECURE_HSTS_PRELOAD = env_bool('SECURE_HSTS_PRELOAD', False)
+SECURE_CONTENT_TYPE_NOSNIFF = env_bool('SECURE_CONTENT_TYPE_NOSNIFF', True)
+SECURE_REFERRER_POLICY = env('SECURE_REFERRER_POLICY', 'same-origin')
+X_FRAME_OPTIONS = env('X_FRAME_OPTIONS', 'SAMEORIGIN')
+if env_bool('USE_X_FORWARDED_PROTO', SECURE_SSL_REDIRECT):
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 
 # ─── FIELD ENCRYPTION KEY FOR PII (CRITICAL: CHANGE THIS!) ────────────────────
 # Generate a new key: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key())"
@@ -223,8 +230,13 @@ STATICFILES_STORAGE = (
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 
-# ─── OpenAI API Key for AI Reporting ──────────────────────────────────────────
+# ─── AI Providers (Google Gemini, OpenAI, Local Open-Source LLM) ──────────────
 OPENAI_API_KEY = env('OPENAI_API_KEY', '')
+GEMINI_API_KEY = env('GEMINI_API_KEY', '') or env('GOOGLE_API_KEY', '')
+AI_DEFAULT_PROVIDER = env('AI_DEFAULT_PROVIDER', 'gemini')
+AI_DEFAULT_GEMINI_MODEL = env('AI_DEFAULT_GEMINI_MODEL', 'gemini-4-hydrogen')
+AI_LOCAL_BASE_URL = env('AI_LOCAL_BASE_URL', 'http://localhost:11434/v1')
+AI_LOCAL_MODEL = env('AI_LOCAL_MODEL', 'llama3.1')
 
 # ─── Custom settings ──────────────────────────────────────────────────────────
 EASYPAY_URL = env('EASYPAY_URL', 'https://www.easypay.co.za/api/v1/payment/create')
@@ -256,15 +268,6 @@ DJANGO_ADMIN_INTERFACE = {
     'CUSTOM_LOGO': 'path/to/your/logo.png',
     'THEME_COLOR': 'blue',  # Set theme colors here
 }
-
-# Django Payments Configuration
-PAYMENT_HOST = 'https://www.example.com/payment'
-
-# Django CMS or Wagtail (Pick one)
-# 'wagtail' for modern CMS or 'django-cms' for a more traditional CMS
-CMS_INSTALLED_APPS = [
-    'wagtail',  # Or 'django-cms'
-]
 
 # ─── Default primary key field type ───────────────────────────────────────────
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
@@ -300,9 +303,7 @@ TINYURL_API_TOKEN = env('TINYURL_API_TOKEN', '')
 REDIS_URL = env('REDIS_URL', '')
 
 # ─── OpenAI API Configuration ───────────────────────────────────────────────
-OPENAI_API_KEY = env('OPENAI_API_KEY', '')
-
-# Set a default model if not specified in environment
+# Set a default OpenAI model if not specified in environment
 DEFAULT_OPENAI_MODEL = env('DEFAULT_OPENAI_MODEL', 'gpt-4o')
 
 # Brand settings
@@ -312,7 +313,7 @@ COMPANY_LOGO = env('COMPANY_LOGO', '/static/images/legacy-core-logo.svg')
 COMPANY_LOGO_URL = env('COMPANY_LOGO_URL', COMPANY_LOGO)
 
 # Visible marker to confirm which deployment/build is serving the UI
-DEPLOYMENT_MARKER = env('DEPLOYMENT_MARKER', 'release-2026-04-09-reporthub-r1')
+DEPLOYMENT_MARKER = env('DEPLOYMENT_MARKER', 'release-2026-04-legacyadmin-v2')
 
 # ─── Authentication redirects ─────────────────────────────────────────────────
 # Always use literal URL paths for login/logout so Django never tries to reverse() them:

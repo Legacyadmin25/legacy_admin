@@ -1,0 +1,48 @@
+<tr id="ai-row-{{ row.pk }}" class="{% if row.validation_status == 'ERROR' %}bg-rose-50/70{% elif row.validation_status == 'WARNING' %}bg-amber-50/60{% endif %}">
+  <td class="px-2 py-2 text-center">
+    <input type="checkbox" name="include_in_import" form="row-form-{{ row.pk }}" {% if row.include_in_import %}checked{% endif %} class="h-4 w-4 rounded text-emerald-600">
+  </td>
+  <td class="px-2 py-2 whitespace-nowrap text-gray-600">{{ row.sheet_name }} #{{ row.row_number }}</td>
+  <td class="px-2 py-2">{{ row.scheme_name|default:'-' }}</td>
+  <td class="px-2 py-2">
+    <input type="text" name="policy_number" form="row-form-{{ row.pk }}" value="{{ row.policy_number }}" class="!bg-white !text-gray-900 !border-gray-300 !py-1 !px-2 !text-xs !rounded min-w-[95px]">
+  </td>
+  <td class="px-2 py-2 whitespace-nowrap">{{ row.relationship_type }}</td>
+  <td class="px-2 py-2">
+    <input type="text" name="first_name" form="row-form-{{ row.pk }}" value="{{ row.first_name }}" class="!bg-white !text-gray-900 !border-gray-300 !py-1 !px-2 !text-xs !rounded min-w-[100px]">
+  </td>
+  <td class="px-2 py-2">
+    <input type="text" name="last_name" form="row-form-{{ row.pk }}" value="{{ row.last_name }}" class="!bg-white !text-gray-900 !border-gray-300 !py-1 !px-2 !text-xs !rounded min-w-[100px]">
+  </td>
+  <td class="px-2 py-2">
+    <input type="text" name="id_number" form="row-form-{{ row.pk }}" value="{{ row.id_number }}" class="!bg-white !text-gray-900 !border-gray-300 !py-1 !px-2 !text-xs !rounded min-w-[115px]">
+  </td>
+  <td class="px-2 py-2">
+    <select name="matched_plan" form="row-form-{{ row.pk }}" class="!bg-white !text-gray-900 !border-gray-300 !py-1 !px-2 !text-xs !rounded min-w-[140px]">
+      <option value="">{{ row.plan_name|default:'-- Unmatched --' }}</option>
+      {% for p in branch_plans %}
+        <option value="{{ p.pk }}" {% if row.matched_plan_id == p.pk %}selected{% endif %}>{{ p.name }}</option>
+      {% endfor %}
+    </select>
+  </td>
+  <td class="px-2 py-2">
+    {% if row.validation_status == 'OK' %}
+      <span class="inline-flex items-center rounded-full bg-emerald-100 px-2 py-0.5 font-semibold text-emerald-800">OK</span>
+    {% elif row.validation_status == 'WARNING' %}
+      <span class="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 font-semibold text-amber-800">{{ row.validation_notes }}</span>
+    {% else %}
+      <span class="inline-flex items-center rounded-full bg-rose-100 px-2 py-0.5 font-semibold text-rose-800">{{ row.validation_notes }}</span>
+    {% endif %}
+  </td>
+  <td class="px-2 py-2 text-center">
+    <form id="row-form-{{ row.pk }}"
+          method="post"
+          action="{% url 'import_data:branch_ai_import_row_update' row.pk %}"
+          hx-post="{% url 'import_data:branch_ai_import_row_update' row.pk %}"
+          hx-target="#ai-row-{{ row.pk }}"
+          hx-swap="outerHTML">
+      {% csrf_token %}
+      <button type="submit" class="rounded bg-slate-800 px-2.5 py-1 text-white hover:bg-slate-700">Save</button>
+    </form>
+  </td>
+</tr>

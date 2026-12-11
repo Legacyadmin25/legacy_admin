@@ -1,40 +1,263 @@
-{% extends 'base.html' %}
+{% extends "base.html" %}
+
+{% block title %}Branch Dashboard{% if branch %} — {{ branch.name }}{% endif %}{% endblock %}
 
 {% block content %}
-  <h1>Branch Dashboard</h1>
-
+<div class="space-y-6">
   {% if error %}
-    <p class="error">{{ error }}</p>
+    <div class="rounded-xl border border-amber-400/40 bg-amber-950/40 p-6 text-amber-100">
+      <h1 class="text-xl font-bold mb-2">Branch Dashboard</h1>
+      <p>{{ error }}</p>
+    </div>
   {% else %}
-    {% if branch %}
-      <h2>Branch: {{ branch.name }}</h2>
-    {% else %}
-      <h2>All Branches (Superuser)</h2>
-    {% endif %}
+  <!-- Header & Branch Switcher -->
+  <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+    <div>
+      <div class="text-xs uppercase tracking-wider text-emerald-400 font-semibold">
+        {% if is_admin %}<a href="{% url 'dashboard:admin_dashboard' %}?month={{ cover_month|date:'Y-m' }}" class="hover:underline">Executive Dashboard</a> &rarr; {% endif %}
+        Branch Operations
+      </div>
+      <h1 class="text-2xl font-bold text-white mt-0.5">{{ branch.name }}{% if branch.code %} <span class="text-base font-normal text-slate-400">({{ branch.code }})</span>{% endif %}</h1>
+      <p class="mt-1 text-sm text-slate-300">
+        {{ kpis.scheme_count }} Scheme{{ kpis.scheme_count|pluralize }} &middot; {{ kpis.active_policies }} Active Policies &middot; {{ kpis.total_lives }} Insured Lives &middot; Period: <strong class="text-white">{{ cover_month|date:"F Y" }}</strong>
+      </p>
+    </div>
 
-    <h3>Schemes</h3>
-    <ul>
-      {% for scheme in schemes %}
-        <li>{{ scheme.name }} (Policies: {{ scheme.policy_count }}, Agents: {{ scheme.agent_count }}, Members: {{ scheme.member_count }})</li>
-      {% endfor %}
-    </ul>
+    <form method="get" class="flex flex-wrap items-center gap-2">
+      {% if accessible_branches|length > 1 %}
+      <select onchange="if(this.value) window.location.href=this.value;" class="!w-auto !py-2 !px-3 text-sm">
+        {% for b in accessible_branches %}
+          <option value="{% url 'dashboard:branch_dashboard_detail' b.pk %}?month={{ cover_month|date:'Y-m' }}" {% if b.pk == branch.pk %}selected{% endif %}>{{ b.name }}</option>
+        {% endfor %}
+      </select>
+      {% endif %}
+      <input type="month" name="month" value="{{ cover_month|date:'Y-m' }}" class="!w-auto !py-2 !px-3 text-sm">
+      <button type="submit" class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700">Apply</button>
+    </form>
+  </div>
 
-    <h3>Agents</h3>
-    <ul>
-      {% for agent in agents %}
-        <li>{{ agent.full_name }}</li>
-      {% endfor %}
-    </ul>
+  <!-- Branch Quick Actions -->
+  <div class="flex flex-wrap gap-2">
+    <a href="{% url 'import_data:branch_ai_import' %}" class="inline-flex items-center rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700">
+      <i class="fa-solid fa-wand-magic-sparkles mr-1.5"></i> AI Branch Importer
+    </a>
+    <a href="{% url 'payments:paid_policies_input' %}" class="inline-flex items-center rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700">
+      <i class="fa-solid fa-table-list mr-1.5"></i> Paid Policies Input
+    </a>
+    <a href="{% url 'reports:insurer_bordereau_report' %}?branch={{ branch.pk }}&cover_month={{ cover_month|date:'Y-m' }}" class="inline-flex items-center rounded-lg bg-slate-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-600">
+      <i class="fa-solid fa-file-invoice-dollar mr-1.5"></i> Branch Bordereau
+    </a>
+    <a href="{% url 'reports:reconciliation_summary_report' %}?branch={{ branch.pk }}&cover_month={{ cover_month|date:'Y-m' }}" class="inline-flex items-center rounded-lg bg-slate-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-600">
+      <i class="fa-solid fa-scale-balanced mr-1.5"></i> Profit &amp; Reconciliation
+    </a>
+    <a href="{% url 'reports:all_members_report' %}?branch={{ branch.pk }}" class="inline-flex items-center rounded-lg border border-slate-600 bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700">
+      <i class="fa-solid fa-users mr-1.5"></i> Branch Members Report
+    </a>
+    <a href="{% url 'schemes:retail_markup_requests' %}" class="inline-flex items-center rounded-lg {% if pending_markup_requests_count %}bg-amber-600 text-white hover:bg-amber-700{% else %}border border-slate-600 bg-slate-800 text-slate-200 hover:bg-slate-700{% endif %} px-3.5 py-2 text-xs font-semibold">
+      <i class="fa-solid fa-tags mr-1.5"></i> Markup Requests ({{ pending_markup_requests_count|default:0 }})
+    </a>
+  </div>
 
-    <h3>Total Members: {{ total_members }}</h3>
-    <h3>Total Policies: {{ total_policies }}</h3>
-    <h3>New Signups (This Month): {{ new_signups }}</h3>
+  {# Financial Waterfall KPIs (Branch View: Binder/UW -> Wholesale -> Branch Markup -> Retail) #}
+  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
+    <div class="rounded-xl border border-indigo-200 bg-white p-4 text-gray-900 shadow-sm">
+      <div class="text-xs font-semibold uppercase tracking-wide text-indigo-600">Underwriting Payable</div>
+      <div class="mt-1 text-2xl font-bold text-indigo-700">R{{ kpis.potential_binder|floatformat:2 }}</div>
+      <div class="mt-1 text-xs text-gray-500">Paid Payable: <strong>R{{ kpis.actual_binder|floatformat:2 }}</strong>{% if can_see_net_risk %} &middot; Net Risk: R{{ kpis.actual_uw|floatformat:2 }}{% endif %}</div>
+    </div>
+    <div class="rounded-xl border border-gray-200 bg-white p-4 text-gray-900 shadow-sm">
+      <div class="text-xs font-semibold uppercase tracking-wide text-gray-500">Potential Wholesale</div>
+      <div class="mt-1 text-2xl font-bold text-gray-900">R{{ kpis.potential_wholesale|floatformat:2 }}</div>
+      <div class="mt-1 text-xs text-gray-500">Potential Retail: <strong>R{{ kpis.potential_retail|floatformat:2 }}</strong></div>
+    </div>
+    <div class="rounded-xl border border-emerald-200 bg-white p-4 text-gray-900 shadow-sm">
+      <div class="text-xs font-semibold uppercase tracking-wide text-emerald-600">Actual Paid ({{ cover_month|date:"M" }})</div>
+      <div class="mt-1 text-2xl font-bold text-emerald-700">R{{ kpis.actual_allocated|floatformat:2 }}</div>
+      <div class="mt-1 text-xs text-gray-500">Collection: <strong>{{ kpis.collection_rate_pct }}%</strong> ({{ kpis.paid_policies }}/{{ kpis.active_policies }})</div>
+    </div>
+    <div class="rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-emerald-950 shadow-sm">
+      <div class="text-xs font-semibold uppercase tracking-wide text-emerald-700">Branch Markup (Profit)</div>
+      <div class="mt-1 text-2xl font-bold text-emerald-800">R{{ kpis.actual_branch_markup|floatformat:2 }}</div>
+      <div class="mt-1 text-xs text-emerald-700">Margin: <strong>{{ kpis.actual_branch_margin_pct }}%</strong> &middot; Book: R{{ kpis.potential_branch_markup|floatformat:2 }}</div>
+    </div>
+    <div class="rounded-xl border border-amber-200 bg-white p-4 text-gray-900 shadow-sm">
+      <div class="text-xs font-semibold uppercase tracking-wide text-amber-600">Uncollected Wholesale</div>
+      <div class="mt-1 text-2xl font-bold text-amber-700">R{{ kpis.uncollected_potential_wholesale|floatformat:2 }}</div>
+      <div class="mt-1 text-xs text-gray-500">New This Month: <strong>{{ kpis.new_signups_month }}</strong> &middot; Lapsed: {{ kpis.lapsed_policies }}</div>
+    </div>
+    <div class="rounded-xl border border-gray-200 bg-white p-4 text-gray-900 shadow-sm">
+      <div class="text-xs font-semibold uppercase tracking-wide text-gray-500">Branch Alerts</div>
+      <div class="mt-1.5 space-y-1 text-xs">
+        <div class="flex justify-between"><span>Unmatched Paid:</span><strong class="{% if kpis.unmatched_policies %}text-rose-700{% else %}text-emerald-700{% endif %}">{{ kpis.unmatched_policies }}</strong></div>
+        <div class="flex justify-between"><span>Pending Apps:</span><strong>{{ kpis.pending_applications }}</strong></div>
+        <div class="flex justify-between"><span>Open Claims:</span><strong>{{ kpis.open_claims }}</strong></div>
+        <div class="flex justify-between">
+          <a href="{% url 'schemes:retail_markup_requests' %}?status=pending" class="text-blue-700 hover:underline">Markup Requests:</a>
+          <strong class="{% if pending_markup_requests_count %}text-amber-700{% else %}text-emerald-700{% endif %}">{{ pending_markup_requests_count|default:0 }}</strong>
+        </div>
+      </div>
+    </div>
+  </div>
 
-    <h3>Top Agents (by Policy Count)</h3>
-    <ul>
-      {% for agent in top_agents %}
-        <li>{{ agent.underwritten_by__full_name }}: {{ agent.count }}</li>
-      {% endfor %}
-    </ul>
+  <!-- Charts -->
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <section class="rounded-xl border border-gray-200 bg-white p-5 text-gray-900 shadow-sm">
+      <h2 class="text-sm font-semibold uppercase tracking-wide text-gray-600 mb-3">Schemes in {{ branch.name }}: Potential vs. UW vs. Paid</h2>
+      <div class="h-64"><canvas id="schemeChart"></canvas></div>
+    </section>
+    <section class="rounded-xl border border-gray-200 bg-white p-5 text-gray-900 shadow-sm">
+      <h2 class="text-sm font-semibold uppercase tracking-wide text-gray-600 mb-3">6-Month Branch Cash-Up Trend</h2>
+      <div class="h-64"><canvas id="branchTrendChart"></canvas></div>
+    </section>
+  </div>
+
+  <!-- Schemes Under This Branch -->
+  <section class="rounded-xl border border-gray-200 bg-white text-gray-900 shadow-sm overflow-x-auto">
+    <div class="border-b border-gray-100 px-5 py-4">
+      <h2 class="text-base font-semibold text-gray-900">Schemes Under {{ branch.name }}</h2>
+      <p class="text-xs text-gray-500">Click any scheme to drill down into plan rates, agents, and policy activity.</p>
+    </div>
+    <table class="min-w-full text-sm">
+      <thead class="bg-gray-50 text-xs uppercase text-gray-600">
+        <tr>
+          <th class="px-4 py-3 text-left">Scheme</th>
+          <th class="px-3 py-3 text-right">Active / Paid</th>
+          <th class="px-3 py-3 text-right">Collection %</th>
+          <th class="px-3 py-3 text-right">Potential Retail</th>
+          <th class="px-3 py-3 text-right">Potential Wholesale</th>
+          <th class="px-3 py-3 text-right">Underwriting Payable</th>
+          <th class="px-3 py-3 text-right">Actual Paid</th>
+          <th class="px-3 py-3 text-right">Paid Underwriting</th>
+          <th class="px-3 py-3 text-right">Branch Markup</th>
+          <th class="px-3 py-3 text-center">Health</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-gray-100">
+        {% for s in scheme_rows %}
+        <tr class="hover:bg-gray-50 {% if s.underpriced_warning %}bg-rose-50/50{% endif %}">
+          <td class="px-4 py-3 font-semibold">
+            <a href="{% url 'dashboard:scheme_dashboard' s.scheme_id %}?month={{ cover_month|date:'Y-m' }}" class="text-blue-700 hover:underline">{{ s.scheme_name }}</a>
+          </td>
+          <td class="px-3 py-3 text-right">{{ s.active_policies }} / <strong>{{ s.paid_policies }}</strong></td>
+          <td class="px-3 py-3 text-right">{{ s.collection_rate_pct }}%</td>
+          <td class="px-3 py-3 text-right">R{{ s.potential_retail|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-right">R{{ s.potential_wholesale|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-right text-indigo-700">R{{ s.potential_binder|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-right font-medium text-emerald-700">R{{ s.actual_allocated|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-right text-indigo-700">R{{ s.actual_binder|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-right font-semibold {% if s.actual_branch_markup < 0 %}text-rose-600{% else %}text-emerald-700{% endif %}">R{{ s.actual_branch_markup|floatformat:2 }}</td>
+          <td class="px-3 py-3 text-center">
+            {% if s.underpriced_warning %}
+              <span class="rounded-full bg-rose-100 px-2 py-0.5 text-xs font-semibold text-rose-700">Underpriced</span>
+            {% else %}
+              <span class="rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-700">Healthy</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="10" class="px-4 py-6 text-center text-gray-500">No schemes assigned to this branch yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+
+  <!-- Underwriter Breakdown & Top Agents -->
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <section class="rounded-xl border border-gray-200 bg-white text-gray-900 shadow-sm overflow-x-auto">
+      <div class="border-b border-gray-100 px-5 py-4">
+        <h2 class="text-base font-semibold text-gray-900">Branch Underwriter Summary</h2>
+      </div>
+      <table class="min-w-full text-sm">
+        <thead class="bg-gray-50 text-xs uppercase text-gray-600">
+          <tr>
+            <th class="px-4 py-2 text-left">Underwriter</th>
+            <th class="px-3 py-2 text-right">Active / Paid</th>
+            <th class="px-3 py-2 text-right">Potential UW</th>
+            <th class="px-3 py-2 text-right">Paid UW Payable</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-gray-100">
+          {% for uw in underwriter_rows %}
+          <tr>
+            <td class="px-4 py-2.5 font-medium">{{ uw.underwriter }}</td>
+            <td class="px-3 py-2.5 text-right">{{ uw.active_policies }} / <strong>{{ uw.paid_policies }}</strong></td>
+            <td class="px-3 py-2.5 text-right">R{{ uw.potential_binder|floatformat:2 }}</td>
+            <td class="px-3 py-2.5 text-right font-semibold text-indigo-700">R{{ uw.actual_binder|floatformat:2 }}</td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="4" class="px-4 py-6 text-center text-gray-500">No underwriter exposure yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+
+    <section class="rounded-xl border border-gray-200 bg-white text-gray-900 shadow-sm overflow-x-auto">
+      <div class="border-b border-gray-100 px-5 py-4">
+        <h2 class="text-base font-semibold text-gray-900">Top Performing Agents</h2>
+      </div>
+      <table class="min-w-full text-sm">
+        <thead class="bg-gray-50 text-xs uppercase text-gray-600">
+          <tr>
+            <th class="px-4 py-2 text-left">Agent</th>
+            <th class="px-3 py-2 text-left">Scheme</th>
+            <th class="px-3 py-2 text-right">Policies</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-gray-100">
+          {% for a in top_agents %}
+          <tr>
+            <td class="px-4 py-2.5 font-medium">{{ a.underwritten_by__full_name }}</td>
+            <td class="px-3 py-2.5 text-gray-600">{{ a.underwritten_by__scheme__name|default:'-' }}</td>
+            <td class="px-3 py-2.5 text-right font-semibold">{{ a.policy_count }}</td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="3" class="px-4 py-6 text-center text-gray-500">No agent sales recorded yet.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </section>
+  </div>
   {% endif %}
+</div>
+
+{% if not error %}
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  if (typeof Chart === 'undefined') return;
+  const sPayload = {{ scheme_chart_json|safe }};
+  const sCtx = document.getElementById('schemeChart');
+  if (sCtx && sPayload.labels.length) {
+    new Chart(sCtx, {
+      type: 'bar',
+      data: {
+        labels: sPayload.labels,
+        datasets: [
+          { label: 'Potential Wholesale (R)', data: sPayload.potential_wholesale, backgroundColor: '#CBD5E1' },
+          { label: 'Underwriting Payable (R)', data: sPayload.potential_binder, backgroundColor: '#6366F1' },
+          { label: 'Actual Paid (R)', data: sPayload.actual_allocated, backgroundColor: '#0A2540' },
+          { label: 'Branch Markup (R)', data: sPayload.actual_branch_markup, backgroundColor: '#10B981' }
+        ]
+      },
+      options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true } } }
+    });
+  }
+  const tPayload = {{ trend_chart_json|safe }};
+  const tCtx = document.getElementById('branchTrendChart');
+  if (tCtx && tPayload.labels.length) {
+    new Chart(tCtx, {
+      type: 'line',
+      data: {
+        labels: tPayload.labels,
+        datasets: [
+          { label: 'Actual Paid (R)', data: tPayload.actual_paid, borderColor: '#0A2540', tension: 0.3 },
+          { label: 'Underwriting Payable (R)', data: tPayload.actual_binder, borderColor: '#4F46E5', tension: 0.3 },
+          { label: 'Branch Markup (R)', data: tPayload.actual_branch_markup, borderColor: '#10B981', tension: 0.3 }
+        ]
+      },
+      options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true } } }
+    });
+  }
+});
+</script>
+{% endif %}
 {% endblock %}

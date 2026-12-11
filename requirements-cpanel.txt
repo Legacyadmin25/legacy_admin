@@ -7,6 +7,7 @@ django-encrypted-model-fields==0.6.5
 django-import-export==4.3.7
 django-localflavor==4.0
 django-widget-tweaks==1.5.0
+google-genai>=1.0.0
 numpy==2.2.5
 openai==1.6.1
 openpyxl==3.1.5
@@ -15,8 +16,10 @@ Pillow==11.2.1
 prometheus-client==0.22.1
 PyMySQL==1.1.1
 pytesseract==0.3.10
+python-dateutil>=2.8.2
 python-dotenv==1.0.0
 python-stdnum==2.0
+rapidfuzz>=3.0.0
 redis==6.0.0
 requests==2.32.3
 WeasyPrint==65.1

@@ -23,18 +23,21 @@
           </select>
         </div>
         <div>
-          <label for="agent" class="block text-sm font-medium text-gray-700 mb-1">Underwriter</label>
+          <label for="agent" class="block text-sm font-medium text-gray-700 mb-1">Agent</label>
           <select name="agent" id="agent" class="w-full border rounded-md px-3 py-2">
-            <option value="">All Underwriters</option>
+            <option value="">All Agents</option>
             {% for agent in agents %}
               <option value="{{ agent.id }}" {% if agent.id|stringformat:'s' == filter_agent|stringformat:'s' %}selected{% endif %}>{{ agent.full_name }}</option>
             {% endfor %}
           </select>
         </div>
         <div>
-          <label for="report_type" class="block text-sm font-medium text-gray-700 mb-1">Report Type</label>
-          <select id="report_type" class="w-full border rounded-md px-3 py-2" disabled>
-            <option selected>Operational Reports</option>
+          <label for="underwriter" class="block text-sm font-medium text-gray-700 mb-1">Plan Underwriter</label>
+          <select name="underwriter" id="underwriter" class="w-full border rounded-md px-3 py-2">
+            <option value="">All Underwriters</option>
+            {% for uw in underwriters %}
+              <option value="{{ uw }}" {% if uw == filter_underwriter %}selected{% endif %}>{{ uw }}</option>
+            {% endfor %}
           </select>
         </div>
         <div>
@@ -69,10 +72,12 @@
           <select name="status" id="status" class="w-full border rounded-md px-3 py-2">
             <option value="" {% if not filter_status %}selected{% endif %}>All</option>
             <option value="active" {% if filter_status == 'active' %}selected{% endif %}>Active</option>
+            <option value="waiting" {% if filter_status == 'waiting' %}selected{% endif %}>Waiting Period</option>
+            <option value="grace" {% if filter_status == 'grace' %}selected{% endif %}>Grace Period</option>
             <option value="lapsed" {% if filter_status == 'lapsed' %}selected{% endif %}>Lapsed</option>
           </select>
         </div>
-        <div x-show="selectedReport === 'payment_admin' || selectedReport === 'payment_scheme'" x-cloak>
+        <div x-show="selectedReport === 'payment_admin' || selectedReport === 'payment_scheme' || selectedReport === 'insurer_bordereau' || selectedReport === 'reconciliation_summary'" x-cloak>
           <label for="cover_month" class="block text-sm font-medium text-gray-700 mb-1">Cover Month</label>
           <input type="month" name="cover_month" id="cover_month" value="{{ cover_month|date:'Y-m' }}" class="w-full border rounded-md px-3 py-2">
         </div>

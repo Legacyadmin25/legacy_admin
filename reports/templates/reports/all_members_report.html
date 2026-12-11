@@ -81,8 +81,39 @@
     </div>
   </section>
 
+  <div class="grid grid-cols-2 md:grid-cols-6 gap-4">
+    <div class="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
+      <div class="text-xs uppercase tracking-wide text-gray-500">Policies / Lives</div>
+      <div class="mt-1 text-xl font-semibold text-gray-900">{{ book_summary.total_policies }} <span class="text-sm font-normal text-gray-500">/ {{ book_summary.total_lives }}</span></div>
+    </div>
+    <div class="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
+      <div class="text-xs uppercase tracking-wide text-gray-500">Potential Retail</div>
+      <div class="mt-1 text-xl font-semibold text-gray-900">R{{ book_summary.potential_retail|floatformat:2 }}</div>
+    </div>
+    <div class="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
+      <div class="text-xs uppercase tracking-wide text-gray-500">Potential Wholesale</div>
+      <div class="mt-1 text-xl font-semibold text-gray-900">R{{ book_summary.potential_wholesale|floatformat:2 }}</div>
+    </div>
+    <div class="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
+      <div class="text-xs uppercase tracking-wide text-gray-500">UW Payable</div>
+      <div class="mt-1 text-xl font-semibold text-indigo-700">R{{ book_summary.potential_uw|floatformat:2 }}</div>
+    </div>
+    <div class="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
+      <div class="text-xs uppercase tracking-wide text-gray-500">Retained Fees / Margin</div>
+      <div class="mt-1 text-xl font-semibold text-emerald-700">R{{ book_summary.potential_lg_portion|floatformat:2 }}</div>
+    </div>
+    <div class="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
+      <div class="text-xs uppercase tracking-wide text-gray-500">Data Quality</div>
+      <div class="mt-1 text-sm font-semibold">
+        <span class="text-emerald-700">{{ book_summary.dq_ok }} OK</span>
+        <span class="mx-1 text-gray-300">|</span>
+        <span class="{% if book_summary.dq_issues %}text-amber-600{% else %}text-gray-500{% endif %}">{{ book_summary.dq_issues }} Flagged</span>
+      </div>
+    </div>
+  </div>
+
   <section class="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
-    <form method="get" class="grid grid-cols-1 gap-4 md:grid-cols-4">
+    <form method="get" class="grid grid-cols-1 gap-4 md:grid-cols-6">
       <div>
         <label for="scheme" class="block text-sm font-medium text-gray-700 mb-1">Scheme</label>
         <select name="scheme" id="scheme" class="w-full border rounded-md px-3 py-2 text-sm">
@@ -102,6 +133,23 @@
         </select>
       </div>
       <div>
+        <label for="underwriter" class="block text-sm font-medium text-gray-700 mb-1">Plan Underwriter</label>
+        <select name="underwriter" id="underwriter" class="w-full border rounded-md px-3 py-2 text-sm">
+          <option value="">All Underwriters</option>
+          {% for uw in underwriters %}
+            <option value="{{ uw }}" {% if uw == filter_underwriter %}selected{% endif %}>{{ uw }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label for="dq" class="block text-sm font-medium text-gray-700 mb-1">Data Quality</label>
+        <select name="dq" id="dq" class="w-full border rounded-md px-3 py-2 text-sm">
+          <option value="" {% if not filter_dq %}selected{% endif %}>All Rows</option>
+          <option value="ok" {% if filter_dq == 'ok' %}selected{% endif %}>OK Only</option>
+          <option value="issues" {% if filter_dq == 'issues' %}selected{% endif %}>Issues / Warnings Only</option>
+        </select>
+      </div>
+      <div>
         <label for="date_from" class="block text-sm font-medium text-gray-700 mb-1">Date From</label>
         <input type="date" name="date_from" id="date_from" value="{{ date_from }}" class="w-full border rounded-md px-3 py-2 text-sm">
       </div>
@@ -114,11 +162,11 @@
       {% if filter_status %}<input type="hidden" name="status" value="{{ filter_status }}">{% endif %}
       {% if search_term %}<input type="hidden" name="search" value="{{ search_term }}">{% endif %}
 
-            <div class="md:col-span-4 flex flex-wrap items-center justify-between gap-3 pt-1">
+      <div class="md:col-span-6 flex flex-wrap items-center justify-between gap-3 pt-1">
         <div class="flex flex-wrap gap-2 text-sm">
           <span class="rounded-full bg-gray-100 px-3 py-1 text-gray-700">Branch: {% if selected_branch %}{{ selected_branch.name }}{% elif selected_scheme and selected_scheme.branch %}{{ selected_scheme.branch.name }}{% else %}All{% endif %}</span>
           <span class="rounded-full bg-gray-100 px-3 py-1 text-gray-700">Scheme: {% if selected_scheme %}{{ selected_scheme.name }}{% else %}All{% endif %}</span>
-          <span class="rounded-full bg-gray-100 px-3 py-1 text-gray-700">Underwriter: {{ filter_agent|default:'All' }}</span>
+          <span class="rounded-full bg-gray-100 px-3 py-1 text-gray-700">Underwriter: {{ filter_underwriter|default:'All' }}</span>
           <span class="rounded-full bg-gray-100 px-3 py-1 text-gray-700">Status: {{ filter_status|default:'All' }}</span>
           <span class="rounded-full bg-gray-100 px-3 py-1 text-gray-700">Search: {{ search_term|default:'Any' }}</span>
         </div>
@@ -148,27 +196,37 @@
                   <div class="text-sm text-gray-700">Membership: {{ policy.membership_number|default:'-' }}</div>
                   <div class="text-sm text-gray-700">Plan: {{ policy.plan.name|default:'-' }}</div>
                   <div class="text-sm text-gray-700">Product: {{ policy.plan.get_policy_type_display|default:'-' }}</div>
+                  <div class="text-xs text-gray-500 mt-1">Underwriter: {{ policy.rate_info.underwriter|default:'-' }} &middot; Wait {{ policy.rate_info.waiting_period }}m / Lapse {{ policy.rate_info.lapse_period }}m</div>
                 </div>
-                                <div>
+                <div>
                   <div class="text-xs uppercase tracking-wide text-gray-500">Member</div>
-                  <div class="font-medium text-gray-900">{{ policy.member.first_name }} {{ policy.member.last_name }}</div>
+                  <div class="font-medium text-gray-900">{{ policy.member.first_name }} {{ policy.member.last_name }} {% if policy.member_age %}<span class="text-xs text-gray-500">({{ policy.member_age }}y)</span>{% endif %}</div>
                   <div class="text-sm text-gray-700">Phone: {{ policy.member.phone_number|default:'-' }}</div>
                   <div class="text-sm text-gray-700">Province: {% if policy.scheme and policy.scheme.province %}{{ policy.scheme.province }}{% elif policy.scheme and policy.scheme.branch and policy.scheme.branch.province %}{{ policy.scheme.branch.province }}{% else %}-{% endif %}</div>
                   <div class="text-sm text-gray-700">Agent: {% if policy.underwritten_by %}{{ policy.underwritten_by.full_name }}{% else %}-{% endif %}</div>
+                  <div class="mt-1">
+                    {% if policy.dq_status == 'OK' %}
+                      <span class="inline-flex items-center rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800">Data OK</span>
+                    {% elif policy.dq_status == 'WARNING' %}
+                      <span class="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800" title="{{ policy.dq_notes }}">{{ policy.dq_notes }}</span>
+                    {% else %}
+                      <span class="inline-flex items-center rounded-full bg-rose-100 px-2 py-0.5 text-xs font-medium text-rose-800" title="{{ policy.dq_notes }}">{{ policy.dq_notes }}</span>
+                    {% endif %}
+                  </div>
                 </div>
                 <div>
-                  <div class="text-xs uppercase tracking-wide text-gray-500">Premiums</div>
-                  <div class="text-sm text-gray-700">Retail: R{{ policy.plan.premium|default:policy.premium_amount }}</div>
-                  <div class="text-sm text-gray-700">UW Premium: R{{ policy.plan.main_uw_premium|default:'0.00' }}</div>
-                  <div class="text-sm text-gray-700">Cover: R{{ policy.plan.main_cover|default:policy.cover_amount }}</div>
-                  <div class="text-sm text-gray-700">UW Cover: R{{ policy.plan.main_uw_cover|default:'0.00' }}</div>
+                  <div class="text-xs uppercase tracking-wide text-gray-500">Plan Rates & Fees</div>
+                  <div class="text-sm text-gray-700">Retail: R{{ policy.rate_info.retail_premium|floatformat:2 }} &middot; Cover: R{{ policy.rate_info.retail_cover|floatformat:2 }}</div>
+                  <div class="text-sm text-gray-700">UW Premium: R{{ policy.rate_info.underwriter_premium|floatformat:2 }} &middot; UW Cover: R{{ policy.rate_info.underwriter_cover|floatformat:2 }}</div>
+                  <div class="text-sm text-gray-700">Wholesale: R{{ policy.rate_info.wholesale_amount|floatformat:2 }} &middot; Margin: R{{ policy.rate_info.legacy_guard_portion|floatformat:2 }} ({{ policy.rate_info.net_margin_pct }}%)</div>
+                  <div class="text-xs text-gray-500">Admin R{{ policy.rate_info.admin_fee|floatformat:2 }} &middot; Scheme R{{ policy.rate_info.scheme_fee|floatformat:2 }} &middot; Branch R{{ policy.rate_info.branch_fee|floatformat:2 }}</div>
                 </div>
                 <div>
-                  <div class="text-xs uppercase tracking-wide text-gray-500">Family</div>
-                  <div class="text-sm text-gray-700">Dependants: {{ policy.dependents_count }}</div>
-                  <div class="text-sm text-gray-700">Beneficiaries: {{ policy.beneficiaries_count }}</div>
-                  <div class="text-sm text-gray-700">Start: {{ policy.start_date|date:'d M Y' }}</div>
-                  <div class="text-sm text-gray-700">Cover: {{ policy.cover_date|date:'d M Y' }}</div>
+                  <div class="text-xs uppercase tracking-wide text-gray-500">Family & Dates</div>
+                  <div class="text-sm text-gray-700">Status: <span class="font-medium">{{ policy.get_status_display }}</span></div>
+                  <div class="text-sm text-gray-700">Dependants: {{ policy.dependents_count }} &middot; Beneficiaries: {{ policy.beneficiaries_count }}</div>
+                  <div class="text-sm text-gray-700">Start: {{ policy.start_date|date:'d M Y'|default:'-' }}</div>
+                  <div class="text-sm text-gray-700">Cover: {{ policy.cover_date|date:'d M Y'|default:'-' }}</div>
                 </div>
               </div>
             {% endfor %}
@@ -185,10 +243,11 @@
     <div class="grid grid-cols-1 gap-4 p-6 md:grid-cols-2">
       <div>
         <label class="block text-sm font-medium text-gray-700 mb-1">Report Export Type</label>
-                <div class="flex flex-wrap gap-2">
-          <a href="?branch={{ filter_branch|urlencode }}&scheme={{ filter_scheme|urlencode }}&agent={{ filter_agent|urlencode }}&status={{ filter_status|urlencode }}&search={{ search_term|urlencode }}&date_from={{ date_from|urlencode }}&date_to={{ date_to|urlencode }}&export=excel" class="inline-flex items-center rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700">Excel</a>
-          <a href="?branch={{ filter_branch|urlencode }}&scheme={{ filter_scheme|urlencode }}&agent={{ filter_agent|urlencode }}&status={{ filter_status|urlencode }}&search={{ search_term|urlencode }}&date_from={{ date_from|urlencode }}&date_to={{ date_to|urlencode }}&export=csv" class="inline-flex items-center rounded-md bg-slate-600 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700">CSV</a>
-          <a href="?branch={{ filter_branch|urlencode }}&scheme={{ filter_scheme|urlencode }}&agent={{ filter_agent|urlencode }}&status={{ filter_status|urlencode }}&search={{ search_term|urlencode }}&date_from={{ date_from|urlencode }}&date_to={{ date_to|urlencode }}&export=pdf" class="inline-flex items-center rounded-md bg-rose-600 px-4 py-2 text-sm font-medium text-white hover:bg-rose-700">PDF</a>
+        <div class="flex flex-wrap gap-2">
+          <a href="?branch={{ filter_branch|urlencode }}&scheme={{ filter_scheme|urlencode }}&agent={{ filter_agent|urlencode }}&underwriter={{ filter_underwriter|urlencode }}&status={{ filter_status|urlencode }}&search={{ search_term|urlencode }}&date_from={{ date_from|urlencode }}&date_to={{ date_to|urlencode }}&export=excel" class="inline-flex items-center rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700">Excel (Standard + Rates)</a>
+          <a href="?branch={{ filter_branch|urlencode }}&scheme={{ filter_scheme|urlencode }}&agent={{ filter_agent|urlencode }}&underwriter={{ filter_underwriter|urlencode }}&status={{ filter_status|urlencode }}&search={{ search_term|urlencode }}&date_from={{ date_from|urlencode }}&date_to={{ date_to|urlencode }}&export=lggs_excel" class="inline-flex items-center rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700">Excel (25-Col LGGS Schedule)</a>
+          <a href="?branch={{ filter_branch|urlencode }}&scheme={{ filter_scheme|urlencode }}&agent={{ filter_agent|urlencode }}&underwriter={{ filter_underwriter|urlencode }}&status={{ filter_status|urlencode }}&search={{ search_term|urlencode }}&date_from={{ date_from|urlencode }}&date_to={{ date_to|urlencode }}&export=csv" class="inline-flex items-center rounded-md bg-slate-600 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700">CSV</a>
+          <a href="?branch={{ filter_branch|urlencode }}&scheme={{ filter_scheme|urlencode }}&agent={{ filter_agent|urlencode }}&underwriter={{ filter_underwriter|urlencode }}&status={{ filter_status|urlencode }}&search={{ search_term|urlencode }}&date_from={{ date_from|urlencode }}&date_to={{ date_to|urlencode }}&export=pdf" class="inline-flex items-center rounded-md bg-rose-600 px-4 py-2 text-sm font-medium text-white hover:bg-rose-700">PDF</a>
         </div>
       </div>
       <div>

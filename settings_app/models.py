@@ -207,6 +207,8 @@ class PlanMemberTier(models.Model):
     premium = models.DecimalField(max_digits=10, decimal_places=2)
     underwriter_cover = models.DecimalField(max_digits=10, decimal_places=2)
     underwriter_premium = models.DecimalField(max_digits=10, decimal_places=2)
+    binder_rate = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    wholesale_rate = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     extended_commission = models.DecimalField(max_digits=10, decimal_places=2, default=0)
 
     def __str__(self):
@@ -264,18 +266,65 @@ class AIUserConsent(models.Model):
 
 class AISettings(models.Model):
     """
-    Global AI settings for the application
-    Singleton model - only one instance should exist
+    Global AI settings for the application.
+    Supports Google Gemini (via google-genai SDK), OpenAI, and Local OpenAI-compatible LLMs.
+    Singleton model - only one instance should exist.
     """
-    default_model = models.CharField(max_length=50, default="gpt-4o", 
-                                     help_text="Default OpenAI model to use")
+    PROVIDER_CHOICES = [
+        ('gemini', 'Google Gemini (Recommended)'),
+        ('openai', 'OpenAI'),
+        ('local', 'Local Open-Source LLM (Ollama / OpenAI-Compatible)'),
+    ]
+    GEMINI_MODEL_CHOICES = [
+        ('gemini-4-hydrogen', 'Gemini 4 Hydrogen (Fast & Balanced)'),
+        ('gemini-4-neon', 'Gemini 4 Neon (High Intelligence)'),
+        ('gemini-4-carbon', 'Gemini 4 Carbon (Frontier Reasoning)'),
+        ('gemini-3.5-flash-lite', 'Gemini 3.5 Flash-Lite (Ultra Fast)'),
+    ]
+
+    provider = models.CharField(
+        max_length=20,
+        choices=PROVIDER_CHOICES,
+        default='gemini',
+        help_text="Active AI provider for branch imports, tier suggestions, and insights",
+    )
+    gemini_model = models.CharField(
+        max_length=60,
+        choices=GEMINI_MODEL_CHOICES,
+        default='gemini-4-hydrogen',
+        help_text="Current Google Gemini model to use via the google-genai Interactions API",
+    )
+    default_model = models.CharField(
+        max_length=50,
+        default="gpt-4o",
+        help_text="Default OpenAI model to use when OpenAI provider is active",
+    )
+    local_base_url = models.URLField(
+        blank=True,
+        default='http://localhost:11434/v1',
+        help_text="OpenAI-compatible endpoint for local/self-hosted models (e.g. Ollama)",
+    )
+    local_model = models.CharField(
+        max_length=80,
+        blank=True,
+        default='llama3.1',
+        help_text="Model name for local/self-hosted LLM provider",
+    )
+    enable_ai_branch_import = models.BooleanField(
+        default=True,
+        help_text="Allow AI-assisted schema mapping and extraction when importing branch data",
+    )
+    allow_multimodal_pii_extraction = models.BooleanField(
+        default=False,
+        help_text="Allow sending raw PDF/image documents to AI for extraction (requires explicit POPIA consent; Excel/CSV mapping always redacts PII)",
+    )
     enable_logging = models.BooleanField(default=True, 
                                         help_text="Whether to log AI requests")
     require_consent = models.BooleanField(default=True, 
                                          help_text="Whether to require explicit consent for AI features")
-    max_tokens = models.IntegerField(default=1000, 
+    max_tokens = models.IntegerField(default=2000, 
                                     help_text="Maximum tokens for AI responses")
-    temperature = models.FloatField(default=0.7, 
+    temperature = models.FloatField(default=0.2, 
                                    help_text="Temperature for AI responses (0.0-1.0)")
     last_updated = models.DateTimeField(auto_now=True)
     updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, 
@@ -286,13 +335,13 @@ class AISettings(models.Model):
         verbose_name_plural = "AI Settings"
     
     def __str__(self):
-        return f"AI Settings (last updated: {self.last_updated})"
+        return f"AI Settings ({self.get_provider_display()} - last updated: {self.last_updated})"
     
     @classmethod
     def get_settings(cls):
         """Get the global AI settings, creating if needed"""
-        settings, created = cls.objects.get_or_create(pk=1)
-        return settings
+        settings_obj, _created = cls.objects.get_or_create(pk=1)
+        return settings_obj
 
 
 # ─── USERS & RIGHTS ─────────────────────────────────────────────────────

@@ -11,11 +11,27 @@
     create or update plan records in bulk.
   </p>
 
-  <div class="mb-4">
+  <div class="mb-6 flex flex-wrap items-center gap-2">
     <a href="{% url 'import_data:download_plan_import_template' %}"
-       class="inline-block px-3 py-1 bg-gray-200 text-gray-800 rounded hover:bg-gray-300 text-sm">
-      Download XLSX template
+       class="inline-flex items-center px-3 py-1.5 bg-gray-200 text-gray-800 rounded hover:bg-gray-300 text-sm font-medium">
+      <i class="fa-solid fa-download mr-1.5"></i> Download Plan Setup + Creator Template (.xlsx)
     </a>
+    {% if is_admin %}
+    <a href="{% url 'schemes:download_master_template' %}?mode=blank"
+       class="inline-flex items-center px-3 py-1.5 bg-indigo-600 text-white rounded hover:bg-indigo-700 text-sm font-medium">
+      <i class="fa-solid fa-file-excel mr-1.5"></i> Download 2-Tab Master &amp; Rules Template (.xlsx)
+    </a>
+    <a href="{% url 'schemes:download_master_template' %}?mode=clientele"
+       class="inline-flex items-center px-3 py-1.5 bg-emerald-600 text-white rounded hover:bg-emerald-700 text-sm font-medium">
+      <i class="fa-solid fa-file-excel mr-1.5"></i> Download 144-Plan Clientele Template (.xlsx)
+    </a>
+    {% endif %}
+    {% if can_view_plan_catalog %}
+    <a href="{% url 'schemes:plan_catalog' %}"
+       class="inline-flex items-center px-3 py-1.5 border border-indigo-300 text-indigo-700 rounded hover:bg-indigo-50 text-sm font-medium">
+      Open Central Plan Catalog &rarr;
+    </a>
+    {% endif %}
   </div>
 
   {% if messages %}
