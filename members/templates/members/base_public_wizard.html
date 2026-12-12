@@ -1,0 +1,160 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}{{ public_enrollment.scheme_name|default:"Policy Application" }}{% endblock %}</title>
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              primary: '#0A2540',
+              secondary: '#1E3A8A',
+              background: '#0F172A',
+              card: '#111827',
+              muted: '#9CA3AF',
+              silver: '#C0C0C0',
+              success: '#10B981',
+              danger: '#EF4444'
+            }
+          },
+          fontFamily: {
+            sans: ['Manrope', 'system-ui', 'sans-serif']
+          }
+        }
+      }
+    };
+  </script>
+
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/all.min.css" />
+  <script src="https://unpkg.com/alpinejs@3.x.x/dist/cdn.min.js" defer></script>
+  <link rel="stylesheet" href="{% static 'css/ui_style_guide.css' %}">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/notyf@3/notyf.min.css">
+  <script src="https://cdn.jsdelivr.net/npm/notyf@3/notyf.min.js"></script>
+
+  <style>
+    [x-cloak] { display: none !important; }
+    body { font-family: Manrope, system-ui, sans-serif; }
+    .public-wizard-shell label {
+      display: block;
+      font-size: 0.875rem;
+      font-weight: 500;
+      color: #CBD5E1;
+      margin-bottom: 0.25rem;
+    }
+    .public-wizard-shell input:not([type="checkbox"]):not([type="radio"]),
+    .public-wizard-shell select,
+    .public-wizard-shell textarea {
+      margin-top: 0.25rem;
+      display: block;
+      width: 100%;
+      padding: 0.5rem 0.75rem;
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 0.75rem;
+      background-color: rgba(15, 23, 42, 0.92);
+      color: #F8FAFC;
+    }
+    .public-wizard-shell input:focus,
+    .public-wizard-shell select:focus,
+    .public-wizard-shell textarea:focus {
+      outline: none;
+      --tw-ring-shadow: 0 0 0 2px #1E3A8A;
+      box-shadow: var(--tw-ring-shadow);
+    }
+    .public-wizard-shell h3,
+    .public-wizard-shell .section-heading {
+      font-size: 1.125rem;
+      font-weight: 600;
+      color: #F8FAFC;
+      margin-bottom: 1rem;
+    }
+  </style>
+
+  {% block extra_css %}{% endblock %}
+</head>
+<body class="min-h-screen bg-brand-background text-white antialiased flex flex-col">
+
+  <!-- Standalone Scheme-Branded Header (No Sidebar, No Admin/Dashboard Links) -->
+  <header class="border-b border-white/10 bg-slate-950/90 backdrop-blur-md">
+    <div class="max-w-5xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-4">
+      <div class="flex items-center gap-3.5">
+        {% if public_enrollment.scheme and public_enrollment.scheme.logo %}
+          <div class="h-12 w-12 rounded-xl border border-white/15 bg-white p-1 flex items-center justify-center overflow-hidden shadow">
+            <img src="{{ public_enrollment.scheme.logo.url }}" alt="{{ public_enrollment.scheme_name }} logo" class="max-h-full max-w-full object-contain">
+          </div>
+        {% else %}
+          <div class="h-12 w-12 rounded-xl border border-amber-400/40 bg-gradient-to-br from-slate-800 to-slate-900 flex items-center justify-center text-amber-300 font-extrabold text-base tracking-wider shadow">
+            {{ public_enrollment.scheme_initials|default:"LC" }}
+          </div>
+        {% endif %}
+        <div>
+          <div class="text-base sm:text-lg font-bold text-white leading-tight">
+            {{ public_enrollment.scheme_name|default:"Online Funeral Policy Application" }}
+          </div>
+          <div class="text-xs text-slate-400 mt-0.5">
+            {% if public_enrollment.scheme %}
+              {% if public_enrollment.scheme.fsp_number %}FSP {{ public_enrollment.scheme.fsp_number }}{% endif %}
+              {% if public_enrollment.scheme.fsp_number and public_enrollment.scheme.phone %} &middot; {% endif %}
+              {% if public_enrollment.scheme.phone %}{{ public_enrollment.scheme.phone }}{% endif %}
+              {% if public_enrollment.scheme.email and public_enrollment.scheme.phone %} &middot; {% endif %}
+              {% if public_enrollment.scheme.email %}{{ public_enrollment.scheme.email }}{% endif %}
+            {% else %}
+              Self-Service Policy Enrollment
+            {% endif %}
+          </div>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        {% if public_enrollment.agent_name %}
+        <span class="inline-flex items-center rounded-full border border-indigo-400/30 bg-indigo-950/70 px-3 py-1 text-xs font-medium text-indigo-200">
+          <i class="fa-solid fa-user-tie mr-1.5 text-indigo-400"></i>
+          Assisted by {{ public_enrollment.agent_name }}
+        </span>
+        {% endif %}
+        <span class="inline-flex items-center rounded-full border border-emerald-400/30 bg-emerald-950/70 px-3 py-1 text-xs font-medium text-emerald-200">
+          <i class="fa-solid fa-shield-halved mr-1.5 text-emerald-400"></i>
+          Secure Application
+        </span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Centered Application Container -->
+  <main class="public-wizard-shell flex-1 w-full">
+    <div class="max-w-5xl mx-auto px-4 py-6">
+      {% if messages %}
+      <div class="space-y-2 mb-5">
+        {% for message in messages %}
+        <div class="rounded-lg px-4 py-3 text-sm font-medium border {% if message.tags == 'error' %}bg-rose-950/70 border-rose-500/40 text-rose-200{% elif message.tags == 'warning' %}bg-amber-950/70 border-amber-500/40 text-amber-200{% else %}bg-emerald-950/70 border-emerald-500/40 text-emerald-200{% endif %}">
+          {{ message }}
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
+
+      {% block content %}{% endblock %}
+    </div>
+  </main>
+
+  <footer class="border-t border-white/10 bg-slate-950/70 py-4 px-4 text-center text-xs text-slate-500">
+    {{ public_enrollment.scheme_name|default:"Funeral Cover Administration" }} &middot; Protected Policy Application Portal
+  </footer>
+
+  <script src="{% static 'js/ui_style_guide.js' %}"></script>
+  <script>
+    if (typeof Notyf !== 'undefined') {
+      window.notyf = new Notyf({ duration: 5000, position: { x: 'right', y: 'top' } });
+    }
+  </script>
+  {% block extra_js %}{% endblock %}
+</body>
+</html>

@@ -188,7 +188,7 @@
           </a>
           <ul class="ml-4 space-y-2" x-bind:class="{'hidden': !open['members']}">
             <li>
-              <a href="{% url 'members:step1_personal' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Create Policy">
+              <a href="{% url 'members:step1_personal' %}?mode=staff" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Create Policy">
                 <i class="fa-solid fa-plus-circle mr-2"></i> Create Policy
               </a>
             </li>

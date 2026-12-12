@@ -58,7 +58,7 @@
         </p>
       </div>
       <div class="flex items-center gap-2">
-        <a href="{% url 'members:step1_personal' %}" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-medium inline-flex items-center">
+        <a href="{% url 'members:step1_personal' %}?mode=staff" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-medium inline-flex items-center">
           <i class="fas fa-plus mr-2"></i> New Policy
         </a>
         {% if can_use_ai_search %}

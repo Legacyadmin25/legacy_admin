@@ -127,18 +127,28 @@ def _send_policy_otp(policy, otp_verification):
     return False, sms_log, otp_code
 
 
+def _build_scheme_initials(name: str, default: str = 'LC') -> str:
+    words = [w for w in (name or '').strip().split() if w]
+    if not words:
+        return default
+    if len(words) == 1:
+        return words[0][:2].upper()
+    return (words[0][0] + words[1][0]).upper()
+
+
 def _base_wizard_context(request, policy, step):
     public_ctx = _get_public_enrollment_context(request)
-    scheme_name = policy.scheme.name if policy and policy.scheme_id else ''
-    agent_name = policy.underwritten_by.full_name if policy and policy.underwritten_by_id else ''
+    is_public_mode = bool(public_ctx['is_public_enrollment'] or not request.user.is_authenticated)
 
-    if public_ctx['is_public_enrollment']:
-        if not scheme_name and public_ctx['scheme_id']:
-            scheme_obj = Scheme.objects.filter(pk=public_ctx['scheme_id']).first()
-            scheme_name = scheme_obj.name if scheme_obj else ''
-        if not agent_name and public_ctx['agent_id']:
-            agent_obj = Agent.objects.filter(pk=public_ctx['agent_id']).first()
-            agent_name = agent_obj.full_name if agent_obj else ''
+    scheme_obj = policy.scheme if (policy and policy.scheme_id) else None
+    if not scheme_obj and public_ctx['scheme_id']:
+        scheme_obj = Scheme.objects.filter(pk=public_ctx['scheme_id']).first()
+    scheme_name = scheme_obj.name if scheme_obj else ''
+
+    agent_obj = policy.underwritten_by if (policy and policy.underwritten_by_id) else None
+    if not agent_obj and public_ctx['agent_id']:
+        agent_obj = Agent.objects.filter(pk=public_ctx['agent_id']).first()
+    agent_name = f"{agent_obj.full_name} {agent_obj.surname}".strip() if agent_obj else ''
 
     pricing = recalculate_policy_pricing(policy, save=False)
     allowances = get_remaining_allowances(policy) if policy and policy.plan_id else {
@@ -154,7 +164,7 @@ def _base_wizard_context(request, policy, step):
     }
 
     return {
-        'base_template': 'base.html',
+        'base_template': 'members/base_public_wizard.html' if is_public_mode else 'base.html',
         'step': step,
         'steps': range(1, 10),
         'policy': policy,
@@ -162,8 +172,10 @@ def _base_wizard_context(request, policy, step):
         'pricing': pricing,
         'allowances': allowances,
         'public_enrollment': {
-            'is_public': public_ctx['is_public_enrollment'],
+            'is_public': is_public_mode,
+            'scheme': scheme_obj,
             'scheme_name': scheme_name,
+            'scheme_initials': _build_scheme_initials(scheme_name),
             'agent_name': agent_name,
         },
     }
@@ -173,6 +185,10 @@ def _base_wizard_context(request, policy, step):
 
 def step1_personal(request):
     """Step 1: Collect personal details and create or update the draft member & policy."""
+    if request.user.is_authenticated and request.GET.get('mode') == 'staff':
+        for key in ('enrollment_token', 'enrollment_scheme_id', 'enrollment_branch_id', 'enrollment_agent_id', 'policy_id'):
+            request.session.pop(key, None)
+
     policy = get_or_create_policy(request)
     public_context = _get_public_enrollment_context(request)
     member = policy.member if policy else None
@@ -755,6 +771,14 @@ def step8_policy_summary(request, policy):
 def step9_policy_confirmation(request, pk):
     """Step 9: Show completed application confirmation and Policy PDF download."""
     policy = get_object_or_404(Policy, pk=pk)
+    session_authorized = (
+        request.session.get('completed_policy_id') == policy.pk
+        or request.session.get('policy_id') == policy.pk
+    )
+    if not request.user.is_authenticated and not session_authorized:
+        messages.error(request, 'Please start or resume your own policy application.')
+        return redirect('members:step1_personal')
+
     if not policy.is_complete:
         messages.warning(request, 'You must confirm your application summary first.')
         return redirect('members:step8_policy_summary', pk=policy.pk)

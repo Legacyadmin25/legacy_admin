@@ -705,6 +705,69 @@ class AgentDiyLinksAndRolePermissionsTests(TestCase):
         self.assertFalse(Agent.objects.filter(code='AGNO').exists())
         self.assertEqual(self.client.get(reverse('settings:agent_edit', args=[branch_agent.pk])).status_code, 403)
 
+    def test_diy_agent_link_uses_standalone_layout_without_dashboard_and_staff_mode_resets(self):
+        short_url = reverse('members:diy_short', args=[self.agent_a1.pk])
+
+        # 1. Anonymous end-user clicking Agent DIY short link gets scheme-branded standalone layout (NO sidebar / dashboard)
+        anon_res = self.client.get(short_url, follow=True)
+        self.assertEqual(anon_res.status_code, 200)
+        self.assertTemplateUsed(anon_res, 'members/base_public_wizard.html')
+        self.assertContains(anon_res, 'Parlour A1')
+        self.assertContains(anon_res, 'Assisted by Alice Agent')
+        self.assertNotContains(anon_res, 'aria-label="Dashboard"')
+        self.assertNotContains(anon_res, 'href="/dashboard/"')
+
+        # 2. Logged-in branch owner / agent testing DIY link ALSO sees standalone layout & clean Step 9 without Dashboard links
+        staff_client = self.client_class()
+        staff_client.force_login(self.branch_owner)
+        diy_res = staff_client.get(short_url, follow=True)
+        self.assertEqual(diy_res.status_code, 200)
+        self.assertTemplateUsed(diy_res, 'members/base_public_wizard.html')
+        self.assertNotContains(diy_res, 'aria-label="Dashboard"')
+
+        dob = timezone.now().date().replace(year=timezone.now().date().year - 32, month=4, day=4)
+        member = Member.objects.create(
+            first_name='DIY',
+            last_name='Applicant',
+            id_number=make_sa_id(dob, male=True),
+            gender='Male',
+            date_of_birth=dob,
+            phone_number='0828889999',
+        )
+        completed_pol = Policy.objects.create(
+            member=member,
+            scheme=self.scheme_a1,
+            underwritten_by=self.agent_a1,
+            is_complete=True,
+            premium_amount=Decimal('150.00'),
+            cover_amount=Decimal('15000.00'),
+        )
+        sess = staff_client.session
+        sess['completed_policy_id'] = completed_pol.pk
+        sess.save()
+
+        step9_diy = staff_client.get(reverse('members:step9_policy_confirmation', args=[completed_pol.pk]))
+        self.assertEqual(step9_diy.status_code, 200)
+        self.assertTemplateUsed(step9_diy, 'members/base_public_wizard.html')
+        self.assertContains(step9_diy, 'Download Policy Document (PDF)')
+        self.assertContains(step9_diy, 'Start Another Application')
+        self.assertNotContains(step9_diy, 'Go to Dashboard')
+        self.assertNotContains(step9_diy, 'View Policy Details')
+
+        # 3. Anonymous session-authorized applicant on Step 9 can download Policy PDF directly
+        anon_sess = self.client.session
+        anon_sess['completed_policy_id'] = completed_pol.pk
+        anon_sess.save()
+        anon_pdf = self.client.get(reverse('members:download_policy_document', args=[completed_pol.pk]))
+        self.assertEqual(anon_pdf.status_code, 200)
+        self.assertEqual(anon_pdf['Content-Type'], 'application/pdf')
+
+        # 4. Staff opening Create Policy with ?mode=staff clears DIY session and restores internal portal sidebar
+        staff_mode = staff_client.get(f"{reverse('members:step1_personal')}?mode=staff")
+        self.assertEqual(staff_mode.status_code, 200)
+        self.assertTemplateUsed(staff_mode, 'base.html')
+        self.assertContains(staff_mode, 'aria-label="Dashboard"')
+
 
 @override_settings(ALLOWED_HOSTS=['*'])
 class PdfFontAndOtpSmsTests(TestCase):
