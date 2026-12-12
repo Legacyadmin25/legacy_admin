@@ -17,8 +17,8 @@
   <div class="max-w-xl mx-auto bg-white rounded-lg shadow p-6 mb-8">
     <form method="get" class="space-y-4">
       <label for="q" class="block text-sm font-medium text-gray-700">Search for Member / Policy</label>
-      <input type="text" name="q" id="q" value="{{ query }}" class="w-full px-3 py-2 border rounded shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="Search by SA ID / Passport, Member Name, Phone, Policy No., UW Policy No., or EasyPay No.">
-      <p class="text-xs text-gray-500">Supports encrypted SA ID numbers, names, phones, policy/UW numbers, and EasyPay references.</p>
+      <input type="text" name="q" id="q" value="{{ query }}" class="w-full px-3 py-2 border rounded shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="Search by SA ID / Passport, Date of Birth (YYYY-MM-DD or DD/MM/YYYY), Name, Phone, Policy No., or EasyPay No.">
+      <p class="text-xs text-gray-500">Supports encrypted SA ID numbers, Date of Birth (e.g. 1990-01-01 or 01/01/1990), names, phones, policy/UW numbers, and EasyPay references.</p>
       {% if error_message %}<p class="text-red-600 text-sm">{{ error_message }}</p>{% endif %}
       <button type="submit" class="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700">Search</button>
     </form>
@@ -46,9 +46,10 @@
         <div><span class="font-medium">First Name:</span> {{ member.first_name }}</div>
         <div><span class="font-medium">Last Name:</span> {{ member.last_name }}</div>
         <div><span class="font-medium">ID Number:</span> <span class="font-mono">{{ member.id_number|default:"—" }}</span></div>
+        <div><span class="font-medium">Date of Birth:</span> {{ member.date_of_birth|date:"d M Y"|default:"—" }}</div>
         <div><span class="font-medium">Policy Number:</span> <span class="font-mono">{{ policy.membership_number|default:policy.policy_number|default:policy.unique_policy_number|default:"—" }}</span></div>
         <div><span class="font-medium">Scheme / Plan:</span> {{ policy.scheme.name|default:"—" }} &middot; {{ policy.plan.name|default:"—" }}</div>
-        <div><span class="font-medium">EasyPay Number:</span> <span class="font-mono">{{ policy.easypay_number|default:"—" }}</span></div>
+        <div class="md:col-span-2"><span class="font-medium">EasyPay Number:</span> <span class="font-mono">{{ policy.easypay_number|default:"—" }}</span></div>
       </div>
     </div>
 

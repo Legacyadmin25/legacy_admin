@@ -35,15 +35,37 @@ def _sa_phone_variants(raw):
 
 
 def _parse_search_date(raw):
-    """Parse common date formats into a date object for DOB/start-date lookup."""
-    text = (raw or '').strip()
+    """Parse common South African / ISO / compact date formats into a date object."""
+    text = ' '.join(str(raw or '').replace(',', ' ').split())
     if not text:
         return None
-    for fmt in ('%Y-%m-%d', '%d/%m/%Y', '%d-%m-%Y', '%Y/%m/%d'):
+    max_year = datetime.now().year + 1
+    for fmt in (
+        '%Y-%m-%d',
+        '%d/%m/%Y',
+        '%d-%m-%Y',
+        '%Y/%m/%d',
+        '%d.%m.%Y',
+        '%Y.%m.%d',
+        '%d %b %Y',
+        '%d %B %Y',
+        '%b %d %Y',
+        '%B %d %Y',
+    ):
         try:
-            return datetime.strptime(text, fmt).date()
+            dt = datetime.strptime(text, fmt).date()
+            if 1900 <= dt.year <= max_year:
+                return dt
         except ValueError:
             continue
+    if text.isdigit() and len(text) == 8:
+        for fmt in ('%Y%m%d', '%d%m%Y'):
+            try:
+                dt = datetime.strptime(text, fmt).date()
+                if 1900 <= dt.year <= max_year:
+                    return dt
+            except ValueError:
+                continue
     return None
 
 
@@ -215,7 +237,12 @@ def search_policies(base_qs, q, include_reasons=False):
     if 2 <= len(tokens) <= 4:
         sql_q |= _all_tokens_match_name(tokens, 'member__first_name', 'member__last_name')
     if parsed_date:
-        sql_q |= Q(member__date_of_birth=parsed_date)
+        sql_q |= (
+            Q(member__date_of_birth=parsed_date)
+            | Q(member__spouse_date_of_birth=parsed_date)
+            | Q(dependents__date_of_birth=parsed_date)
+            | Q(beneficiaries__date_of_birth=parsed_date)
+        )
 
     # Spouse details
     sql_q |= (
@@ -288,8 +315,13 @@ def detect_policy_match_reason(pol, q, encrypted_reasons=None):
     if ep and (ql in ep or (len(digits) >= 4 and digits in _digits_only(ep))):
         return 'EasyPay No.'
 
+    parsed_date = _parse_search_date(cleaned)
     member = getattr(pol, 'member', None)
     if member:
+        if parsed_date and member.date_of_birth == parsed_date:
+            return 'Date of Birth'
+        if parsed_date and member.spouse_date_of_birth == parsed_date:
+            return 'Spouse Date of Birth'
         full_name = f"{member.first_name or ''} {member.last_name or ''}".lower()
         if ql in full_name or all(tok in full_name for tok in ql.split()):
             return 'Main Member'
@@ -309,11 +341,15 @@ def detect_policy_match_reason(pol, q, encrypted_reasons=None):
             return 'Spouse Phone'
 
     for dep in pol.dependents.all():
+        if parsed_date and dep.date_of_birth == parsed_date:
+            return f'Dependent Date of Birth ({dep.first_name} {dep.last_name})'.strip()
         dep_full = f"{dep.first_name or ''} {dep.last_name or ''}".lower()
         if dep_full.strip() and (ql in dep_full or all(tok in dep_full for tok in ql.split())):
             return f'Dependent ({dep.first_name} {dep.last_name})'.strip()
 
     for ben in pol.beneficiaries.all():
+        if parsed_date and ben.date_of_birth == parsed_date:
+            return f'Beneficiary Date of Birth ({ben.first_name} {ben.last_name})'.strip()
         ben_full = f"{ben.first_name or ''} {ben.last_name or ''}".lower()
         if ben_full.strip() and (ql in ben_full or all(tok in ben_full for tok in ql.split())):
             return f'Beneficiary ({ben.first_name} {ben.last_name})'.strip()

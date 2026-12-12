@@ -91,7 +91,7 @@ class PaymentFilterForm(forms.Form):
     )
     search = forms.CharField(
         required=False,
-        widget=forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'Search by member name, ID, or reference'})
+        widget=forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'Search by name, ID, DOB, policy or reference'})
     )
 
 class PaymentImportForm(forms.ModelForm):
