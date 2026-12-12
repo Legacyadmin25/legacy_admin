@@ -103,6 +103,7 @@ def generate_policy_document(policy):
             pdf_file,
             stylesheets=stylesheets,
             font_config=font_config,
+            full_fonts=True,
         )
         pdf_bytes = pdf_file.getvalue()
         if not pdf_has_embedded_fonts(pdf_bytes):

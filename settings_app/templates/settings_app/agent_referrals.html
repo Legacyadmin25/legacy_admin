@@ -1,0 +1,134 @@
+{% extends "base.html" %}
+{% block title %}Agent Referrals &amp; Commissions{% endblock %}
+
+{% block content %}
+<div class="max-w-7xl mx-auto px-4 py-6 space-y-6 text-gray-900">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <h1 class="text-2xl font-bold text-gray-900">
+        Agent Referrals &amp; Commissions
+        {% if selected_agent %} — {{ selected_agent.full_name }} {{ selected_agent.surname }}{% endif %}
+      </h1>
+      <p class="text-sm text-gray-500">Track referred clients, active policies, commission rules (% or R), and monthly payable / collected commissions.</p>
+    </div>
+    <div class="flex flex-wrap gap-2">
+      <a href="?agent={{ filter_agent_id }}&scheme={{ filter_scheme_id }}&export=csv"
+         class="inline-flex items-center rounded-md bg-emerald-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-emerald-700">
+        <i class="fa-solid fa-file-csv mr-1.5"></i> Export CSV
+      </a>
+      <a href="{% url 'settings:agent' %}"
+         class="inline-flex items-center rounded-md border border-gray-300 bg-white px-3.5 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">
+        &larr; Back to Agent Setup
+      </a>
+    </div>
+  </div>
+
+  <!-- Filters -->
+  <form method="get" action="{% url 'settings:agent_referrals' %}" class="rounded-lg border border-gray-200 bg-white p-4 flex flex-wrap items-end gap-4">
+    <div class="min-w-[220px]">
+      <label class="block text-xs font-semibold text-gray-700 mb-1">Agent</label>
+      <select name="agent" class="rounded-md border border-gray-300 px-3 py-2 text-sm">
+        <option value="">All Accessible Agents</option>
+        {% for ag in agents %}
+          <option value="{{ ag.pk }}" {% if filter_agent_id == ag.pk|stringformat:'s' %}selected{% endif %}>
+            {{ ag.full_name }} {{ ag.surname }}{% if ag.scheme %} ({{ ag.scheme.name }}){% endif %}
+          </option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="min-w-[220px]">
+      <label class="block text-xs font-semibold text-gray-700 mb-1">Scheme</label>
+      <select name="scheme" class="rounded-md border border-gray-300 px-3 py-2 text-sm">
+        <option value="">All Accessible Schemes</option>
+        {% for s in schemes %}
+          <option value="{{ s.pk }}" {% if filter_scheme_id == s.pk|stringformat:'s' %}selected{% endif %}>{{ s.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="flex gap-2">
+      <button type="submit" class="rounded-md bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700">Apply Filter</button>
+      <a href="{% url 'settings:agent_referrals' %}" class="rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">Reset</a>
+    </div>
+  </form>
+
+  <!-- Summary KPIs -->
+  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+    <div class="rounded-lg border border-gray-200 bg-white p-4">
+      <div class="text-xs font-semibold uppercase tracking-wide text-gray-500">Referred Policies</div>
+      <div class="mt-1 text-2xl font-bold text-gray-900">{{ total_referrals }}</div>
+    </div>
+    <div class="rounded-lg border border-gray-200 bg-white p-4">
+      <div class="text-xs font-semibold uppercase tracking-wide text-gray-500">Active Retail Premium</div>
+      <div class="mt-1 text-2xl font-bold text-gray-900">R{{ total_retail_premium|floatformat:2 }}</div>
+    </div>
+    <div class="rounded-lg border border-gray-200 bg-white p-4">
+      <div class="text-xs font-semibold uppercase tracking-wide text-gray-500">Est. Monthly Commission Payable</div>
+      <div class="mt-1 text-2xl font-bold text-emerald-700">R{{ total_est_commission|floatformat:2 }}</div>
+    </div>
+    <div class="rounded-lg border border-gray-200 bg-white p-4">
+      <div class="text-xs font-semibold uppercase tracking-wide text-gray-500">Collected Commission Paid</div>
+      <div class="mt-1 text-2xl font-bold text-indigo-700">R{{ total_collected_commission|floatformat:2 }}</div>
+    </div>
+  </div>
+
+  <!-- Referrals Table -->
+  <div class="rounded-lg border border-gray-200 bg-white overflow-x-auto">
+    <table class="min-w-full divide-y divide-gray-200 text-sm">
+      <thead class="bg-gray-50 text-xs uppercase text-gray-600">
+        <tr>
+          <th class="px-4 py-3 text-left">Agent</th>
+          <th class="px-4 py-3 text-left">Client</th>
+          <th class="px-4 py-3 text-left">Policy No.</th>
+          <th class="px-4 py-3 text-left">Scheme / Plan</th>
+          <th class="px-4 py-3 text-left">Status</th>
+          <th class="px-4 py-3 text-right">Retail Premium</th>
+          <th class="px-4 py-3 text-left">Commission Rule</th>
+          <th class="px-4 py-3 text-right">Est. Monthly Comm.</th>
+          <th class="px-4 py-3 text-right">Collected Comm.</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-gray-100">
+        {% for row in referral_rows %}
+        <tr class="hover:bg-gray-50">
+          <td class="px-4 py-3">
+            <div class="font-semibold text-gray-900">{{ row.agent.full_name }} {{ row.agent.surname }}</div>
+            {% if row.agent.email %}<div class="text-xs text-gray-500">{{ row.agent.email }}</div>{% endif %}
+          </td>
+          <td class="px-4 py-3">
+            <a href="{% url 'members:policy_detail' row.policy.pk %}" class="font-medium text-blue-600 hover:underline">
+              {{ row.member.full_name|default:"—" }}
+            </a>
+          </td>
+          <td class="px-4 py-3 font-mono text-xs text-gray-700">
+            {{ row.policy.membership_number|default:row.policy.policy_number }}
+          </td>
+          <td class="px-4 py-3 text-xs">
+            <div class="font-medium text-gray-900">{{ row.plan.name|default:"—" }}</div>
+            <div class="text-gray-500">{{ row.scheme.name|default:"—" }}</div>
+          </td>
+          <td class="px-4 py-3 text-xs">
+            <span class="inline-flex items-center rounded-full px-2 py-0.5 font-semibold
+              {% if row.policy.status == 'active' %}bg-emerald-100 text-emerald-800
+              {% elif row.policy.status == 'waiting' %}bg-sky-100 text-sky-800
+              {% elif row.policy.status == 'cancelled' or row.policy.status == 'lapsed' %}bg-rose-100 text-rose-800
+              {% else %}bg-amber-100 text-amber-800{% endif %}">
+              {{ row.policy.get_status_display }}
+            </span>
+          </td>
+          <td class="px-4 py-3 text-right font-mono">R{{ row.retail_premium|floatformat:2 }}</td>
+          <td class="px-4 py-3 text-xs text-indigo-700 font-medium">{{ row.commission_rule }}</td>
+          <td class="px-4 py-3 text-right font-mono font-semibold text-emerald-700">R{{ row.estimated_commission|floatformat:2 }}</td>
+          <td class="px-4 py-3 text-right font-mono font-semibold text-indigo-700">R{{ row.collected_commission|floatformat:2 }}</td>
+        </tr>
+        {% empty %}
+        <tr>
+          <td colspan="9" class="px-4 py-8 text-center text-sm text-gray-500">
+            No referred policies matched the selected filters yet.
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

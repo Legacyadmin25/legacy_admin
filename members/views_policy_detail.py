@@ -14,15 +14,18 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
-from config.permissions import filter_by_user_scope, is_read_only_user, user_has_role
+from config.permissions import filter_by_user_scope, get_user_accessible_schemes, is_read_only_user, user_has_role
 from members.communications.models import EmailLog, SMSLog, WhatsAppLog
 from members.communications.sms_sender import normalize_phone_number, send_bulksms
 from members.services_policy_pricing import (
     calculate_age,
+    get_remaining_allowances,
     recalculate_policy_pricing,
     resolve_dependent_tier,
 )
-from payments.models import Payment
+from payments.models import Payment, calculate_agent_commission
+from schemes.models import Plan, Scheme
+from settings_app.models import Agent
 from sms_templates.models import SMSTemplate
 
 from .forms import (
@@ -34,6 +37,7 @@ from .forms import (
     PaymentOptionsEditForm,
     PersonalDetailsEditForm,
     PolicyEditForm,
+    SpouseEditForm,
 )
 from .models import Beneficiary, Dependent, Policy, PolicyNote
 
@@ -72,6 +76,61 @@ def _render_sms_template_text(template_text, policy):
     for token, val in replacements.items():
         rendered = rendered.replace(token, str(val))
     return rendered
+
+
+def _log_policy_amendment(policy, user, request, field, old_value, new_value, note_text, reason=''):
+    """Record an insurer-visible policy amendment in both PolicyNote and AuditLog."""
+    if note_text:
+        PolicyNote.objects.create(
+            policy=policy,
+            created_by=user,
+            content=note_text,
+            category='underwriting',
+            priority='medium',
+            tags='insurer-amendment,policy-update',
+        )
+    try:
+        from audit.models import AuditLog
+        AuditLog.log_update(
+            policy,
+            user=user,
+            request=request,
+            changes={
+                'field': field,
+                'old_value': str(old_value or ''),
+                'new_value': str(new_value or ''),
+                'reason': str(reason or ''),
+            },
+        )
+    except Exception:
+        pass
+
+
+def _scope_policy_edit_form(form, policy, user):
+    """Scope scheme, plan, and referring agent dropdowns cleanly while preserving current values."""
+    accessible_schemes = (
+        Scheme.objects.all()
+        if (user.is_superuser or user_has_role(user, 'Administrator'))
+        else get_user_accessible_schemes(user)
+    )
+    if policy.scheme_id:
+        accessible_schemes = Scheme.objects.filter(
+            Q(pk__in=accessible_schemes.values_list('pk', flat=True)) | Q(pk=policy.scheme_id)
+        )
+    form.fields['scheme'].queryset = accessible_schemes.order_by('name')
+
+    if policy.scheme_id:
+        plan_q = Q(scheme_id=policy.scheme_id, is_active=True)
+        agent_q = Q(scheme_id=policy.scheme_id)
+    else:
+        plan_q = Q(scheme__in=accessible_schemes, is_active=True)
+        agent_q = Q(scheme__in=accessible_schemes)
+    if policy.plan_id:
+        plan_q |= Q(pk=policy.plan_id)
+    if policy.underwritten_by_id:
+        agent_q |= Q(pk=policy.underwritten_by_id)
+    form.fields['plan'].queryset = Plan.objects.filter(plan_q).distinct().order_by('name')
+    form.fields['underwritten_by'].queryset = Agent.objects.filter(agent_q).distinct().order_by('full_name', 'surname')
 
 
 def _collect_policy_comms_logs(policy):
@@ -157,11 +216,13 @@ def policy_detail(request, policy_id):
     personal_form = PersonalDetailsEditForm(instance=policy.member, prefix='personal')
     address_form = AddressEditForm(instance=policy.member, prefix='address')
     policy_form = PolicyEditForm(instance=policy, prefix='policy')
+    _scope_policy_edit_form(policy_form, policy, request.user)
     payment_form = PaymentOptionsEditForm(instance=policy, prefix='payment')
     communication_form = CommunicationForm(prefix='comm')
     notes_form = NotesForm(prefix='notes')
     dep_form = DependentForm(prefix='dep')
     dep_form.fields['relationship'].required = True
+    spouse_form = SpouseEditForm(instance=policy.member, prefix='spouse')
     ben_form = BeneficiaryForm(prefix='ben', policy=policy)
 
     editing_dependent = None
@@ -202,8 +263,75 @@ def policy_detail(request, policy_id):
                 return redirect(f"{reverse('members:policy_detail', args=[policy.id])}?tab=address")
             active_tab = 'address'
 
+        elif 'save_spouse' in request.POST:
+            had_spouse = bool((policy.member.spouse_first_name or '').strip())
+            old_spouse_name = f"{policy.member.spouse_first_name} {policy.member.spouse_last_name}".strip()
+            old_premium = policy.premium_amount or 0
+            spouse_form = SpouseEditForm(request.POST, instance=policy.member, prefix='spouse')
+            if spouse_form.is_valid():
+                member_obj = spouse_form.save()
+                pricing = recalculate_policy_pricing(policy, save=True)
+                new_spouse_name = f"{member_obj.spouse_first_name} {member_obj.spouse_last_name}".strip()
+                new_label = f"{new_spouse_name} ({member_obj.spouse_id_number or member_obj.spouse_passport_number or 'No ID'})"
+                _log_policy_amendment(
+                    policy,
+                    request.user,
+                    request,
+                    field='spouse_updated' if had_spouse else 'spouse_added',
+                    old_value=old_spouse_name if had_spouse else 'None',
+                    new_value=new_label,
+                    note_text=(
+                        f"Spouse {'updated' if had_spouse else 'added'}: {new_label}. "
+                        f"Monthly premium adjusted from R{old_premium:.2f} to R{pricing['total_premium']:.2f}."
+                    ),
+                    reason=(request.POST.get('spouse_reason') or 'Spouse amendment for insurer').strip(),
+                )
+                messages.success(
+                    request,
+                    f"Spouse {new_spouse_name} {'updated' if had_spouse else 'added'} (Monthly premium: R{pricing['total_premium']:.2f}).",
+                )
+                return redirect(f"{reverse('members:policy_detail', args=[policy.id])}?tab=dependents")
+            active_tab = 'dependents'
+
+        elif 'remove_spouse' in request.POST:
+            old_spouse_name = f"{policy.member.spouse_first_name} {policy.member.spouse_last_name}".strip()
+            if old_spouse_name:
+                old_premium = policy.premium_amount or 0
+                member_obj = policy.member
+                member_obj.spouse_first_name = ''
+                member_obj.spouse_last_name = ''
+                member_obj.spouse_id_number = None
+                member_obj.spouse_passport_number = None
+                member_obj.spouse_date_of_birth = None
+                member_obj.spouse_gender = ''
+                member_obj.spouse_phone_number = ''
+                member_obj.spouse_email = ''
+                member_obj.save()
+                pricing = recalculate_policy_pricing(policy, save=True)
+                _log_policy_amendment(
+                    policy,
+                    request.user,
+                    request,
+                    field='spouse_removed',
+                    old_value=old_spouse_name,
+                    new_value='Removed',
+                    note_text=(
+                        f"Spouse removed from policy: {old_spouse_name}. "
+                        f"Monthly premium adjusted from R{old_premium:.2f} to R{pricing['total_premium']:.2f}."
+                    ),
+                    reason='Spouse removed from policy',
+                )
+                messages.success(request, f"Spouse {old_spouse_name} removed.")
+            return redirect(f"{reverse('members:policy_detail', args=[policy.id])}?tab=dependents")
+
         elif 'save_dependent' in request.POST or 'update_dependent' in request.POST:
             is_update = 'update_dependent' in request.POST and editing_dependent is not None
+            old_dep_summary = (
+                f"{editing_dependent.first_name} {editing_dependent.last_name} ({editing_dependent.relationship})"
+                if is_update
+                else 'None'
+            )
+            old_premium = policy.premium_amount or 0
             form_obj = DependentForm(
                 request.POST,
                 instance=editing_dependent if is_update else None,
@@ -221,7 +349,21 @@ def policy_detail(request, policy_id):
                 dep.cover_amount = tier_info['cover_amount']
                 dep.premium_amount = tier_info['premium_amount']
                 dep.save()
-                recalculate_policy_pricing(policy, save=True)
+                pricing = recalculate_policy_pricing(policy, save=True)
+                new_dep_summary = f"{dep.first_name} {dep.last_name} ({dep.relationship}, +R{dep.premium_amount:.2f}/mo)"
+                _log_policy_amendment(
+                    policy,
+                    request.user,
+                    request,
+                    field='dependent_updated' if is_update else 'dependent_added',
+                    old_value=old_dep_summary,
+                    new_value=new_dep_summary,
+                    note_text=(
+                        f"Dependent {'updated' if is_update else 'added'}: {new_dep_summary}. "
+                        f"Monthly premium adjusted from R{old_premium:.2f} to R{pricing['total_premium']:.2f}."
+                    ),
+                    reason='Life amendment for insurer schedule',
+                )
                 messages.success(
                     request,
                     f"Dependent {dep.first_name} {dep.last_name} {'updated' if is_update else 'added'}.",
@@ -236,8 +378,23 @@ def policy_detail(request, policy_id):
         elif 'delete_dep_id' in request.POST:
             dep_to_del = get_object_or_404(Dependent, pk=request.POST.get('delete_dep_id'), policy=policy)
             dep_name = f"{dep_to_del.first_name} {dep_to_del.last_name}".strip()
+            dep_rel = dep_to_del.relationship
+            old_premium = policy.premium_amount or 0
             dep_to_del.delete()
-            recalculate_policy_pricing(policy, save=True)
+            pricing = recalculate_policy_pricing(policy, save=True)
+            _log_policy_amendment(
+                policy,
+                request.user,
+                request,
+                field='dependent_removed',
+                old_value=f"{dep_name} ({dep_rel})",
+                new_value='Removed',
+                note_text=(
+                    f"Dependent removed from policy: {dep_name} ({dep_rel}). "
+                    f"Monthly premium adjusted from R{old_premium:.2f} to R{pricing['total_premium']:.2f}."
+                ),
+                reason='Dependent removed from policy',
+            )
             messages.success(request, f"Dependent {dep_name} removed.")
             return redirect(f"{reverse('members:policy_detail', args=[policy.id])}?tab=dependents")
 
@@ -275,56 +432,85 @@ def policy_detail(request, policy_id):
             old_uw_num = policy.underwriter_policy_number
             old_status = policy.status
             old_plan_id = policy.plan_id
+            old_plan_name = policy.plan.name if policy.plan else 'None'
+            old_premium = policy.premium_amount or 0
+            old_agent_id = policy.underwritten_by_id
+            amendment_reason = (request.POST.get('amendment_reason') or '').strip()
+
             policy_form = PolicyEditForm(request.POST, instance=policy, prefix='policy')
+            _scope_policy_edit_form(policy_form, policy, request.user)
             if policy_form.is_valid():
                 updated = policy_form.save(commit=False)
-                if updated.plan_id and updated.plan_id != old_plan_id:
-                    updated.cover_amount = updated.plan.main_cover or updated.cover_amount
-                    updated.premium_amount = updated.plan.premium or updated.premium_amount
+                plan_changed = bool(updated.plan_id and updated.plan_id != old_plan_id)
                 updated.save()
 
-                change_notes = []
-                if updated.underwriter_policy_number != old_uw_num:
-                    change_notes.append(
-                        f"Underwriter Policy No changed from '{old_uw_num or '—'}' to '{updated.underwriter_policy_number or '—'}'."
+                if plan_changed:
+                    for dep in updated.dependents.all():
+                        tier_info = resolve_dependent_tier(
+                            updated.plan,
+                            dep.relationship,
+                            calculate_age(dep.date_of_birth),
+                        )
+                        dep.cover_amount = tier_info['cover_amount']
+                        dep.premium_amount = tier_info['premium_amount']
+                        dep.save(update_fields=['cover_amount', 'premium_amount'])
+                    recalculate_policy_pricing(updated, save=True)
+                    _log_policy_amendment(
+                        updated,
+                        request.user,
+                        request,
+                        field='plan_upgrade',
+                        old_value=f"{old_plan_name} (R{old_premium:.2f})",
+                        new_value=f"{updated.plan.name} (R{updated.premium_amount:.2f})",
+                        note_text=(
+                            f"Plan amended from '{old_plan_name}' (R{old_premium:.2f}) to "
+                            f"'{updated.plan.name}' (R{updated.premium_amount:.2f})."
+                            + (f" Reason: {amendment_reason}" if amendment_reason else '')
+                        ),
+                        reason=amendment_reason or 'Plan upgraded/amended on Policy Detail',
                     )
+
+                if updated.underwriter_policy_number != old_uw_num:
+                    _log_policy_amendment(
+                        updated,
+                        request.user,
+                        request,
+                        field='underwriter_policy_number',
+                        old_value=old_uw_num or '',
+                        new_value=updated.underwriter_policy_number or '',
+                        note_text=(
+                            f"Underwriter Policy No changed from '{old_uw_num or '—'}' to "
+                            f"'{updated.underwriter_policy_number or '—'}'."
+                        ),
+                        reason=amendment_reason,
+                    )
+
                 if updated.status != old_status:
-                    change_notes.append(f"Policy status changed from '{old_status}' to '{updated.status}'.")
-                if change_notes:
+                    _log_policy_amendment(
+                        updated,
+                        request.user,
+                        request,
+                        field='status',
+                        old_value=old_status,
+                        new_value=updated.status,
+                        note_text=f"Policy status changed from '{old_status}' to '{updated.status}'.",
+                        reason=amendment_reason,
+                    )
+
+                if updated.underwritten_by_id != old_agent_id:
+                    new_ag_name = (
+                        f"{updated.underwritten_by.full_name} {updated.underwritten_by.surname}".strip()
+                        if updated.underwritten_by
+                        else 'Direct / None'
+                    )
                     PolicyNote.objects.create(
                         policy=updated,
                         created_by=request.user,
-                        content='\n'.join(change_notes),
-                        category='underwriting' if updated.underwriter_policy_number != old_uw_num else 'servicing',
-                        priority='medium',
-                        tags='policy-update',
+                        content=f"Referring agent updated to '{new_ag_name}'.",
+                        category='servicing',
+                        priority='low',
+                        tags='agent-update',
                     )
-                    try:
-                        from audit.models import AuditLog
-                        if updated.underwriter_policy_number != old_uw_num:
-                            AuditLog.log_update(
-                                updated,
-                                user=request.user,
-                                request=request,
-                                changes={
-                                    'field': 'underwriter_policy_number',
-                                    'old_value': old_uw_num or '',
-                                    'new_value': updated.underwriter_policy_number or '',
-                                },
-                            )
-                        if updated.status != old_status:
-                            AuditLog.log_update(
-                                updated,
-                                user=request.user,
-                                request=request,
-                                changes={
-                                    'field': 'status',
-                                    'old_value': old_status,
-                                    'new_value': updated.status,
-                                },
-                            )
-                    except Exception:
-                        pass
 
                 messages.success(request, 'Policy details updated successfully.')
                 return redirect(f"{reverse('members:policy_detail', args=[policy.id])}?tab=policy")
@@ -366,6 +552,20 @@ def policy_detail(request, policy_id):
         request.user, 'Administrator', 'Branch Owner', 'Scheme Manager', 'Internal Admin'
     )
 
+    referring_agent = policy.underwritten_by
+    referring_agent_commission = calculate_agent_commission(policy)
+    if referring_agent:
+        if referring_agent.commission_rand_value is not None:
+            referring_agent_rule = f"R{referring_agent.commission_rand_value:.2f} fixed / policy"
+        elif referring_agent.commission_percentage is not None:
+            referring_agent_rule = f"{referring_agent.commission_percentage:g}% of retail premium"
+        elif policy.plan and policy.plan.agent_commission:
+            referring_agent_rule = f"R{policy.plan.agent_commission:.2f} (Plan default)"
+        else:
+            referring_agent_rule = "R0.00"
+    else:
+        referring_agent_rule = "—"
+
     context = {
         'policy': policy,
         'member': policy.member,
@@ -378,11 +578,15 @@ def policy_detail(request, policy_id):
         'notes_form': notes_form,
         'note_form': notes_form,
         'dep_form': dep_form,
+        'spouse_form': spouse_form,
         'ben_form': ben_form,
         'editing_dependent': editing_dependent,
         'edit_dep_form': edit_dep_form,
         'editing_beneficiary': editing_beneficiary,
         'edit_ben_form': edit_ben_form,
+        'plan_allowances': get_remaining_allowances(policy),
+        'referring_agent_commission': referring_agent_commission,
+        'referring_agent_rule': referring_agent_rule,
         'total_beneficiary_share': total_beneficiary_share,
         'default_from_email': getattr(settings, 'DEFAULT_FROM_EMAIL', 'noreply@legacyadmin.co.za'),
         'notes': notes,

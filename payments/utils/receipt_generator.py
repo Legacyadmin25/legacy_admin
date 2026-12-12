@@ -67,6 +67,7 @@ def generate_payment_receipt_pdf(payment, receipt_number=''):
             CSS(string=font_css, font_config=font_config),
         ],
         font_config=font_config,
+        full_fonts=True,
     )
     pdf_buffer.seek(0)
 

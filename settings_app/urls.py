@@ -63,6 +63,8 @@ urlpatterns = [
     path('agent/diy-link/', views.AgentDIYLinkView.as_view(), name='agent_diy_link'),
 
     # Bulk and Token Actions
+    path('agents/referrals/', views.agent_referrals_report, name='agent_referrals'),
+    path('agents/<int:pk>/referrals/', views.agent_referrals_report, name='agent_referrals_detail'),
     path('agents/bulk-actions/', bulk_agent_actions, name='bulk_agent_actions'),
     path('agents/<int:agent_id>/regenerate-token/', regenerate_diy_token, name='agent_regenerate_token'),
     path('agents/export/', views.export_agents_csv, name='agent_export_csv'),

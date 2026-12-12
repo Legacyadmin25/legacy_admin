@@ -583,13 +583,70 @@ class AddressEditForm(forms.ModelForm):
         ]
 
 
+class SpouseEditForm(forms.ModelForm):
+    """Inline add/edit form for a spouse on Policy Detail."""
+
+    spouse_date_of_birth = forms.DateField(
+        required=False,
+        widget=forms.DateInput(format='%Y-%m-%d', attrs={'type': 'date', 'max': date.today().isoformat()}),
+        input_formats=['%Y-%m-%d'],
+        label="Spouse's Date of Birth",
+    )
+
+    class Meta:
+        model = Member
+        fields = [
+            'spouse_first_name',
+            'spouse_last_name',
+            'spouse_id_number',
+            'spouse_passport_number',
+            'spouse_date_of_birth',
+            'spouse_gender',
+            'spouse_phone_number',
+            'spouse_email',
+        ]
+        widgets = {
+            'spouse_id_number': forms.TextInput(attrs={'maxlength': '13', 'placeholder': '13-digit SA ID number'}),
+            'spouse_passport_number': forms.TextInput(attrs={'placeholder': 'Optional passport number'}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['spouse_first_name'].required = True
+        self.fields['spouse_last_name'].required = True
+        for f in ('spouse_id_number', 'spouse_passport_number', 'spouse_date_of_birth', 'spouse_gender', 'spouse_phone_number', 'spouse_email'):
+            self.fields[f].required = False
+
+    def clean(self):
+        cleaned = super().clean()
+        idn = (cleaned.get('spouse_id_number') or '').strip()
+        passport = (cleaned.get('spouse_passport_number') or '').strip()
+        cleaned['spouse_id_number'] = idn or None
+        cleaned['spouse_passport_number'] = passport
+
+        if idn:
+            if not idn.isdigit() or len(idn) != 13 or not luhn_check(idn):
+                self.add_error('spouse_id_number', _('Invalid South African ID number for spouse.'))
+                return cleaned
+            valid, id_dob, id_gender = validate_id_number(idn)
+            if not valid:
+                self.add_error('spouse_id_number', _('Invalid South African ID number for spouse.'))
+                return cleaned
+            if not cleaned.get('spouse_date_of_birth') and id_dob:
+                cleaned['spouse_date_of_birth'] = id_dob
+            if not cleaned.get('spouse_gender') and id_gender:
+                cleaned['spouse_gender'] = id_gender
+
+        return cleaned
+
+
 class PolicyEditForm(forms.ModelForm):
     class Meta:
         model = Policy
         fields = [
             'scheme', 'plan',
             'membership_number', 'uw_membership_number', 'underwriter_policy_number',
-            'member_branch',
+            'member_branch', 'underwritten_by',
             'start_date', 'inception_date', 'cover_date',
             'status', 'servicing_notes',
         ]
@@ -602,6 +659,12 @@ class PolicyEditForm(forms.ModelForm):
             ),
             'servicing_notes': forms.Textarea(attrs={'rows': 3}),
         }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['underwritten_by'].required = False
+        self.fields['underwritten_by'].label = 'Referring Agent'
+        self.fields['underwritten_by'].empty_label = '— None / Direct —'
 
 
 class PaymentOptionsEditForm(PaymentOptionsForm):

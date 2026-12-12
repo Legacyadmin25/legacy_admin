@@ -29,12 +29,12 @@
           <th class="px-3 py-3 text-left">Source</th>
           <th class="px-3 py-3 text-left">Scheme</th>
           <th class="px-3 py-3 text-left">Policy No.</th>
-          <th class="px-3 py-3 text-left">Membership No.</th>
+          <th class="px-3 py-3 text-left">UW Policy No.</th>
           <th class="px-3 py-3 text-left">Client</th>
-          <th class="px-3 py-3 text-left">Entity</th>
-          <th class="px-3 py-3 text-left">Field</th>
+          <th class="px-3 py-3 text-left">Amendment</th>
           <th class="px-3 py-3 text-left">Old Value</th>
           <th class="px-3 py-3 text-left">New Value</th>
+          <th class="px-3 py-3 text-left">Reason / Notes</th>
           <th class="px-3 py-3 text-left">Changed By</th>
           <th class="px-3 py-3 text-left">Reference</th>
         </tr>
@@ -45,13 +45,13 @@
             <td class="px-3 py-3">{{ entry.date }}</td>
             <td class="px-3 py-3">{{ entry.source }}</td>
             <td class="px-3 py-3">{{ entry.scheme }}</td>
-            <td class="px-3 py-3">{{ entry.policy_number }}</td>
-            <td class="px-3 py-3">{{ entry.membership_number }}</td>
+            <td class="px-3 py-3 font-mono text-xs">{{ entry.membership_number|default:entry.policy_number }}</td>
+            <td class="px-3 py-3 font-mono text-xs text-indigo-700">{{ entry.uw_policy_number|default:"—" }}</td>
             <td class="px-3 py-3">{{ entry.client }}</td>
-            <td class="px-3 py-3">{{ entry.entity }}</td>
-            <td class="px-3 py-3">{{ entry.field }}</td>
+            <td class="px-3 py-3 font-semibold">{{ entry.field }}</td>
             <td class="px-3 py-3">{{ entry.old_value }}</td>
             <td class="px-3 py-3">{{ entry.new_value }}</td>
+            <td class="px-3 py-3 text-xs text-gray-600">{{ entry.notes|default:"—" }}</td>
             <td class="px-3 py-3">{{ entry.changed_by }}</td>
             <td class="px-3 py-3">{{ entry.reference }}</td>
           </tr>

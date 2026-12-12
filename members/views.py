@@ -1070,11 +1070,11 @@ def policy_summary(request, member_id):
 
 # ─── Policy Document Download ───────────────────────────────────────
 
-def download_policy_document(request, pk):
+def download_policy_document(request, pk, force_regenerate=False):
     """
     Download the policy document PDF.
     Accessible to authenticated staff/scheme users and session-authorized applicants.
-    Automatically regenerates stale or fontless blank PDFs.
+    Automatically regenerates stale or fontless blank PDFs, or when force_regenerate=True.
     """
     from utils.pdf_fonts import pdf_has_embedded_fonts
 
@@ -1101,7 +1101,7 @@ def download_policy_document(request, pk):
             return redirect('dashboard:index')
         return redirect('members:step1_personal')
 
-    needs_regen = request.GET.get('regenerate') == '1' or not policy.document
+    needs_regen = bool(force_regenerate) or request.GET.get('regenerate') == '1' or not policy.document
     if policy.document and not needs_regen:
         try:
             policy.document.open('rb')
@@ -1367,7 +1367,7 @@ def policy_edit(request, id):
 
 @login_required
 def download_policy_certificate(request, policy_id):
-    """Stream the real generated Policy Certificate PDF for a scoped policy."""
+    """Stream a freshly generated Policy Certificate PDF for a scoped policy."""
     from django.core.exceptions import PermissionDenied
     from members.views_policy_detail import _get_scoped_policy_or_none
 
@@ -1375,4 +1375,4 @@ def download_policy_certificate(request, policy_id):
     if policy is None:
         raise PermissionDenied('You do not have permission to access this policy certificate.')
 
-    return download_policy_document(request, pk=policy.pk)
+    return download_policy_document(request, pk=policy.pk, force_regenerate=True)

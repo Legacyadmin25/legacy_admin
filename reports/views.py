@@ -23,7 +23,8 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from django.contrib.contenttypes.models import ContentType
 from django.utils.html import escape
-from weasyprint import HTML
+from weasyprint import CSS, HTML
+from utils.pdf_fonts import get_weasyprint_font_config_and_css
 
 from config.permissions import (
     can_view_all_members_report,
@@ -167,7 +168,12 @@ def pdf_response(title, headers, rows, filename):
             </body>
         </html>
         """
-        pdf_bytes = HTML(string=html).write_pdf()
+        font_config, font_css = get_weasyprint_font_config_and_css()
+        pdf_bytes = HTML(string=html, base_url=str(settings.BASE_DIR)).write_pdf(
+            stylesheets=[CSS(string=font_css, font_config=font_config)],
+            font_config=font_config,
+            full_fonts=True,
+        )
         response = HttpResponse(pdf_bytes, content_type='application/pdf')
         response['Content-Disposition'] = f'attachment; filename="{filename}"'
         return response
@@ -854,17 +860,30 @@ def build_payment_allocation_dataset(allocations, cover_month, report_version):
 
 def build_amendments_dataset(entries):
     headers = [
-        'Date', 'Source', 'Scheme', 'Policy Number', 'Membership Number', 'Client', 'Entity',
-        'Field', 'Old Value', 'New Value', 'Changed By', 'Reference', 'Notes'
+        'Date', 'Source', 'Scheme', 'Policy Number', 'UW Policy No.', 'Membership Number', 'Client', 'Entity',
+        'Amendment', 'Old Value', 'New Value', 'Changed By', 'Reference', 'Reason / Notes'
     ]
     rows = [
         [
-            entry['date'], entry['source'], entry['scheme'], entry['policy_number'], entry['membership_number'],
-            entry['client'], entry['entity'], entry['field'], entry['old_value'], entry['new_value'],
-            entry['changed_by'], entry['reference'], entry['notes']
+            entry['date'], entry['source'], entry['scheme'], entry['policy_number'], entry.get('uw_policy_number', ''),
+            entry['membership_number'], entry['client'], entry['entity'], entry['field'], entry['old_value'],
+            entry['new_value'], entry['changed_by'], entry['reference'], entry['notes']
         ] for entry in entries
     ]
     return 'Amendments Report', headers, rows
+
+
+AMENDMENT_FIELD_LABELS = {
+    'plan_upgrade': 'Plan Upgraded / Amended',
+    'spouse_added': 'Spouse Added',
+    'spouse_updated': 'Spouse Updated',
+    'spouse_removed': 'Spouse Removed',
+    'dependent_added': 'Dependent Added',
+    'dependent_updated': 'Dependent Updated',
+    'dependent_removed': 'Dependent Removed',
+    'underwriter_policy_number': 'Underwriter Policy No.',
+    'status': 'Policy Status',
+}
 
 
 def collect_amendment_entries(filter_scheme='', filter_branch='', start_date='', end_date='', source='', search_term=''):
@@ -903,10 +922,11 @@ def collect_amendment_entries(filter_scheme='', filter_branch='', start_date='',
                 'source': 'Import Amendment',
                 'scheme': policy.scheme.name if policy and policy.scheme else '',
                 'policy_number': policy.policy_number if policy else '',
+                'uw_policy_number': policy.underwriter_policy_number if policy else '',
                 'membership_number': log.membership_number,
                 'client': client_name,
                 'entity': 'Policy',
-                'field': field_name,
+                'field': AMENDMENT_FIELD_LABELS.get(field_name, field_name),
                 'old_value': old_value,
                 'new_value': new_value,
                 'changed_by': log.import_batch.uploaded_by.username if log.import_batch.uploaded_by else 'system',
@@ -948,15 +968,17 @@ def collect_amendment_entries(filter_scheme='', filter_branch='', start_date='',
             ]).lower()
             if search_term.lower() not in haystack:
                 continue
+        raw_field = data.get('field', 'Record updated')
         entries.append({
             'date': log.timestamp.strftime('%Y-%m-%d %H:%M'),
             'source': 'Audit Update',
             'scheme': policy.scheme.name if policy and policy.scheme else '',
             'policy_number': policy.policy_number if policy else '',
+            'uw_policy_number': policy.underwriter_policy_number if policy else '',
             'membership_number': policy.membership_number if policy else '',
             'client': client_name,
             'entity': log.content_type.model.title(),
-            'field': data.get('field', 'Record updated'),
+            'field': AMENDMENT_FIELD_LABELS.get(raw_field, raw_field),
             'old_value': data.get('old_value', ''),
             'new_value': data.get('new_value', ''),
             'changed_by': log.username,

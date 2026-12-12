@@ -413,6 +413,11 @@
                 <i class="fa-solid fa-user-cog mr-2"></i> Agent Setup
               </a>
             </li>
+            <li>
+              <a href="{% url 'settings:agent_referrals' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Agent Referrals & Commissions">
+                <i class="fa-solid fa-hand-holding-usd mr-2"></i> Agent Referrals
+              </a>
+            </li>
             {% endif %}
             {% if can_manage_users %}
             <li>

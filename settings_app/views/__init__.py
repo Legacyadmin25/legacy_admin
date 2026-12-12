@@ -33,6 +33,7 @@ from . import test_scheme
 from .agents import (
     AgentListView,
     agent_setup,
+    agent_referrals_report,
     AgentDeleteView,
     export_agents_csv,
 )

@@ -18,7 +18,7 @@ from audit.models import AuditLog
 from branches.models import Bank, Branch
 from members.communications.models import EmailLog, SMSLog, WhatsAppLog
 from members.models import Beneficiary, Dependent, Member, Policy, PolicyNote
-from settings_app.models import PlanMemberTier
+from settings_app.models import Agent, PlanMemberTier
 from utils.pdf_fonts import pdf_has_embedded_fonts
 from members.models_public_enrollment import EnrollmentLink, PublicApplication
 from members.utils_public_enrollment import convert_application_to_policy
@@ -634,3 +634,175 @@ class Stage2PolicyServicingAndEnrollmentTests(TestCase):
         healed_bytes = b''.join(resp.streaming_content)
         self.assertNotEqual(healed_bytes, broken_pdf)
         self.assertTrue(pdf_has_embedded_fonts(healed_bytes))
+
+    # ── 12. Agent Management Layout, Referrals & Commission Tracking ──────────
+    def test_agent_management_layout_and_referrals_commission_report(self):
+        agent_a = Agent.objects.create(
+            scheme=self.scheme_a,
+            full_name='Edwin',
+            surname='Surendorff',
+            contact_number='0821112222',
+            email='edwin@example.com',
+            commission_percentage=10.0,
+            address1='1 Main',
+            address2='Suburb',
+            address3='Durban',
+            code='4001',
+        )
+        self.policy.underwritten_by = agent_a
+        self.policy.save(update_fields=['underwritten_by'])
+
+        pay = Payment.objects.create(
+            policy=self.policy, member=self.member, amount=Decimal('195.00'),
+            date=date(2026, 6, 5), payment_method='EFT', status='COMPLETED',
+        )
+        PaymentAllocation.objects.create(
+            payment=pay, policy=self.policy, member=self.member,
+            scheme=self.scheme_a, branch=self.branch_a, plan=self.plan_a,
+            coverage_month=date(2026, 6, 1), allocated_amount=Decimal('195.00'),
+            retail_premium=Decimal('195.00'), agent_commission=Decimal('19.50'),
+            allocation_status='ALLOCATED',
+        )
+
+        # Cross-branch owner cannot view another scheme's agent referrals
+        self.client.force_login(self.other_branch_owner)
+        resp_forbidden = self.client.get(reverse('settings:agent_referrals_detail', args=[agent_a.pk]))
+        self.assertEqual(resp_forbidden.status_code, 403)
+
+        self.client.force_login(self.superuser)
+        resp_mgmt = self.client.get(reverse('settings:agent'))
+        self.assertEqual(resp_mgmt.status_code, 200)
+        html_mgmt = resp_mgmt.content.decode('utf-8')
+        # Single unified Existing Agents table (no duplicate mini table)
+        self.assertEqual(html_mgmt.count('Existing Agents ('), 1)
+        self.assertContains(resp_mgmt, '10%')
+        self.assertContains(resp_mgmt, '1 referred (1 active)')
+        self.assertContains(resp_mgmt, 'Est. R19.50/mo')
+        self.assertContains(resp_mgmt, 'Paid: R19.50')
+
+        resp_ref = self.client.get(reverse('settings:agent_referrals'))
+        self.assertEqual(resp_ref.status_code, 200)
+        self.assertContains(resp_ref, 'Edwin Surendorff')
+        self.assertContains(resp_ref, 'Sipho Dlamini')
+        self.assertContains(resp_ref, '10% of retail')
+        self.assertContains(resp_ref, 'R19.50')
+
+        resp_csv = self.client.get(f"{reverse('settings:agent_referrals_detail', args=[agent_a.pk])}?export=csv")
+        self.assertEqual(resp_csv.status_code, 200)
+        self.assertIn('Sipho Dlamini', resp_csv.content.decode('utf-8'))
+        self.assertIn('19.50', resp_csv.content.decode('utf-8'))
+
+    # ── 13. Policy Upgrade & Insurer Amendment Logging ────────────────────────
+    def test_policy_upgrade_spouse_and_dependent_amendments_appear_for_insurer(self):
+        family_plan = Plan.objects.create(
+            name='SFS Family R30k Plus',
+            template_code='SFSFAM30K',
+            scheme=self.scheme_a,
+            underwriter='Clientele',
+            policy_type='cash',
+            premium=Decimal('290.00'),
+            main_premium=Decimal('290.00'),
+            main_cover=Decimal('30000.00'),
+            main_uw_cover=Decimal('30000.00'),
+            main_uw_premium=Decimal('130.00'),
+            spouses_allowed=1,
+            children_allowed=6,
+            waiting_period=6,
+            lapse_period=2,
+        )
+        PlanMemberTier.objects.create(
+            plan=family_plan,
+            user_type='Spouse',
+            age_from=18,
+            age_to=64,
+            cover=Decimal('30000.00'),
+            premium=Decimal('0.00'),
+            underwriter_cover=Decimal('30000.00'),
+            underwriter_premium=Decimal('0.00'),
+        )
+        PlanMemberTier.objects.create(
+            plan=family_plan,
+            user_type='Child',
+            age_from=0,
+            age_to=21,
+            cover=Decimal('10000.00'),
+            premium=Decimal('0.00'),
+            underwriter_cover=Decimal('10000.00'),
+            underwriter_premium=Decimal('0.00'),
+        )
+
+        self.client.force_login(self.superuser)
+        detail_url = reverse('members:policy_detail', args=[self.policy.pk])
+
+        # 1. Upgrade Member Only -> Family plan on Policy & Servicing tab
+        resp_upgrade = self.client.post(
+            f"{detail_url}?tab=policy",
+            {
+                'save_policy': '1',
+                'tab': 'policy',
+                'policy-scheme': self.scheme_a.pk,
+                'policy-plan': family_plan.pk,
+                'policy-membership_number': 'SFS00001',
+                'policy-underwriter_policy_number': 'CL-2026-99881',
+                'policy-start_date': '2026-01-01',
+                'policy-inception_date': '2026-02-01',
+                'policy-cover_date': '2026-08-01',
+                'policy-status': 'active',
+                'amendment_reason': 'Upgraded from Member Only to Family',
+            },
+        )
+        self.assertEqual(resp_upgrade.status_code, 302)
+        self.policy.refresh_from_db()
+        self.assertEqual(self.policy.plan_id, family_plan.pk)
+        self.assertEqual(self.policy.premium_amount, Decimal('290.00'))
+
+        # 2. Add Spouse on Dependents tab
+        resp_spouse = self.client.post(
+            f"{detail_url}?tab=dependents",
+            {
+                'save_spouse': '1',
+                'tab': 'dependents',
+                'spouse-spouse_first_name': 'Zanele',
+                'spouse-spouse_last_name': 'Dlamini',
+                'spouse-spouse_id_number': '9404040009081',
+                'spouse-spouse_gender': 'Female',
+                'spouse-spouse_date_of_birth': '1994-04-04',
+            },
+        )
+        self.assertEqual(resp_spouse.status_code, 302)
+        self.member.refresh_from_db()
+        self.assertEqual(self.member.spouse_first_name, 'Zanele')
+
+        # 3. Add Child on Dependents tab
+        resp_child = self.client.post(
+            f"{detail_url}?tab=dependents",
+            {
+                'save_dependent': '1',
+                'tab': 'dependents',
+                'dep-relationship': 'Child',
+                'dep-first_name': 'Lundi',
+                'dep-last_name': 'Dlamini',
+                'dep-date_of_birth': '2018-03-10',
+                'dep-gender': 'Male',
+            },
+        )
+        self.assertEqual(resp_child.status_code, 302)
+        self.assertEqual(Dependent.objects.filter(policy=self.policy, first_name='Lundi').count(), 1)
+
+        # 4. Amendments Report exposes all 3 changes clearly for the insurer
+        resp_amend = self.client.get(reverse('reports:amendments_report'))
+        self.assertEqual(resp_amend.status_code, 200)
+        self.assertContains(resp_amend, 'Plan Upgraded / Amended')
+        self.assertContains(resp_amend, 'Upgraded from Member Only to Family')
+        self.assertContains(resp_amend, 'Spouse Added')
+        self.assertContains(resp_amend, 'Zanele Dlamini')
+        self.assertContains(resp_amend, 'Dependent Added')
+        self.assertContains(resp_amend, 'Lundi Dlamini')
+
+    def test_weasyprint_pdf_generator_passes_full_fonts_flag(self):
+        with patch('weasyprint.HTML.write_pdf', return_value=None) as mock_write:
+            self.client.force_login(self.superuser)
+            resp = self.client.get(reverse('members:download_policy_certificate', args=[self.policy.pk]))
+            self.assertEqual(resp.status_code, 200)
+            self.assertTrue(mock_write.called)
+            self.assertTrue(mock_write.call_args.kwargs.get('full_fonts'))
