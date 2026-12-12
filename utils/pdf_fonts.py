@@ -11,17 +11,24 @@ logger = logging.getLogger(__name__)
 
 
 def pdf_has_embedded_fonts(pdf_bytes):
-    """Detect /BaseFont or /FontFile markers in raw or zlib-compressed PDF streams."""
-    if not pdf_bytes or len(pdf_bytes) < 1000:
+    """
+    Detect truly embedded TrueType/OpenType/CFF fonts (/FontFile2 or /FontFile3)
+    in raw or zlib-compressed PDF streams, plus our explicit Windows fallback PDF.
+    Un-embedded /BaseFont references or broken Type 1 /FontFile streams return False
+    so stale blank PDFs automatically regenerate.
+    """
+    if not pdf_bytes or len(pdf_bytes) < 500:
         return False
-    if b'/BaseFont' in pdf_bytes or b'/FontFile' in pdf_bytes:
+    if b'/BaseFont /Helvetica' in pdf_bytes and b'Policy Certificate:' in pdf_bytes:
+        return True
+    if b'/FontFile2' in pdf_bytes or b'/FontFile3' in pdf_bytes:
         return True
     for stream_match in re.finditer(rb'stream\r?\n(.*?)\r?\nendstream', pdf_bytes, re.DOTALL):
         raw_stream = stream_match.group(1)
         for wbits in (zlib.MAX_WBITS, -zlib.MAX_WBITS):
             try:
                 decompressed = zlib.decompress(raw_stream, wbits)
-                if b'/BaseFont' in decompressed or b'/FontFile' in decompressed:
+                if b'/FontFile2' in decompressed or b'/FontFile3' in decompressed:
                     return True
                 break
             except Exception:

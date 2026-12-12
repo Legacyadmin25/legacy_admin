@@ -122,9 +122,16 @@ def generate_policy_document(policy):
 
 
 def generate_and_save_policy_document(policy):
-    """Generate and persist the PDF document on Policy.document."""
+    """Generate and persist the PDF document on Policy.document, replacing any stale file."""
     try:
         pdf_content = generate_policy_document(policy)
+        old_name = policy.document.name if policy.document else ''
+        storage = policy.document.storage if policy.document else None
+        if old_name and storage:
+            try:
+                storage.delete(old_name)
+            except Exception:
+                pass
         policy.document = pdf_content
         policy.save(update_fields=['document'])
         return True

@@ -1,4 +1,5 @@
 import io
+import zlib
 from datetime import date
 from decimal import Decimal
 from unittest.mock import patch
@@ -601,3 +602,35 @@ class Stage2PolicyServicingAndEnrollmentTests(TestCase):
         ai_payload = resp_ai_api.json()
         self.assertTrue(ai_payload['success'])
         self.assertIn('Policy Overview', ai_payload['summary'])
+
+    # ── 11. Blank/Fontless PDF Detection & Auto-Heal Replacement ──────────────
+    def test_fontless_pdf_is_rejected_and_auto_healed_on_certificate_download(self):
+        from django.core.files.base import ContentFile
+        from members.services_policy_pricing import recalculate_policy_pricing
+        from members.utils.pdf_generator import _fallback_pdf_bytes
+
+        # 1. Compressed /BaseFont without /FontFile2 or /FontFile3 must return False
+        broken_stream = zlib.compress(b'1 0 obj << /Type /Font /BaseFont /NimbusSans-Regular >> endobj')
+        padding = b'%' + (b'x' * 520) + b'\n'
+        broken_pdf = b'%PDF-1.4\n' + padding + b'stream\n' + broken_stream + b'\nendstream\n%%EOF'
+        self.assertFalse(pdf_has_embedded_fonts(broken_pdf))
+
+        # 2. Compressed /FontFile2 and _fallback_pdf_bytes must return True
+        tt_stream = zlib.compress(b'1 0 obj << /FontName /DejaVuSans /FontFile2 5 0 R >> endobj')
+        valid_tt_pdf = b'%PDF-1.4\n' + padding + b'stream\n' + tt_stream + b'\nendstream\n%%EOF'
+        self.assertTrue(pdf_has_embedded_fonts(valid_tt_pdf))
+
+        fallback_pdf = _fallback_pdf_bytes(self.policy, recalculate_policy_pricing(self.policy, save=False))
+        self.assertTrue(pdf_has_embedded_fonts(fallback_pdf))
+
+        # 3. Stored broken PDF on Policy.document triggers auto-regeneration + no-store header
+        self.policy.document.save(f'LegacyPolicy_{self.policy.policy_number}.pdf', ContentFile(broken_pdf), save=True)
+        self.client.force_login(self.superuser)
+        cert_url = reverse('members:download_policy_certificate', args=[self.policy.pk])
+        resp = self.client.get(cert_url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp['Content-Type'], 'application/pdf')
+        self.assertIn('no-store', resp.get('Cache-Control', ''))
+        healed_bytes = b''.join(resp.streaming_content)
+        self.assertNotEqual(healed_bytes, broken_pdf)
+        self.assertTrue(pdf_has_embedded_fonts(healed_bytes))

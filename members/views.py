@@ -1123,6 +1123,7 @@ def download_policy_document(request, pk):
     policy.document.open('rb')
     response = FileResponse(policy.document, content_type='application/pdf')
     response['Content-Disposition'] = f'attachment; filename="LegacyPolicy_{policy.policy_number}.pdf"'
+    response['Cache-Control'] = 'no-store, no-cache, must-revalidate'
     return response
 
 
