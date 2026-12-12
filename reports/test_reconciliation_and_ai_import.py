@@ -439,3 +439,11 @@ class AIBranchImportTests(TestCase):
         self.assertEqual(s.provider, 'gemini')
         self.assertEqual(s.gemini_model, 'gemini-4-neon')
         self.assertTrue(s.enable_ai_branch_import)
+
+    def test_branch_ai_import_page_renders_dropzone_and_scheme_filter(self):
+        resp = self.client.get(reverse('import_data:branch_ai_import'))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'ai-import-dropzone')
+        self.assertContains(resp, 'DataTransfer')
+        self.assertContains(resp, 'name="import_file"')
+        self.assertContains(resp, 'data-branch-id=')

@@ -5,7 +5,7 @@
   <div class="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
     <div>
       <h1 class="text-2xl font-semibold text-white">AI Branch Data Importer</h1>
-      <p class="mt-1 text-sm text-slate-300">Import multi-tab Excel workbooks (LGGS format), CSV schedules, PDFs, or pasted tables directly into a Branch with POPIA-safe AI column mapping and automatic SA ID Luhn validation.</p>
+      <p class="mt-1 text-sm text-slate-300">Import multi-tab Excel workbooks (LGGS format), CSV schedules, PDFs, or pasted tables into a whole <strong>Branch</strong> (multi-scheme) or a single <strong>Scheme</strong> with POPIA-safe AI column mapping and automatic SA ID Luhn validation.</p>
     </div>
     <a href="{% url 'settings:ai_privacy_dashboard' %}" class="inline-flex items-center rounded-lg border border-slate-600 bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700">
       <i class="fa-solid fa-shield-halved mr-2 text-emerald-400"></i> AI &amp; POPIA Settings
@@ -48,7 +48,7 @@
           <select name="default_scheme" id="default_scheme">
             <option value="">Auto-Detect / Create Per Scheme Column or Tab</option>
             {% for s in schemes %}
-              <option value="{{ s.id }}">{{ s.name }} ({{ s.branch.name }})</option>
+              <option value="{{ s.id }}" data-branch-id="{{ s.branch_id }}">{{ s.name }} ({{ s.branch.name }})</option>
             {% endfor %}
           </select>
         </div>
@@ -74,11 +74,27 @@
       </div>
 
       <div x-show="mode === 'file'" class="space-y-4">
-        <div class="rounded-xl border-2 border-dashed border-slate-600 bg-slate-950/60 p-6 text-center">
+        <div id="ai-import-dropzone" class="cursor-pointer rounded-xl border-2 border-dashed border-slate-600 bg-slate-950/60 p-6 text-center transition hover:border-emerald-500/70">
           <i class="fa-solid fa-cloud-arrow-up text-3xl text-emerald-400 mb-2"></i>
-          <label for="import_file" class="block text-sm font-medium text-white mb-2">Choose .xlsx workbook, .csv schedule, or .pdf policy list</label>
-          <input type="file" name="import_file" id="import_file" accept=".xlsx,.csv,.pdf" class="mx-auto max-w-md">
-          <p class="mt-2 text-xs text-slate-400">Multi-tab workbooks automatically skip summary/rate tabs and stage all member tabs (e.g. <code>*_LGGS</code>) for preview.</p>
+          <p class="text-sm font-medium text-white mb-1">Drag and drop your file here, or click to browse</p>
+          <p class="text-xs text-slate-400 mb-3">Supports <code>.xlsx</code> workbooks, <code>.csv</code> schedules, or <code>.pdf</code> policy lists</p>
+          <input type="file" name="import_file" id="import_file" accept=".xlsx,.csv,.pdf" class="sr-only">
+          <label for="import_file" class="inline-flex cursor-pointer items-center rounded-lg border border-emerald-500/40 bg-emerald-600/20 px-4 py-2 text-sm font-medium text-emerald-200 hover:bg-emerald-600/30 transition">
+            <i class="fa-solid fa-folder-open mr-2"></i> Browse File
+          </label>
+
+          <div id="ai-selected-file-badge" class="hidden mt-4 inline-flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-950/60 px-3 py-1.5 text-xs text-emerald-200">
+            <i class="fa-solid fa-file-circle-check text-emerald-400"></i>
+            <span id="ai-selected-file-name" class="font-medium"></span>
+            <span id="ai-selected-file-size" class="text-emerald-300/80"></span>
+            <button type="button" id="ai-clear-file-btn" class="ml-1 rounded px-1.5 py-0.5 text-rose-300 hover:bg-rose-500/20 hover:text-rose-200" title="Clear selected file">
+              <i class="fa-solid fa-xmark"></i> Clear
+            </button>
+          </div>
+
+          <div id="ai-drop-error" class="hidden mt-3 rounded-lg border border-rose-500/40 bg-rose-950/50 px-3 py-2 text-xs text-rose-200"></div>
+
+          <p class="mt-3 text-xs text-slate-400">Multi-tab workbooks automatically skip summary/rate tabs and stage all member tabs (e.g. <code>*_LGGS</code>) for preview.</p>
         </div>
       </div>
 
@@ -124,4 +140,188 @@
   </section>
   {% endif %}
 </div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  const dropzone = document.getElementById('ai-import-dropzone');
+  const fileInput = document.getElementById('import_file');
+  const badge = document.getElementById('ai-selected-file-badge');
+  const fileNameEl = document.getElementById('ai-selected-file-name');
+  const fileSizeEl = document.getElementById('ai-selected-file-size');
+  const clearBtn = document.getElementById('ai-clear-file-btn');
+  const errorBox = document.getElementById('ai-drop-error');
+  const branchSelect = document.getElementById('branch');
+  const schemeSelect = document.getElementById('default_scheme');
+
+  const allowedExtensions = ['.xlsx', '.csv', '.pdf'];
+  const highlightClasses = ['border-emerald-400', 'bg-emerald-950/40', 'ring-2', 'ring-emerald-500/30'];
+  let dragDepth = 0;
+
+  function formatBytes(bytes) {
+    if (!bytes && bytes !== 0) return '';
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+    return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+  }
+
+  function hasAllowedExtension(name) {
+    const low = (name || '').toLowerCase();
+    return allowedExtensions.some(function (ext) { return low.endsWith(ext); });
+  }
+
+  function showError(msg) {
+    if (!errorBox) return;
+    errorBox.textContent = msg;
+    errorBox.classList.remove('hidden');
+  }
+
+  function clearError() {
+    if (!errorBox) return;
+    errorBox.textContent = '';
+    errorBox.classList.add('hidden');
+  }
+
+  function updateFileBadge(file) {
+    if (!badge || !fileNameEl || !fileSizeEl) return;
+    if (file) {
+      fileNameEl.textContent = file.name;
+      fileSizeEl.textContent = '(' + formatBytes(file.size) + ')';
+      badge.classList.remove('hidden');
+    } else {
+      fileNameEl.textContent = '';
+      fileSizeEl.textContent = '';
+      badge.classList.add('hidden');
+    }
+  }
+
+  function clearSelectedFile() {
+    if (fileInput) {
+      fileInput.value = '';
+    }
+    updateFileBadge(null);
+  }
+
+  function handleSelectedFile(file) {
+    if (!file) {
+      updateFileBadge(null);
+      return;
+    }
+    if (!hasAllowedExtension(file.name)) {
+      clearSelectedFile();
+      showError('Unsupported file type "' + file.name + '". Please select a .xlsx, .csv, or .pdf file.');
+      return;
+    }
+    clearError();
+    if (fileInput) {
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      fileInput.files = dt.files;
+    }
+    updateFileBadge(file);
+  }
+
+  window.addEventListener('dragover', function (e) {
+    e.preventDefault();
+  });
+  window.addEventListener('drop', function (e) {
+    e.preventDefault();
+  });
+
+  if (dropzone && fileInput) {
+    dropzone.addEventListener('dragenter', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      dragDepth += 1;
+      dropzone.classList.add.apply(dropzone.classList, highlightClasses);
+    });
+
+    dropzone.addEventListener('dragover', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.dataTransfer) {
+        e.dataTransfer.dropEffect = 'copy';
+      }
+      dropzone.classList.add.apply(dropzone.classList, highlightClasses);
+    });
+
+    dropzone.addEventListener('dragleave', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) {
+        dropzone.classList.remove.apply(dropzone.classList, highlightClasses);
+      }
+    });
+
+    dropzone.addEventListener('drop', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      dragDepth = 0;
+      dropzone.classList.remove.apply(dropzone.classList, highlightClasses);
+      const files = e.dataTransfer && e.dataTransfer.files;
+      if (files && files.length > 0) {
+        handleSelectedFile(files[0]);
+      }
+    });
+
+    dropzone.addEventListener('click', function (e) {
+      if (e.target === fileInput || e.target.closest('label[for="import_file"]') || e.target.closest('#ai-clear-file-btn')) {
+        return;
+      }
+      fileInput.click();
+    });
+
+    fileInput.addEventListener('change', function () {
+      const file = fileInput.files && fileInput.files[0];
+      if (!file) {
+        updateFileBadge(null);
+        return;
+      }
+      if (!hasAllowedExtension(file.name)) {
+        clearSelectedFile();
+        showError('Unsupported file type "' + file.name + '". Please select a .xlsx, .csv, or .pdf file.');
+        return;
+      }
+      clearError();
+      updateFileBadge(file);
+    });
+  }
+
+  if (clearBtn) {
+    clearBtn.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      clearError();
+      clearSelectedFile();
+    });
+  }
+
+  function filterSchemesByBranch() {
+    if (!branchSelect || !schemeSelect) return;
+    const selectedBranchId = branchSelect.value;
+    let currentStillVisible = false;
+    Array.from(schemeSelect.options).forEach(function (opt) {
+      if (!opt.value) {
+        opt.hidden = false;
+        opt.disabled = false;
+        return;
+      }
+      const matches = !selectedBranchId || opt.getAttribute('data-branch-id') === selectedBranchId;
+      opt.hidden = !matches;
+      opt.disabled = !matches;
+      if (matches && opt.value === schemeSelect.value) {
+        currentStillVisible = true;
+      }
+    });
+    if (schemeSelect.value && !currentStillVisible) {
+      schemeSelect.value = '';
+    }
+  }
+
+  if (branchSelect && schemeSelect) {
+    branchSelect.addEventListener('change', filterSchemesByBranch);
+    filterSchemesByBranch();
+  }
+});
+</script>
 {% endblock %}
