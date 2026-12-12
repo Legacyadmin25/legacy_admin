@@ -52,12 +52,12 @@
     {% csrf_token %}
     <input type="hidden" name="tab" value="policy">
 
-    <div class="px-5 py-4 border-b border-gray-200 bg-gray-50 flex items-center justify-between">
+    <div class="px-5 py-4 border-b border-gray-200 bg-gray-50 flex flex-wrap items-center justify-between gap-3">
       <div>
         <h3 class="text-base font-semibold text-gray-900">Policy &amp; Underwriter Details</h3>
         <p class="text-xs text-gray-500">Update scheme, plan, policy/underwriter numbers, dates, and servicing summary.</p>
       </div>
-      <a href="{% url 'members:download_policy_certificate' policy.id %}" class="inline-flex items-center rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50">
+      <a href="{% url 'members:download_policy_certificate' policy.id %}" class="shrink-0 whitespace-nowrap inline-flex items-center rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50">
         <i class="fa-solid fa-file-pdf mr-1.5 text-rose-600"></i> Download Certificate
       </a>
     </div>
@@ -69,8 +69,11 @@
         <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
             <label for="{{ policy_form.membership_number.id_for_label }}" class="block text-xs font-semibold text-gray-700 mb-1">Membership / Policy Number</label>
-            {% render_field policy_form.membership_number class="block w-full rounded-md border border-gray-300 py-2 px-3 text-sm font-mono" %}
+            {% render_field policy_form.membership_number class="block w-full rounded-md border border-gray-300 py-2 px-3 text-sm font-mono" placeholder=policy.policy_number %}
             {{ policy_form.membership_number.errors }}
+            {% if not policy.membership_number and policy.policy_number %}
+              <p class="mt-1 text-xs text-gray-500">Policy Ref: <span class="font-mono font-semibold">{{ policy.policy_number }}</span></p>
+            {% endif %}
           </div>
           <div>
             <label for="{{ policy_form.underwriter_policy_number.id_for_label }}" class="block text-xs font-semibold text-indigo-700 mb-1">Underwriter Policy Number</label>

@@ -4,9 +4,11 @@ import datetime
 from django.shortcuts import render, get_object_or_404
 from django.http import JsonResponse
 from django.contrib.auth.decorators import login_required
-from django.db.models import Avg, Sum, Count, Max, Min
+from django.db.models import Avg, Count, Sum, Max, Min
 from django.utils import timezone
 from dateutil.relativedelta import relativedelta
+from config.permissions import user_has_role
+from members.views_policy_detail import _get_scoped_policy_or_none
 from .models import Policy
 from payments.models import Payment, AIRequestLog
 
@@ -27,15 +29,20 @@ except ImportError:
 def get_payment_ai_summary(request, policy_id):
     """
     Generate an AI summary of payment history for a policy.
-    Only accessible to internal_admin and scheme_manager roles.
+    Only accessible to internal_admin, branch owners, administrators, and scheme_manager roles.
     """
     # Check user permissions
-    if request.user.role.role_type not in ['internal_admin', 'scheme_manager']:
+    allowed = request.user.is_superuser or user_has_role(
+        request.user, 'Administrator', 'Branch Owner', 'Scheme Manager', 'Internal Admin'
+    )
+    if not allowed:
         return JsonResponse({
             'error': 'Permission denied. Only administrators can view AI summaries.'
         }, status=403)
     
-    policy = get_object_or_404(Policy, id=policy_id)
+    policy = _get_scoped_policy_or_none(request, policy_id)
+    if policy is None:
+        return JsonResponse({'error': 'Access denied.'}, status=403)
     
     # Check if we have enough payment data to generate a summary
     payments = Payment.objects.filter(policy=policy).order_by('-date')
@@ -73,20 +80,20 @@ def calculate_payment_statistics(policy):
     payments = Payment.objects.filter(policy=policy)
     
     # Basic statistics
-    total_paid = payments.filter(status='successful').aggregate(Sum('amount'))['amount__sum'] or 0
-    avg_payment = payments.filter(status='successful').aggregate(Avg('amount'))['amount__sum'] or 0
+    total_paid = payments.filter(status='COMPLETED').aggregate(Sum('amount'))['amount__sum'] or 0
+    avg_payment = payments.filter(status='COMPLETED').aggregate(Avg('amount'))['amount__avg'] or 0
     
     # Most used payment method
-    payment_methods = payments.filter(status='successful').values('payment_method').annotate(
+    payment_methods = payments.filter(status='COMPLETED').values('payment_method').annotate(
         count=Count('payment_method')).order_by('-count')
     most_used_method = payment_methods[0]['payment_method'] if payment_methods else "N/A"
     
     # Last payment date
-    last_payment = payments.filter(status='successful').order_by('-date').first()
+    last_payment = payments.filter(status='COMPLETED').order_by('-date').first()
     last_payment_date = last_payment.date.strftime('%d %b %Y') if last_payment else "N/A"
     
     # Calculate payment gaps
-    payment_dates = list(payments.filter(status='successful').order_by('date').values_list('date', flat=True))
+    payment_dates = list(payments.filter(status='COMPLETED').order_by('date').values_list('date', flat=True))
     longest_gap = 0
     
     if len(payment_dates) > 1:
@@ -120,7 +127,7 @@ def calculate_payment_statistics(policy):
         month_payments = payments.filter(
             date__gte=month_start,
             date__lte=month_end,
-            status='successful'
+            status='COMPLETED'
         )
         
         month_total = month_payments.aggregate(Sum('amount'))['amount__sum'] or 0

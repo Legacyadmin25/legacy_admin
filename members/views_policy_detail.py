@@ -1,6 +1,7 @@
 from datetime import timedelta
 from dateutil.relativedelta import relativedelta
 
+from urllib.parse import quote
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -16,6 +17,11 @@ from django.views.decorators.http import require_http_methods
 from config.permissions import filter_by_user_scope, is_read_only_user, user_has_role
 from members.communications.models import EmailLog, SMSLog, WhatsAppLog
 from members.communications.sms_sender import normalize_phone_number, send_bulksms
+from members.services_policy_pricing import (
+    calculate_age,
+    recalculate_policy_pricing,
+    resolve_dependent_tier,
+)
 from payments.models import Payment
 from sms_templates.models import SMSTemplate
 
@@ -113,6 +119,10 @@ def _collect_policy_comms_logs(policy):
             'sent_by': item.sent_by,
         })
     for item in wa_logs:
+        wa_digits = ''.join(ch for ch in (item.phone_number or '') if ch.isdigit())
+        if wa_digits.startswith('0') and len(wa_digits) == 10:
+            wa_digits = '27' + wa_digits[1:]
+        wa_url = f"https://wa.me/{wa_digits}?text={quote(item.message or '')}" if wa_digits else ''
         combined.append({
             'type': 'WhatsApp',
             'recipient': item.phone_number,
@@ -122,6 +132,7 @@ def _collect_policy_comms_logs(policy):
             'detail': item.error,
             'sent_at': item.sent_at,
             'sent_by': item.sent_by,
+            'wa_url': wa_url,
         })
     combined.sort(key=lambda row: row['sent_at'], reverse=True)
     return combined[:40]
@@ -149,6 +160,26 @@ def policy_detail(request, policy_id):
     payment_form = PaymentOptionsEditForm(instance=policy, prefix='payment')
     communication_form = CommunicationForm(prefix='comm')
     notes_form = NotesForm(prefix='notes')
+    dep_form = DependentForm(prefix='dep')
+    dep_form.fields['relationship'].required = True
+    ben_form = BeneficiaryForm(prefix='ben', policy=policy)
+
+    editing_dependent = None
+    edit_dep_form = None
+    edit_dep_id = request.GET.get('edit_dep_id') or request.POST.get('edit_dep_id')
+    if edit_dep_id:
+        editing_dependent = Dependent.objects.filter(pk=edit_dep_id, policy=policy).first()
+        if editing_dependent:
+            edit_dep_form = DependentForm(instance=editing_dependent, prefix='edit_dep')
+            edit_dep_form.fields['relationship'].required = True
+
+    editing_beneficiary = None
+    edit_ben_form = None
+    edit_ben_id = request.GET.get('edit_ben_id') or request.POST.get('edit_ben_id')
+    if edit_ben_id:
+        editing_beneficiary = Beneficiary.objects.filter(pk=edit_ben_id, policy=policy).first()
+        if editing_beneficiary:
+            edit_ben_form = BeneficiaryForm(instance=editing_beneficiary, prefix='edit_ben', policy=policy)
 
     if request.method == 'POST':
         if not can_edit:
@@ -170,6 +201,75 @@ def policy_detail(request, policy_id):
                 messages.success(request, 'Address details updated successfully.')
                 return redirect(f"{reverse('members:policy_detail', args=[policy.id])}?tab=address")
             active_tab = 'address'
+
+        elif 'save_dependent' in request.POST or 'update_dependent' in request.POST:
+            is_update = 'update_dependent' in request.POST and editing_dependent is not None
+            form_obj = DependentForm(
+                request.POST,
+                instance=editing_dependent if is_update else None,
+                prefix='edit_dep' if is_update else 'dep',
+            )
+            form_obj.fields['relationship'].required = True
+            if form_obj.is_valid():
+                dep = form_obj.save(commit=False)
+                dep.policy = policy
+                tier_info = resolve_dependent_tier(
+                    policy.plan,
+                    dep.relationship,
+                    calculate_age(dep.date_of_birth),
+                )
+                dep.cover_amount = tier_info['cover_amount']
+                dep.premium_amount = tier_info['premium_amount']
+                dep.save()
+                recalculate_policy_pricing(policy, save=True)
+                messages.success(
+                    request,
+                    f"Dependent {dep.first_name} {dep.last_name} {'updated' if is_update else 'added'}.",
+                )
+                return redirect(f"{reverse('members:policy_detail', args=[policy.id])}?tab=dependents")
+            if is_update:
+                edit_dep_form = form_obj
+            else:
+                dep_form = form_obj
+            active_tab = 'dependents'
+
+        elif 'delete_dep_id' in request.POST:
+            dep_to_del = get_object_or_404(Dependent, pk=request.POST.get('delete_dep_id'), policy=policy)
+            dep_name = f"{dep_to_del.first_name} {dep_to_del.last_name}".strip()
+            dep_to_del.delete()
+            recalculate_policy_pricing(policy, save=True)
+            messages.success(request, f"Dependent {dep_name} removed.")
+            return redirect(f"{reverse('members:policy_detail', args=[policy.id])}?tab=dependents")
+
+        elif 'save_beneficiary' in request.POST or 'update_beneficiary' in request.POST:
+            is_update = 'update_beneficiary' in request.POST and editing_beneficiary is not None
+            form_obj = BeneficiaryForm(
+                request.POST,
+                instance=editing_beneficiary if is_update else None,
+                prefix='edit_ben' if is_update else 'ben',
+                policy=policy,
+            )
+            if form_obj.is_valid():
+                ben = form_obj.save(commit=False)
+                ben.policy = policy
+                ben.save()
+                messages.success(
+                    request,
+                    f"Beneficiary {ben.first_name} {ben.last_name} {'updated' if is_update else 'added'}.",
+                )
+                return redirect(f"{reverse('members:policy_detail', args=[policy.id])}?tab=beneficiaries")
+            if is_update:
+                edit_ben_form = form_obj
+            else:
+                ben_form = form_obj
+            active_tab = 'beneficiaries'
+
+        elif 'delete_ben_id' in request.POST:
+            ben_to_del = get_object_or_404(Beneficiary, pk=request.POST.get('delete_ben_id'), policy=policy)
+            ben_name = f"{ben_to_del.first_name} {ben_to_del.last_name}".strip()
+            ben_to_del.delete()
+            messages.success(request, f"Beneficiary {ben_name} removed.")
+            return redirect(f"{reverse('members:policy_detail', args=[policy.id])}?tab=beneficiaries")
 
         elif 'save_policy' in request.POST:
             old_uw_num = policy.underwriter_policy_number
@@ -243,6 +343,7 @@ def policy_detail(request, policy_id):
 
     dependents = policy.dependents.all()
     beneficiaries = policy.beneficiaries.all()
+    total_beneficiary_share = sum(int(b.share or 0) for b in beneficiaries)
     notes = policy.policy_notes.select_related('created_by').all()
 
     payment_stats = None
@@ -276,6 +377,14 @@ def policy_detail(request, policy_id):
         'communication_form': communication_form,
         'notes_form': notes_form,
         'note_form': notes_form,
+        'dep_form': dep_form,
+        'ben_form': ben_form,
+        'editing_dependent': editing_dependent,
+        'edit_dep_form': edit_dep_form,
+        'editing_beneficiary': editing_beneficiary,
+        'edit_ben_form': edit_ben_form,
+        'total_beneficiary_share': total_beneficiary_share,
+        'default_from_email': getattr(settings, 'DEFAULT_FROM_EMAIL', 'noreply@legacyadmin.co.za'),
         'notes': notes,
         'comms_logs': comms_logs,
         'sms_templates': rendered_sms_templates,
@@ -457,7 +566,7 @@ def send_policy_email(request, policy_id):
     status = 'SENT'
     error_detail = ''
     try:
-        from_email = getattr(settings, 'DEFAULT_FROM_EMAIL', 'noreply@legacyguard.co.za')
+        from_email = getattr(settings, 'DEFAULT_FROM_EMAIL', 'noreply@legacyadmin.co.za')
         email = EmailMessage(subject=subject, body=body, from_email=from_email, to=[to_email])
         if attachment:
             email.attach(attachment.name, attachment.read(), attachment.content_type)
@@ -542,11 +651,20 @@ def add_dependent(request, policy_id):
     if policy is None or not _can_mutate_policy(request.user):
         return JsonResponse({'success': False, 'error': 'Permission denied'}, status=403)
 
-    form = DependentForm(request.POST, policy=policy)
+    form = DependentForm(request.POST)
+    form.fields['relationship'].required = True
     if form.is_valid():
         dependent = form.save(commit=False)
         dependent.policy = policy
+        tier_info = resolve_dependent_tier(
+            policy.plan,
+            dependent.relationship,
+            calculate_age(dependent.date_of_birth),
+        )
+        dependent.cover_amount = tier_info['cover_amount']
+        dependent.premium_amount = tier_info['premium_amount']
         dependent.save()
+        recalculate_policy_pricing(policy, save=True)
         return JsonResponse({
             'success': True,
             'id': dependent.id,
@@ -590,6 +708,7 @@ def delete_dependent(request, policy_id, dep_id):
 
     dependent = get_object_or_404(Dependent, id=dep_id, policy=policy)
     dependent.delete()
+    recalculate_policy_pricing(policy, save=True)
     messages.success(request, 'Dependent deleted successfully.')
     return redirect(f"{reverse('members:policy_detail', args=[policy.id])}?tab=dependents")
 

@@ -1,142 +1,258 @@
-{% load static %}
+{% load static widget_tweaks %}
 
-<div class="bg-white rounded-lg shadow p-6">
-  <div class="flex flex-col md:flex-row md:items-center md:justify-between mb-6">
-    <h2 class="text-2xl font-bold text-gray-900">Payment Summary</h2>
+<div class="p-6 space-y-6 text-gray-900">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <h2 class="text-xl font-bold text-gray-900">Payment &amp; Billing Summary</h2>
+      <p class="text-sm text-gray-500">Configured collection method, monthly premium, and historical payments.</p>
+    </div>
   </div>
 
-  {% if request.user.role.role_type == 'internal_admin' or request.user.role.role_type == 'scheme_manager' %}
+  <!-- Configured Payment Method & Billing Details -->
+  <div x-data="{ editingPayment: {% if payment_form.errors %}true{% else %}false{% endif %}, method: '{{ payment_form.payment_method.value|default:policy.payment_method|escapejs }}' }"
+       class="rounded-lg border border-gray-200 bg-white overflow-hidden">
+    <div class="px-5 py-4 border-b border-gray-200 bg-gray-50 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h3 class="text-base font-semibold text-gray-900">Configured Payment Method</h3>
+        <p class="text-xs text-gray-500">Selected billing instruction captured during policy onboarding or servicing.</p>
+      </div>
+      {% if can_edit_policy %}
+      <button type="button"
+              @click="editingPayment = !editingPayment"
+              class="inline-flex items-center rounded-md border border-gray-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50">
+        <i class="fa-solid mr-1.5" :class="editingPayment ? 'fa-xmark' : 'fa-pen-to-square'"></i>
+        <span x-text="editingPayment ? 'Cancel Edit' : 'Edit Payment Method'"></span>
+      </button>
+      {% endif %}
+    </div>
+
+    <div x-show="!editingPayment" class="p-5 space-y-4">
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="rounded-lg border border-gray-200 bg-gray-50 p-4">
+          <div class="text-xs font-medium uppercase tracking-wide text-gray-500">Payment Method</div>
+          <div class="mt-1 text-base font-bold text-indigo-700">{{ policy.get_payment_method_display|default:policy.payment_method|default:"Not set" }}</div>
+        </div>
+        <div class="rounded-lg border border-gray-200 bg-gray-50 p-4">
+          <div class="text-xs font-medium uppercase tracking-wide text-gray-500">Monthly Premium</div>
+          <div class="mt-1 text-base font-bold text-emerald-700">R{{ policy.premium_amount|default:policy.plan.premium|default:0|floatformat:2 }}</div>
+        </div>
+        <div class="rounded-lg border border-gray-200 bg-gray-50 p-4">
+          <div class="text-xs font-medium uppercase tracking-wide text-gray-500">Inception Date</div>
+          <div class="mt-1 text-base font-semibold text-gray-900">{{ policy.inception_date|date:"d M Y"|default:"—" }}</div>
+        </div>
+        <div class="rounded-lg border border-gray-200 bg-gray-50 p-4">
+          <div class="text-xs font-medium uppercase tracking-wide text-gray-500">Cover Effective Date</div>
+          <div class="mt-1 text-base font-semibold text-gray-900">{{ policy.cover_date|date:"d M Y"|default:"—" }}</div>
+        </div>
+      </div>
+
+      {% if policy.payment_method == 'DEBIT_ORDER' %}
+      <div class="rounded-lg border border-blue-200 bg-blue-50/40 p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-sm">
+        <div>
+          <div class="text-xs text-gray-500">Bank</div>
+          <div class="font-semibold text-gray-900">{{ policy.bank.name|default:"—" }}</div>
+        </div>
+        <div>
+          <div class="text-xs text-gray-500">Branch Code</div>
+          <div class="font-mono font-semibold text-gray-900">{{ policy.branch_code|default:"—" }}</div>
+        </div>
+        <div>
+          <div class="text-xs text-gray-500">Account Holder</div>
+          <div class="font-semibold text-gray-900">{{ policy.account_holder_name|default:"—" }}</div>
+        </div>
+        <div>
+          <div class="text-xs text-gray-500">Account Number</div>
+          <div class="font-mono font-semibold text-gray-900">{{ policy.account_number|default:"—" }}</div>
+        </div>
+        <div>
+          <div class="text-xs text-gray-500">Debit Day</div>
+          <div class="font-semibold text-gray-900">{{ policy.debit_instruction_day|default:"—" }}</div>
+        </div>
+      </div>
+      {% elif policy.payment_method == 'EASYPAY' %}
+      <div class="rounded-lg border border-emerald-200 bg-emerald-50/40 p-4 flex flex-wrap items-center justify-between gap-3 text-sm">
+        <div>
+          <div class="text-xs text-gray-500">EasyPay Reference Number</div>
+          <div class="font-mono text-base font-bold text-emerald-700">{{ policy.easypay_number|default:"Pending generation" }}</div>
+        </div>
+        <div class="text-xs text-gray-500">Member can pay monthly at Pick n Pay, Checkers, Shoprite, Boxers &amp; EasyPay outlets.</div>
+      </div>
+      {% elif policy.payment_method == 'EFT' %}
+      <div class="rounded-lg border border-indigo-200 bg-indigo-50/40 p-4 flex flex-wrap items-center justify-between gap-3 text-sm">
+        <div>
+          <div class="text-xs text-gray-500">EFT Reference</div>
+          <div class="font-mono text-base font-bold text-indigo-700">{{ policy.membership_number|default:policy.policy_number }}</div>
+        </div>
+        <div>
+          <span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold {% if policy.eft_agreed %}bg-emerald-100 text-emerald-800{% else %}bg-amber-100 text-amber-800{% endif %}">
+            {% if policy.eft_agreed %}EFT Mandate Agreed{% else %}EFT Agreement Pending{% endif %}
+          </span>
+        </div>
+      </div>
+      {% endif %}
+    </div>
+
+    {% if can_edit_policy %}
+    <form method="post" action="{% url 'members:policy_detail' policy.id %}?tab=payment" x-show="editingPayment" x-cloak class="p-5 space-y-4">
+      {% csrf_token %}
+      <input type="hidden" name="tab" value="payment">
+
+      {% if payment_form.non_field_errors %}
+      <div class="rounded-md border border-rose-300 bg-rose-50 p-3 text-xs text-rose-800">{{ payment_form.non_field_errors }}</div>
+      {% endif %}
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div>
+          <label for="{{ payment_form.payment_method.id_for_label }}" class="block text-xs font-semibold text-gray-700 mb-1">Payment Method</label>
+          {% render_field payment_form.payment_method class="block w-full rounded-md border border-gray-300 py-2 px-3 text-sm" x-model="method" %}
+          <p class="mt-1 text-xs text-red-600">{{ payment_form.payment_method.errors|first }}</p>
+        </div>
+        <div x-show="method === 'DEBIT_ORDER'">
+          <label for="{{ payment_form.bank.id_for_label }}" class="block text-xs font-semibold text-gray-700 mb-1">Bank</label>
+          {% render_field payment_form.bank class="block w-full rounded-md border border-gray-300 py-2 px-3 text-sm" %}
+          <p class="mt-1 text-xs text-red-600">{{ payment_form.bank.errors|first }}</p>
+        </div>
+        <div x-show="method === 'DEBIT_ORDER'">
+          <label for="{{ payment_form.branch_code.id_for_label }}" class="block text-xs font-semibold text-gray-700 mb-1">Branch Code</label>
+          {% render_field payment_form.branch_code class="block w-full rounded-md border border-gray-300 py-2 px-3 text-sm font-mono" %}
+          <p class="mt-1 text-xs text-red-600">{{ payment_form.branch_code.errors|first }}</p>
+        </div>
+        <div x-show="method === 'DEBIT_ORDER'">
+          <label for="{{ payment_form.account_holder_name.id_for_label }}" class="block text-xs font-semibold text-gray-700 mb-1">Account Holder Name</label>
+          {% render_field payment_form.account_holder_name class="block w-full rounded-md border border-gray-300 py-2 px-3 text-sm" %}
+          <p class="mt-1 text-xs text-red-600">{{ payment_form.account_holder_name.errors|first }}</p>
+        </div>
+        <div x-show="method === 'DEBIT_ORDER'">
+          <label for="{{ payment_form.account_number.id_for_label }}" class="block text-xs font-semibold text-gray-700 mb-1">Account Number</label>
+          {% render_field payment_form.account_number class="block w-full rounded-md border border-gray-300 py-2 px-3 text-sm font-mono" %}
+          <p class="mt-1 text-xs text-red-600">{{ payment_form.account_number.errors|first }}</p>
+        </div>
+        <div x-show="method === 'DEBIT_ORDER'">
+          <label for="{{ payment_form.debit_instruction_day.id_for_label }}" class="block text-xs font-semibold text-gray-700 mb-1">Debit Day (e.g. 1st / 15th / Last Day)</label>
+          {% render_field payment_form.debit_instruction_day class="block w-full rounded-md border border-gray-300 py-2 px-3 text-sm" %}
+          <p class="mt-1 text-xs text-red-600">{{ payment_form.debit_instruction_day.errors|first }}</p>
+        </div>
+        <div x-show="method === 'EFT'" class="md:col-span-2 flex items-center pt-5">
+          <label for="{{ payment_form.eft_agreed.id_for_label }}" class="inline-flex items-center text-sm text-gray-700">
+            {% render_field payment_form.eft_agreed class="mr-2 rounded border-gray-300" %}
+            Member agrees to pay monthly via EFT
+          </label>
+          <p class="ml-3 text-xs text-red-600">{{ payment_form.eft_agreed.errors|first }}</p>
+        </div>
+      </div>
+
+      <div class="pt-3 border-t border-gray-200 flex justify-end gap-2">
+        <button type="button" @click="editingPayment = false" class="inline-flex items-center rounded-md border border-gray-300 bg-white px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50">Cancel</button>
+        <button type="submit" name="save_payment" class="inline-flex items-center rounded-md bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700">
+          <i class="fa-solid fa-floppy-disk mr-1.5"></i> Save Payment Method
+        </button>
+      </div>
+    </form>
+    {% endif %}
+  </div>
+
+  {% if can_see_ai_summary and policy.payments.exists %}
   <!-- AI Payment Summary Box -->
-  <div class="mb-6">
-    <div class="bg-gradient-to-r from-blue-50 to-indigo-50 rounded-lg p-5 border border-blue-100">
-      <div class="flex items-start">
-        <div class="flex-shrink-0 pt-0.5">
-          <svg class="h-6 w-6 text-blue-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
-          </svg>
+  <div class="rounded-lg border border-blue-200 bg-blue-50/40 p-5">
+    <div class="flex items-start gap-3">
+      <i class="fa-solid fa-wand-magic-sparkles text-blue-600 mt-1"></i>
+      <div class="flex-1">
+        <h3 class="text-sm font-semibold text-blue-900">AI Payment Insights</h3>
+        <div id="payment-ai-summary-text" class="mt-1 text-sm text-blue-800">
+          {{ payment_ai_summary|default:"Loading payment insights..." }}
         </div>
-        <div class="ml-3 flex-1">
-          <h3 class="text-sm font-medium text-blue-800 flex items-center">
-            AI Payment Summary
-            <span class="ml-2 inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800">
-              Beta
-            </span>
-          </h3>
-          
-          {% if payment_ai_summary %}
-          <div class="mt-2 text-sm text-blue-700">
-            <p>{{ payment_ai_summary }}</p>
-          </div>
+      </div>
+    </div>
+  </div>
+  {% if not payment_ai_summary %}
+  <script>
+    document.addEventListener('DOMContentLoaded', function() {
+      fetch('{% url "members:get_payment_ai_summary" policy.id %}')
+        .then(r => r.json())
+        .then(data => {
+          const el = document.getElementById('payment-ai-summary-text');
+          if (el) el.textContent = data.summary || 'Not enough payment data available yet.';
+        })
+        .catch(() => {
+          const el = document.getElementById('payment-ai-summary-text');
+          if (el) el.textContent = 'Payment insights unavailable right now.';
+        });
+    });
+  </script>
+  {% endif %}
+  {% endif %}
+
+  <!-- Local Summary Statistics -->
+  <div>
+    <h3 class="text-sm font-semibold uppercase tracking-wide text-gray-500 mb-3">Payment Statistics</h3>
+    <div class="border border-gray-200 rounded-lg overflow-hidden bg-white">
+      <div class="grid grid-cols-2 md:grid-cols-5 divide-x divide-y divide-gray-200">
+        <div class="p-4">
+          <div class="text-xs font-medium text-gray-500">Total Paid</div>
+          <div class="mt-1 text-xl font-bold text-gray-900">R{{ payment_stats.total_paid|default:0|floatformat:2 }}</div>
+        </div>
+        <div class="p-4">
+          <div class="text-xs font-medium text-gray-500">Avg. Payment</div>
+          <div class="mt-1 text-xl font-bold text-gray-900">R{{ payment_stats.avg_payment|default:0|floatformat:2 }}</div>
+        </div>
+        <div class="p-4">
+          <div class="text-xs font-medium text-gray-500">Most Used Method</div>
+          <div class="mt-1 text-xl font-bold text-gray-900">{{ payment_stats.most_used_method|default:"N/A" }}</div>
+        </div>
+        <div class="p-4">
+          <div class="text-xs font-medium text-gray-500">Last Payment</div>
+          <div class="mt-1 text-xl font-bold text-gray-900">{{ payment_stats.last_payment_date|default:"N/A" }}</div>
+        </div>
+        <div class="p-4">
+          <div class="text-xs font-medium text-gray-500">Longest Gap</div>
+          <div class="mt-1 text-xl font-bold text-gray-900">{{ payment_stats.longest_gap|default:"0" }} days</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Delinquency / Arrears Banner -->
+  {% if policy.lapse_warning == 'warning' or policy.lapse_warning == 'lapsed' %}
+  <div class="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+    <div class="flex items-start gap-3">
+      <i class="fa-solid fa-triangle-exclamation text-amber-600 mt-0.5"></i>
+      <div>
+        <div class="font-semibold">
+          {% if policy.lapse_warning == 'lapsed' %}Policy Lapsed Warning{% else %}Lapse Risk Warning{% endif %}
+        </div>
+        <p class="mt-1 text-amber-800">
+          {% if payment_stats.last_payment_date and payment_stats.last_payment_date != 'N/A' %}
+            Last completed payment was received on {{ payment_stats.last_payment_date }}. Please follow up to prevent interruption of cover.
           {% else %}
-          <div class="mt-2 text-sm text-blue-700">
-            <p>Loading AI summary...</p>
-            <div class="mt-2 flex justify-center">
-              <div class="animate-spin rounded-full h-5 w-5 border-b-2 border-blue-700"></div>
-            </div>
-          </div>
-          <script>
-            // Fetch AI summary when page loads
-            document.addEventListener('DOMContentLoaded', function() {
-              fetch('{% url "members:get_payment_ai_summary" policy.id %}')
-                .then(response => response.json())
-                .then(data => {
-                  const summaryDiv = document.querySelector('.text-blue-700 p');
-                  const loadingDiv = document.querySelector('.animate-spin').parentElement.parentElement;
-                  
-                  if (data.summary) {
-                    summaryDiv.textContent = data.summary;
-                    loadingDiv.style.display = 'none';
-                  } else {
-                    summaryDiv.textContent = "Unable to generate summary. Not enough payment data available.";
-                    loadingDiv.style.display = 'none';
-                  }
-                })
-                .catch(error => {
-                  console.error('Error fetching AI summary:', error);
-                  const summaryDiv = document.querySelector('.text-blue-700 p');
-                  const loadingDiv = document.querySelector('.animate-spin').parentElement.parentElement;
-                  summaryDiv.textContent = "Unable to generate summary at this time.";
-                  loadingDiv.style.display = 'none';
-                });
-            });
-          </script>
+            No completed payments have been recorded and the policy is past its initial 30-day inception grace window.
           {% endif %}
-          
-          <div class="mt-2 text-xs text-gray-500 italic">
-            This summary is AI-generated from anonymized data. It does not constitute advice.
-          </div>
-        </div>
+        </p>
       </div>
     </div>
   </div>
   {% endif %}
 
-  <!-- Local Summary Statistics -->
-  <div class="mb-6">
-    <h3 class="text-lg font-medium text-gray-900 mb-4">Payment Statistics</h3>
-    <div class="bg-white border border-gray-200 rounded-lg overflow-hidden">
-      <div class="grid grid-cols-2 md:grid-cols-5 divide-x divide-y divide-gray-200">
-        <div class="p-4">
-          <div class="text-sm font-medium text-gray-500">Total Paid</div>
-          <div class="mt-1 text-xl font-semibold text-gray-900">R{{ payment_stats.total_paid|default:"0" }}</div>
-        </div>
-        <div class="p-4">
-          <div class="text-sm font-medium text-gray-500">Avg. Payment</div>
-          <div class="mt-1 text-xl font-semibold text-gray-900">R{{ payment_stats.avg_payment|default:"0" }}</div>
-        </div>
-        <div class="p-4">
-          <div class="text-sm font-medium text-gray-500">Most Used Method</div>
-          <div class="mt-1 text-xl font-semibold text-gray-900">{{ payment_stats.most_used_method|default:"N/A" }}</div>
-        </div>
-        <div class="p-4">
-          <div class="text-sm font-medium text-gray-500">Last Payment</div>
-          <div class="mt-1 text-xl font-semibold text-gray-900">{{ payment_stats.last_payment_date|default:"N/A" }}</div>
-        </div>
-        <div class="p-4">
-          <div class="text-sm font-medium text-gray-500">Longest Gap</div>
-          <div class="mt-1 text-xl font-semibold text-gray-900">{{ payment_stats.longest_gap|default:"N/A" }} days</div>
-        </div>
-      </div>
-    </div>
-  </div>
-
   {% if payment_stats.monthly_payments %}
   <!-- Payment Visualization -->
-  <div class="mb-6">
-    <h3 class="text-lg font-medium text-gray-900 mb-4">Monthly Payments (Last 12 Months)</h3>
+  <div>
+    <h3 class="text-sm font-semibold uppercase tracking-wide text-gray-500 mb-3">Monthly Payments (Last 12 Months)</h3>
     <div class="bg-white border border-gray-200 rounded-lg p-4 h-64">
       <canvas id="paymentChart"></canvas>
     </div>
   </div>
 
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script>
-    // Wait for DOM to be fully loaded
     document.addEventListener('DOMContentLoaded', function() {
-      // Get the canvas element
       var canvas = document.getElementById('paymentChart');
-      var ctx = canvas.getContext('2d');
-      
-      // Parse the data from Django template
+      if (!canvas || typeof Chart === 'undefined') return;
       var monthlyData = {{ payment_stats.monthly_payments|safe }};
-      
-      // Extract labels and data
-      var labels = [];
-      var amounts = [];
-      
-      for (var i = 0; i < monthlyData.length; i++) {
-        labels.push(monthlyData[i].month);
-        amounts.push(monthlyData[i].amount);
-      }
-      
-      // Create the chart
-      var chart = new Chart(ctx, {
+      new Chart(canvas.getContext('2d'), {
         type: 'bar',
         data: {
-          labels: labels,
+          labels: monthlyData.map(m => m.month),
           datasets: [{
             label: 'Payment Amount (R)',
-            data: amounts,
+            data: monthlyData.map(m => m.amount),
             backgroundColor: 'rgba(59, 130, 246, 0.5)',
             borderColor: 'rgba(59, 130, 246, 1)',
             borderWidth: 1
@@ -145,46 +261,11 @@
         options: {
           responsive: true,
           maintainAspectRatio: false,
-          scales: {
-            y: {
-              beginAtZero: true,
-              title: {
-                display: true,
-                text: 'Amount (R)'
-              }
-            },
-            x: {
-              title: {
-                display: true,
-                text: 'Month'
-              }
-            }
-          }
+          scales: { y: { beginAtZero: true } }
         }
       });
     });
   </script>
-  {% endif %}
-
-  <!-- Lapse Risk Warning -->
-  {% if policy.lapse_warning %}
-  <div class="mb-6">
-    <div class="rounded-md bg-yellow-50 p-4">
-      <div class="flex">
-        <div class="flex-shrink-0">
-          <svg class="h-5 w-5 text-yellow-400" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-            <path fill-rule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clip-rule="evenodd" />
-          </svg>
-        </div>
-        <div class="ml-3">
-          <h3 class="text-sm font-medium text-yellow-800">Lapse Risk Warning</h3>
-          <div class="mt-2 text-sm text-yellow-700">
-            <p>This policy is at risk of lapsing. Last payment was more than 45 days ago.</p>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
   {% endif %}
 
   <!-- Payment History Table -->

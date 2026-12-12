@@ -1090,11 +1090,10 @@ def download_policy_document(request, pk):
         if request.user.is_superuser or request.user.is_staff:
             user_authorized = True
         else:
-            from config.permissions import get_user_schemes
-            user_authorized = (
-                policy.scheme_id
-                and get_user_schemes(request.user).filter(pk=policy.scheme_id).exists()
-            )
+            from config.permissions import filter_by_user_scope
+            user_authorized = filter_by_user_scope(
+                Policy.objects.filter(pk=policy.pk), request.user, Policy
+            ).exists()
 
     if not (user_authorized or session_authorized):
         messages.error(request, "You don't have permission to access this document.")
@@ -1365,15 +1364,14 @@ def policy_edit(request, id):
     # Logic to handle policy editing
     return render(request, 'members/policy_edit.html', {'policy': policy})
 
+@login_required
 def download_policy_certificate(request, policy_id):
-    # Get the policy object by ID or return 404 if not found
-    policy = get_object_or_404(Policy, pk=policy_id)
+    """Stream the real generated Policy Certificate PDF for a scoped policy."""
+    from django.core.exceptions import PermissionDenied
+    from members.views_policy_detail import _get_scoped_policy_or_none
 
-    # Generate or fetch the certificate (This is a simple example; replace with actual certificate generation logic)
-    certificate_content = f"Certificate for policy: {policy.membership_number}"
+    policy = _get_scoped_policy_or_none(request, policy_id)
+    if policy is None:
+        raise PermissionDenied('You do not have permission to access this policy certificate.')
 
-    # Create the response with a PDF content type
-    response = HttpResponse(certificate_content, content_type='application/pdf')
-    response['Content-Disposition'] = f'attachment; filename="policy_{policy.membership_number}_certificate.pdf"'
-
-    return response
+    return download_policy_document(request, pk=policy.pk)

@@ -1,175 +1,205 @@
 """
-AI Summary functionality for policy profiles
+AI Summary functionality for policy profiles.
 
-This module provides views and utilities for generating AI-powered summaries
-of policy data, offering users plain-language insights about policies.
+Generates a plain-language servicing overview from anonymized policy metrics,
+honoring tenant scoping and POPIA privacy controls with an instant built-in fallback.
 """
 
 import json
 import logging
-from django.http import JsonResponse
-from django.contrib.auth.decorators import login_required
-from django.views.decorators.http import require_POST
-from django.conf import settings
-from django.shortcuts import get_object_or_404
 
-from members.models import Policy
+from django.contrib.auth.decorators import login_required
+from django.db.models import Count, Sum
+from django.http import JsonResponse
+from django.utils import timezone
+from django.views.decorators.http import require_POST
+
+from config.permissions import user_has_role
+from members.views_policy_detail import _get_scoped_policy_or_none
+from payments.models import Payment
 from settings_app.models import AIRequestLog, AIUserConsent
-from settings_app.utils.ai_privacy import redact_pii, prepare_ai_prompt
+from settings_app.utils.ai_providers import get_active_ai_config
 
 logger = logging.getLogger(__name__)
+
+
+def _build_anonymized_policy_snapshot(policy):
+    member = policy.member
+    completed_qs = Payment.objects.filter(policy=policy, status='COMPLETED').order_by('-date')
+    latest_payment = completed_qs.first()
+    total_paid = completed_qs.aggregate(total=Sum('amount'))['total'] or 0
+
+    dep_counts = list(policy.dependents.values('relationship').annotate(total=Count('id')))
+    beneficiaries = list(policy.beneficiaries.all())
+    total_share = sum(int(b.share or 0) for b in beneficiaries)
+
+    return {
+        'policy_ref': f"POLICY_{policy.id}",
+        'status': policy.get_status_display(),
+        'plan_name': policy.plan.name if policy.plan else 'Unassigned',
+        'underwriter': policy.plan.underwriter if policy.plan else 'Unassigned',
+        'scheme_name': policy.scheme.name if policy.scheme else 'Unassigned',
+        'branch_name': policy.scheme.branch.name if (policy.scheme and policy.scheme.branch) else 'Unassigned',
+        'main_cover': float(policy.cover_amount or (policy.plan.main_cover if policy.plan else 0) or 0),
+        'monthly_premium': float(policy.premium_amount or (policy.plan.premium if policy.plan else 0) or 0),
+        'payment_method': policy.get_payment_method_display(),
+        'debit_day': policy.debit_instruction_day or None,
+        'start_date': policy.start_date.strftime('%Y-%m-%d') if policy.start_date else None,
+        'inception_date': policy.inception_date.strftime('%Y-%m-%d') if policy.inception_date else None,
+        'cover_date': policy.cover_date.strftime('%Y-%m-%d') if policy.cover_date else None,
+        'lapse_warning': policy.lapse_warning,
+        'has_spouse': bool(member and (member.spouse_first_name or '').strip()),
+        'dependents_breakdown': {row['relationship']: row['total'] for row in dep_counts},
+        'dependent_count': sum(row['total'] for row in dep_counts),
+        'beneficiary_count': len(beneficiaries),
+        'beneficiary_total_share_pct': total_share,
+        'completed_payments_count': completed_qs.count(),
+        'total_paid': float(total_paid),
+        'last_payment_date': latest_payment.date.strftime('%Y-%m-%d') if latest_payment else None,
+        'last_payment_amount': float(latest_payment.amount) if latest_payment else None,
+    }
+
+
+def _build_deterministic_summary(snapshot):
+    lines = [
+        '### Policy Overview',
+        f"- **Status:** {snapshot['status']} on **{snapshot['plan_name']}** ({snapshot['scheme_name']} / {snapshot['underwriter']})",
+        f"- **Main Cover:** R{snapshot['main_cover']:,.2f} | **Monthly Premium:** R{snapshot['monthly_premium']:,.2f} ({snapshot['payment_method']})",
+    ]
+    if snapshot['inception_date'] or snapshot['cover_date']:
+        lines.append(
+            f"- **Dates:** Start {snapshot['start_date'] or '—'} | Inception {snapshot['inception_date'] or '—'} | Cover Effective {snapshot['cover_date'] or '—'}"
+        )
+
+    lines.append('')
+    lines.append('### Covered Lives & Beneficiaries')
+    dep_bits = [f"{k}: {v}" for k, v in snapshot['dependents_breakdown'].items()]
+    spouse_txt = 'Spouse included' if snapshot['has_spouse'] else 'No spouse recorded'
+    lines.append(f"- **Family Structure:** Main Member, {spouse_txt}, {snapshot['dependent_count']} dependent(s)" + (f" ({', '.join(dep_bits)})" if dep_bits else ''))
+    share_note = 'Complete (100%)' if snapshot['beneficiary_total_share_pct'] == 100 else f"Attention needed ({snapshot['beneficiary_total_share_pct']}% allocated)"
+    lines.append(f"- **Beneficiaries:** {snapshot['beneficiary_count']} nominated — {share_note}")
+
+    lines.append('')
+    lines.append('### Payment & Lapse Health')
+    if snapshot['completed_payments_count'] > 0:
+        lines.append(
+            f"- **Payments Recorded:** {snapshot['completed_payments_count']} completed payment(s) totalling **R{snapshot['total_paid']:,.2f}** (latest: R{snapshot['last_payment_amount']:,.2f} on {snapshot['last_payment_date']})"
+        )
+    else:
+        lines.append('- **Payments Recorded:** No completed payments yet.')
+
+    if snapshot['lapse_warning'] == 'lapsed':
+        lines.append('- **Lapse Risk:** High — policy is currently flagged as lapsed.')
+    elif snapshot['lapse_warning'] == 'warning':
+        lines.append('- **Lapse Risk:** Elevated — follow up on overdue premium.')
+    else:
+        lines.append('- **Lapse Risk:** None — within expected billing window.')
+
+    lines.append('')
+    lines.append('---')
+    lines.append('*Generated from anonymized policy metrics using Legacy Core built-in policy analytics.*')
+    return '\n'.join(lines)
+
 
 @login_required
 @require_POST
 def generate_policy_summary(request, policy_id):
     """
-    Generate an AI-powered summary of a policy.
-    
-    This view takes a policy ID, retrieves the policy data, and sends it to OpenAI
-    to generate a plain-language summary of the policy status, family structure,
-    lapse risk, and payment behavior.
-    
-    Access is restricted to internal_admin and scheme_manager roles only.
+    Generate a plain-language summary of anonymized policy data.
+    Accessible to superusers, Administrators, Branch Owners, Scheme Managers, and Internal Admins.
     """
-    # Check user role - only users in Internal Admin and Scheme Manager groups can use this feature
-    user_groups = set(request.user.groups.values_list('name', flat=True))
-    
-    if 'Internal Admin' not in user_groups and 'Scheme Manager' not in user_groups:
-        return JsonResponse({
-            'success': False,
-            'error': 'You do not have permission to use the AI Summary feature.'
-        })
-    
-    # Check if user has consented to AI summary
-    try:
-        user_consent = AIUserConsent.objects.filter(user=request.user).first()
-        if not user_consent or not user_consent.summary_consent:
-            return JsonResponse({
-                'success': False,
-                'error': 'You have not provided consent for AI-powered summaries. Please update your preferences in the AI Privacy Controls.'
-            })
-    except Exception as e:
-        logger.error(f"Error checking AI consent: {str(e)}")
-        return JsonResponse({
-            'success': False,
-            'error': 'Error checking AI consent. Please try again later.'
-        })
-    
-    # Get the policy
-    try:
-        policy = get_object_or_404(Policy, id=policy_id)
-    except Exception as e:
-        logger.error(f"Error retrieving policy: {str(e)}")
-        return JsonResponse({
-            'success': False,
-            'error': 'Error retrieving policy data. Please try again later.'
-        })
-    
-    try:
-        # Prepare policy data for the AI
-        # Use anonymized identifiers instead of actual names/IDs
-        policy_data = {
-            'policy_id': f"POLICY_{policy.id}",  # Anonymized ID
-            'status': policy.status,
-            'start_date': policy.start_date.strftime('%Y-%m-%d') if policy.start_date else None,
-            'plan': policy.plan.name if policy.plan else None,
-            'cover_amount': policy.cover_amount,
-            'premium': policy.premium,
-            'payment_method': policy.payment_method,
-            'payment_day': policy.payment_day,
-            'last_payment_date': policy.last_payment_date.strftime('%Y-%m-%d') if policy.last_payment_date else None,
-            'last_payment_amount': policy.last_payment_amount,
-            'lapse_reason': policy.lapse_reason,
-            'has_spouse': policy.member.spouse is not None if policy.member else False,
-            'dependent_count': policy.member.dependents.count() if policy.member else 0,
-            'beneficiary_count': policy.beneficiaries.count(),
-            'branch': policy.branch.name if policy.branch else None,
-            'scheme': policy.scheme.name if policy.scheme else None,
-        }
-        
-        # Log the AI request
-        log_entry = AIRequestLog.objects.create(
-            user=request.user,
-            action='summary',
-            prompt_summary=f"AI summary for policy {policy_data['policy_id']}",
-            model_used=getattr(settings, 'DEFAULT_OPENAI_MODEL', 'gpt-4o'),
-            response_status=True
+    allowed = request.user.is_superuser or user_has_role(
+        request.user, 'Administrator', 'Branch Owner', 'Scheme Manager', 'Internal Admin'
+    )
+    if not allowed:
+        return JsonResponse(
+            {'success': False, 'error': 'You do not have permission to use the AI Summary feature.'},
+            status=403,
         )
-        
-        # Call OpenAI to generate the summary
-        import openai
-        
-        # Get API key from settings
-        api_key = getattr(settings, 'OPENAI_API_KEY', None)
-        if not api_key:
-            api_key = settings.OPENAI_API_KEY
-        
-        if not api_key:
-            logger.error("OpenAI API key not found in settings")
-            return JsonResponse({
-                'success': False,
-                'error': 'OpenAI API key not configured. Please contact the administrator.'
-            })
-        
-        # Prepare the system prompt
-        system_prompt = """
-        You are an assistant generating plain-language summaries of funeral policy data.
-        
-        Your task is to analyze the policy data and provide a clear, concise summary that covers:
-        1. Policy status and basic details
-        2. Family structure (main member, spouse, dependents)
-        3. Payment behavior and history
-        4. Lapse risk assessment (if applicable)
-        5. Any notable aspects of the policy
-        
-        Write in a professional but conversational tone. Use bullet points where appropriate.
-        Focus on the most important information that would help an administrator understand the policy at a glance.
-        
-        IMPORTANT: Never include any personally identifiable information (PII) in your response.
-        Do not make up information that is not provided in the data.
-        If certain information is missing, simply note that it's not available.
-        
-        Format your response in markdown for better readability.
-        """
-        
-        # Call OpenAI API
-        client = openai.OpenAI(api_key=api_key)
-        response = client.chat.completions.create(
-            model=getattr(settings, 'DEFAULT_OPENAI_MODEL', 'gpt-4o'),
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": json.dumps(policy_data)}
-            ],
-            temperature=0.3,  # Lower temperature for more factual responses
-            max_tokens=800,
-            user="anonymous"  # Ensure OpenAI doesn't use our data for training
+
+    policy = _get_scoped_policy_or_none(request, policy_id)
+    if policy is None:
+        return JsonResponse(
+            {'success': False, 'error': 'You do not have access to this policy.'},
+            status=403,
         )
-        
-        # Extract the response
-        ai_response = response.choices[0].message.content.strip()
-        
-        # Add disclaimer
-        disclaimer = """
-        
-        ---
-        
-        *This summary was generated by AI and may not be 100% accurate. Always verify important information directly in the policy details.*
-        """
-        
-        summary = ai_response + disclaimer
-        
-        # Update the log entry with success
-        log_entry.response_status = True
-        log_entry.save()
-        
-        return JsonResponse({
-            'success': True,
-            'summary': summary
-        })
-            
-    except Exception as e:
-        logger.exception(f"Error generating AI summary: {str(e)}")
-        return JsonResponse({
-            'success': False,
-            'error': f'An error occurred: {str(e)}'
-        })
+
+    policy.check_lapse_risk()
+    snapshot = _build_anonymized_policy_snapshot(policy)
+
+    config = get_active_ai_config()
+    provider = config.get('provider', 'heuristic')
+    consent = AIUserConsent.objects.filter(user=request.user).first()
+    has_consent = bool(consent and consent.summary_consent)
+
+    system_prompt = (
+        'You analyze anonymized South African funeral policy servicing data and return a concise markdown summary covering: '
+        '1) Policy status & cover/premium, 2) Family & beneficiaries, 3) Payment behavior & lapse risk, 4) Actionable servicing notes. '
+        'Never invent missing figures and never include personal names or ID numbers.'
+    )
+
+    if has_consent and provider == 'gemini' and config.get('gemini_api_key'):
+        try:
+            from google import genai
+            client = genai.Client(api_key=config['gemini_api_key'], http_options={'timeout': 15000})
+            interaction = client.interactions.create(
+                model=config.get('gemini_model') or 'gemini-4-hydrogen',
+                system_instruction=system_prompt,
+                input=json.dumps(snapshot),
+                store=False,
+                timeout=15.0,
+            )
+            text = (interaction.output_text or '').strip()
+            if text:
+                AIRequestLog.objects.create(
+                    user=request.user,
+                    action='summary',
+                    prompt_summary=f"Gemini policy summary for {snapshot['policy_ref']}",
+                    model_used=config.get('gemini_model') or 'gemini',
+                    response_status=True,
+                )
+                disclaimer = '\n\n---\n*AI summary generated from anonymized data. Always verify details directly in the policy tabs.*'
+                return JsonResponse({'success': True, 'summary': text + disclaimer})
+        except Exception as exc:
+            logger.warning('Gemini policy summary fell back to built-in summary: %s', exc)
+
+    elif has_consent and provider == 'openai' and config.get('openai_api_key'):
+        try:
+            import openai
+            client = openai.OpenAI(api_key=config['openai_api_key'])
+            response = client.chat.completions.create(
+                model=config.get('openai_model') or 'gpt-4o',
+                messages=[
+                    {'role': 'system', 'content': system_prompt},
+                    {'role': 'user', 'content': json.dumps(snapshot)},
+                ],
+                temperature=0.3,
+                max_tokens=700,
+                user='anonymous',
+            )
+            text = (response.choices[0].message.content or '').strip()
+            if text:
+                AIRequestLog.objects.create(
+                    user=request.user,
+                    action='summary',
+                    prompt_summary=f"OpenAI policy summary for {snapshot['policy_ref']}",
+                    model_used=config.get('openai_model') or 'gpt-4o',
+                    response_status=True,
+                )
+                disclaimer = '\n\n---\n*AI summary generated from anonymized data. Always verify details directly in the policy tabs.*'
+                return JsonResponse({'success': True, 'summary': text + disclaimer})
+        except Exception as exc:
+            logger.warning('OpenAI policy summary fell back to built-in summary: %s', exc)
+
+    # Built-in instant summary (used offline, when external API key isn't configured, or when AI consent hasn't been opted into)
+    AIRequestLog.objects.create(
+        user=request.user,
+        action='summary',
+        prompt_summary=f"Built-in policy summary for {snapshot['policy_ref']}",
+        model_used='built-in-analytics',
+        response_status=True,
+    )
+    return JsonResponse({
+        'success': True,
+        'summary': _build_deterministic_summary(snapshot),
+    })

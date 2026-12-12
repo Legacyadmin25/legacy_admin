@@ -16,7 +16,9 @@ from openpyxl import Workbook
 from audit.models import AuditLog
 from branches.models import Bank, Branch
 from members.communications.models import EmailLog, SMSLog, WhatsAppLog
-from members.models import Member, Policy, PolicyNote
+from members.models import Beneficiary, Dependent, Member, Policy, PolicyNote
+from settings_app.models import PlanMemberTier
+from utils.pdf_fonts import pdf_has_embedded_fonts
 from members.models_public_enrollment import EnrollmentLink, PublicApplication
 from members.utils_public_enrollment import convert_application_to_policy
 from payments.models import Payment, PaymentAllocation
@@ -379,3 +381,223 @@ class Stage2PolicyServicingAndEnrollmentTests(TestCase):
         )
         imported_policy = Policy.objects.get(membership_number='SFS00999')
         self.assertEqual(imported_policy.underwriter_policy_number, 'CL-IMPORT-8841')
+
+    # ── 7. Policy Detail Certificate Download & Tenant Scoping ────────────────
+    def test_certificate_download_returns_real_pdf_and_enforces_scope(self):
+        cert_url = reverse('members:download_policy_certificate', args=[self.policy.pk])
+
+        self.client.force_login(self.other_branch_owner)
+        resp_forbidden = self.client.get(cert_url)
+        self.assertEqual(resp_forbidden.status_code, 403)
+
+        self.client.force_login(self.superuser)
+        resp_ok = self.client.get(cert_url)
+        self.assertEqual(resp_ok.status_code, 200)
+        self.assertEqual(resp_ok['Content-Type'], 'application/pdf')
+        pdf_bytes = b''.join(resp_ok.streaming_content)
+        self.assertTrue(pdf_bytes.startswith(b'%PDF'))
+        self.assertTrue(pdf_has_embedded_fonts(pdf_bytes))
+
+    # ── 8. Personal & Address Tabs Display & Persist Safely ───────────────────
+    def test_personal_and_address_tabs_display_and_save_independently(self):
+        self.client.force_login(self.superuser)
+        detail_url = reverse('members:policy_detail', args=[self.policy.pk])
+
+        # Personal tab displays real member data
+        resp_personal = self.client.get(f"{detail_url}?tab=personal")
+        self.assertEqual(resp_personal.status_code, 200)
+        self.assertContains(resp_personal, 'Sipho Dlamini')
+        self.assertContains(resp_personal, '9001015009087')
+        self.assertContains(resp_personal, 'sipho@example.com')
+
+        # Save address first
+        resp_addr_post = self.client.post(
+            f"{detail_url}?tab=address",
+            {
+                'tab': 'address',
+                'save_address': '1',
+                'address-physical_address_line_1': '45 Marine Parade',
+                'address-physical_address_line_2': 'Unit 3',
+                'address-physical_address_city': 'Durban',
+                'address-physical_address_postal_code': '4001',
+            },
+        )
+        self.assertEqual(resp_addr_post.status_code, 302)
+        self.member.refresh_from_db()
+        self.assertEqual(self.member.physical_address_line_1, '45 Marine Parade')
+        self.assertEqual(self.member.physical_address_city, 'Durban')
+
+        resp_addr_get = self.client.get(f"{detail_url}?tab=address")
+        self.assertEqual(resp_addr_get.status_code, 200)
+        self.assertContains(resp_addr_get, '45 Marine Parade')
+        self.assertContains(resp_addr_get, 'physical_address_line_1')
+
+        # Edit personal details without wiping physical address
+        resp_pers_post = self.client.post(
+            f"{detail_url}?tab=personal",
+            {
+                'tab': 'personal',
+                'save_personal': '1',
+                'personal-first_name': 'Sipho',
+                'personal-last_name': 'Dlamini',
+                'personal-id_number': '9001015009086',
+                'personal-gender': 'Male',
+                'personal-date_of_birth': '1990-01-01',
+                'personal-phone_number': '0829998888',
+                'personal-whatsapp_number': '0829998888',
+                'personal-email': 'sipho.updated@example.com',
+            },
+        )
+        self.assertEqual(resp_pers_post.status_code, 302)
+        self.member.refresh_from_db()
+        self.assertEqual(self.member.email, 'sipho.updated@example.com')
+        self.assertEqual(self.member.physical_address_line_1, '45 Marine Parade')
+
+    # ── 9. Dependents & Beneficiaries Display, Add & Delete ───────────────────
+    def test_dependents_and_beneficiaries_tabs_display_and_crud(self):
+        self.client.force_login(self.superuser)
+        detail_url = reverse('members:policy_detail', args=[self.policy.pk])
+
+        PlanMemberTier.objects.create(
+            plan=self.plan_a,
+            user_type='Extended',
+            age_from=18,
+            age_to=64,
+            cover=Decimal('10000.00'),
+            premium=Decimal('55.00'),
+            underwriter_cover=Decimal('10000.00'),
+            underwriter_premium=Decimal('25.00'),
+        )
+
+        # Add Extended dependent via tab POST -> recalculates policy premium
+        resp_dep = self.client.post(
+            f"{detail_url}?tab=dependents",
+            {
+                'tab': 'dependents',
+                'save_dependent': '1',
+                'dep-relationship': 'Extended Family',
+                'dep-first_name': 'Nomsa',
+                'dep-last_name': 'Dlamini',
+                'dep-date_of_birth': '1980-05-10',
+                'dep-gender': 'Female',
+            },
+        )
+        self.assertEqual(resp_dep.status_code, 302)
+        dep = Dependent.objects.get(policy=self.policy, first_name='Nomsa')
+        self.assertEqual(dep.premium_amount, Decimal('55.00'))
+        self.policy.refresh_from_db()
+        self.assertEqual(self.policy.premium_amount, Decimal('250.00'))
+
+        resp_dep_get = self.client.get(f"{detail_url}?tab=dependents")
+        self.assertContains(resp_dep_get, 'Nomsa Dlamini')
+        self.assertContains(resp_dep_get, 'Extended Family')
+        self.assertContains(resp_dep_get, '+R55.00/mo')
+
+        # Delete dependent -> premium returns to base 195.00
+        resp_dep_del = self.client.post(
+            f"{detail_url}?tab=dependents",
+            {'tab': 'dependents', 'delete_dep_id': str(dep.pk)},
+        )
+        self.assertEqual(resp_dep_del.status_code, 302)
+        self.policy.refresh_from_db()
+        self.assertEqual(self.policy.premium_amount, Decimal('195.00'))
+
+        # Add beneficiary and verify real fields render
+        resp_ben = self.client.post(
+            f"{detail_url}?tab=beneficiaries",
+            {
+                'tab': 'beneficiaries',
+                'save_beneficiary': '1',
+                'ben-first_name': 'Thandi',
+                'ben-last_name': 'Mkhize',
+                'ben-id_number': '9404040009081',
+                'ben-relationship_to_main_member': 'Sister',
+                'ben-share': '100',
+            },
+        )
+        self.assertEqual(resp_ben.status_code, 302)
+        ben = Beneficiary.objects.get(policy=self.policy, first_name='Thandi')
+        resp_ben_get = self.client.get(f"{detail_url}?tab=beneficiaries")
+        self.assertContains(resp_ben_get, 'Thandi Mkhize')
+        self.assertContains(resp_ben_get, '9404040009081')
+        self.assertContains(resp_ben_get, 'Sister')
+        self.assertContains(resp_ben_get, '100%')
+
+        # Delete beneficiary
+        resp_ben_del = self.client.post(
+            f"{detail_url}?tab=beneficiaries",
+            {'tab': 'beneficiaries', 'delete_ben_id': str(ben.pk)},
+        )
+        self.assertEqual(resp_ben_del.status_code, 302)
+        self.assertFalse(Beneficiary.objects.filter(pk=ben.pk).exists())
+
+    # ── 10. Brand-New Policy Lapse Risk, Payment Method, Comms & AI Summary ───
+    def test_payment_tab_no_false_lapse_warning_comms_and_ai_summary(self):
+        self.client.force_login(self.superuser)
+        today = timezone.now().date()
+        fresh_policy = Policy.objects.create(
+            member=self.member,
+            scheme=self.scheme_a,
+            plan=self.plan_a,
+            policy_number='SFS00099',
+            membership_number='SFS00099',
+            status='waiting',
+            start_date=today,
+            inception_date=today + relativedelta(days=20),
+            cover_date=today + relativedelta(months=6),
+            payment_method='EFT',
+            eft_agreed=True,
+            cover_amount=Decimal('30000.00'),
+            premium_amount=Decimal('195.00'),
+        )
+
+        # Fresh policy must NOT trigger lapse risk warning
+        self.assertEqual(fresh_policy.check_lapse_risk(), 'none')
+        detail_url = reverse('members:policy_detail', args=[fresh_policy.pk])
+        resp_pay = self.client.get(f"{detail_url}?tab=payment")
+        self.assertEqual(resp_pay.status_code, 200)
+        self.assertContains(resp_pay, 'Configured Payment Method')
+        self.assertContains(resp_pay, 'EFT')
+        self.assertNotContains(resp_pay, 'Lapse Risk Warning')
+
+        # Updating configured payment method via payment_form persists cleanly
+        resp_pay_post = self.client.post(
+            f"{detail_url}?tab=payment",
+            {'tab': 'payment', 'save_payment': '1', 'payment-payment_method': 'EASYPAY'},
+        )
+        self.assertEqual(resp_pay_post.status_code, 302)
+        fresh_policy.refresh_from_db()
+        self.assertEqual(fresh_policy.payment_method, 'EASYPAY')
+
+        # Overdue unpaid policy (> 35 days after inception) DOES trigger warning
+        overdue_policy = Policy.objects.create(
+            member=self.member,
+            scheme=self.scheme_a,
+            plan=self.plan_a,
+            policy_number='SFS00100',
+            membership_number='SFS00100',
+            status='active',
+            start_date=today - relativedelta(days=45),
+            inception_date=today - relativedelta(days=45),
+            cover_date=today + relativedelta(months=5),
+            payment_method='EFT',
+            cover_amount=Decimal('30000.00'),
+            premium_amount=Decimal('195.00'),
+        )
+        self.assertEqual(overdue_policy.check_lapse_risk(), 'warning')
+        resp_overdue = self.client.get(f"{reverse('members:policy_detail', args=[overdue_policy.pk])}?tab=payment")
+        self.assertContains(resp_overdue, 'Lapse Risk Warning')
+
+        # Communications tab shows sender address & free WhatsApp launch
+        resp_comm = self.client.get(f"{detail_url}?tab=communications")
+        self.assertContains(resp_comm, 'Sending from:')
+        self.assertContains(resp_comm, 'Open in WhatsApp (Free Click-to-Chat)')
+
+        # AI Summary tab & endpoint work for admin
+        resp_ai_tab = self.client.get(f"{detail_url}?tab=ai_summary")
+        self.assertContains(resp_ai_tab, 'Generate Summary')
+        resp_ai_api = self.client.post(reverse('members:generate_policy_summary', args=[fresh_policy.pk]))
+        self.assertEqual(resp_ai_api.status_code, 200)
+        ai_payload = resp_ai_api.json()
+        self.assertTrue(ai_payload['success'])
+        self.assertIn('Policy Overview', ai_payload['summary'])

@@ -107,7 +107,7 @@
           {% endif %}
         </div>
         {% if can_edit_policy %}
-        <form method="post" action="{% url 'members:delete_policy_note' policy.id note.id %}" onsubmit="return confirm('Delete this note?');">
+        <form method="post" action="{% url 'members:delete_policy_note' policy.id note.id %}" class="shrink-0 w-auto" onsubmit="return confirm('Delete this note?');">
           {% csrf_token %}
           <button type="submit" class="text-xs text-rose-600 hover:text-rose-800 font-medium">Delete</button>
         </form>

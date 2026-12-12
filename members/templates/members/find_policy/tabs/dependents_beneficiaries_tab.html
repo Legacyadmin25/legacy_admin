@@ -2,302 +2,277 @@
 
 {% if type == 'dependents' %}
   <!-- Dependents Section -->
-  <div class="bg-white px-6 py-6">
-    <div class="md:grid md:grid-cols-3 md:gap-6">
-      <div class="md:col-span-1">
-        <h3 class="text-lg font-medium leading-6 text-gray-900">Dependents</h3>
-        <p class="mt-1 text-sm text-gray-500">
-          Manage policy dependents and their details.
-        </p>
+  <div class="p-6 space-y-6 text-gray-900">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 class="text-xl font-bold text-gray-900">Dependents &amp; Extended Family</h2>
+        <p class="text-sm text-gray-500">Covered family members linked to this policy and their monthly extra rates.</p>
       </div>
-      
-      <div class="mt-5 md:mt-0 md:col-span-2">
-        <!-- Dependents List -->
-        <div class="mb-8">
-          <div class="flex justify-between items-center mb-4">
-            <h4 class="text-md font-medium text-gray-900">Current Dependents</h4>
-          </div>
-          
-          {% if policy.dependents.all %}
-            <div class="flex flex-col">
-              <div class="-my-2 overflow-x-auto sm:-mx-6 lg:-mx-8">
-                <div class="py-2 align-middle inline-block min-w-full sm:px-6 lg:px-8">
-                  <div class="shadow overflow-hidden border-b border-gray-200 sm:rounded-lg">
-                    <table class="min-w-full divide-y divide-gray-200">
-                      <thead class="bg-gray-50">
-                        <tr>
-                          <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Name</th>
-                          <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Relationship</th>
-                          <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Date of Birth</th>
-                          <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody class="bg-white divide-y divide-gray-200">
-                        {% for dependent in policy.dependents.all %}
-                          <tr>
-                            <td class="px-6 py-4 whitespace-nowrap">
-                              <div class="flex items-center">
-                                <div class="text-sm font-medium text-gray-900">
-                                  {{ dependent.first_name }} {{ dependent.last_name }}
-                                </div>
-                              </div>
-                            </td>
-                            <td class="px-6 py-4 whitespace-nowrap">
-                              <div class="text-sm text-gray-900">{{ dependent.get_relationship_display }}</div>
-                            </td>
-                            <td class="px-6 py-4 whitespace-nowrap">
-                              <div class="text-sm text-gray-900">{{ dependent.date_of_birth|date:"M d, Y" }}</div>
-                            </td>
-                            <td class="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                              <a href="?tab=dependents&edit_dep_id={{ dependent.id }}" class="text-yellow-600 hover:text-yellow-900 mr-3">Edit</a>
-                              <form method="post" action="{% url 'members:policy_detail' policy.id %}" class="inline" data-confirm="Are you sure you want to delete this dependent?">
-                                {% csrf_token %}
-                                <input type="hidden" name="tab" value="dependents">
-                                <input type="hidden" name="delete_dep_id" value="{{ dependent.id }}">
-                                <button type="submit" class="text-red-600 hover:text-red-900">Delete</button>
-                              </form>
-                            </td>
-                          </tr>
-                        {% endfor %}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              </div>
-            </div>
-          {% else %}
-            <div class="text-center py-4 bg-gray-50 rounded-lg">
-              <p class="text-gray-500">No dependents found.</p>
-            </div>
-          {% endif %}
-        </div>
-        
-        <!-- Add/Edit Dependent Form -->
-        {% if editing_dependent %}
-          <form method="post" action="{% url 'members:policy_detail' policy.id %}" data-tab-submit>
-            {% csrf_token %}
-            <input type="hidden" name="tab" value="dependents">
-            <input type="hidden" name="edit_dep_id" value="{{ editing_dependent.pk }}">
-            
-            <div class="shadow overflow-hidden sm:rounded-md">
-              <div class="px-4 py-5 bg-white sm:p-6">
-                <h4 class="text-md font-medium text-gray-900 mb-4">Edit Dependent</h4>
-                <div class="grid grid-cols-6 gap-6">
-                  {% for field in edit_dep_form %}
-                    <div class="col-span-6 sm:col-span-3">
-                      <label for="{{ field.id_for_label }}" class="block text-sm font-medium text-gray-700">
-                        {{ field.label }}
-                        {% if field.field.required %}<span class="text-red-500">*</span>{% endif %}
-                      </label>
-                      {% render_field field class="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm" %}
-                      {% if field.help_text %}
-                        <p class="mt-1 text-sm text-gray-500">{{ field.help_text }}</p>
-                      {% endif %}
-                      {% if field.errors %}
-                        <p class="mt-1 text-sm text-red-600">{{ field.errors|join:", " }}</p>
-                      {% endif %}
-                    </div>
-                  {% endfor %}
-                </div>
-              </div>
-              
-              <div class="px-4 py-3 bg-gray-50 text-right sm:px-6">
-                <a href="?tab=dependents" class="inline-flex justify-center py-2 px-4 border border-gray-300 shadow-sm text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 mr-2">
-                  Cancel
-                </a>
-                <button type="submit" name="update_dependent" class="inline-flex justify-center py-2 px-4 border border-transparent shadow-sm text-sm font-medium rounded-md text-white bg-yellow-600 hover:bg-yellow-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-yellow-500">
-                  Update Dependent
-                </button>
-              </div>
-            </div>
-          </form>
-        {% else %}
-          <form method="post" action="{% url 'members:policy_detail' policy.id %}" data-tab-submit>
-            {% csrf_token %}
-            <input type="hidden" name="tab" value="dependents">
-            
-            <div class="shadow overflow-hidden sm:rounded-md">
-              <div class="px-4 py-5 bg-white sm:p-6">
-                <h4 class="text-md font-medium text-gray-900 mb-4">Add New Dependent</h4>
-                <div class="grid grid-cols-6 gap-6">
-                  {% for field in dep_form %}
-                    <div class="col-span-6 sm:col-span-3">
-                      <label for="{{ field.id_for_label }}" class="block text-sm font-medium text-gray-700">
-                        {{ field.label }}
-                        {% if field.field.required %}<span class="text-red-500">*</span>{% endif %}
-                      </label>
-                      {% render_field field class="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm" %}
-                      {% if field.help_text %}
-                        <p class="mt-1 text-sm text-gray-500">{{ field.help_text }}</p>
-                      {% endif %}
-                      {% if field.errors %}
-                        <p class="mt-1 text-sm text-red-600">{{ field.errors|join:", " }}</p>
-                      {% endif %}
-                    </div>
-                  {% endfor %}
-                </div>
-              </div>
-              
-              <div class="px-4 py-3 bg-gray-50 text-right sm:px-6">
-                <button type="submit" name="save_dependent" class="inline-flex justify-center py-2 px-4 border border-transparent shadow-sm text-sm font-medium rounded-md text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500">
-                  Add Dependent
-                </button>
-              </div>
-            </div>
-          </form>
-        {% endif %}
+      <div class="rounded-lg border border-gray-200 bg-gray-50 px-4 py-2 text-xs text-gray-700">
+        Current Monthly Total: <strong class="text-emerald-700 text-sm">R{{ policy.premium_amount|default:0|floatformat:2 }}</strong>
       </div>
     </div>
+
+    {% if member.spouse_first_name %}
+    <div class="rounded-lg border border-indigo-200 bg-indigo-50/40 p-4 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <div class="text-xs font-semibold uppercase tracking-wide text-indigo-700">Primary Spouse on Member Profile</div>
+        <div class="mt-0.5 text-sm font-semibold text-gray-900">{{ member.spouse_first_name }} {{ member.spouse_last_name }}</div>
+        <div class="text-xs text-gray-600">
+          ID / Passport: <span class="font-mono">{{ member.spouse_id_number|default:member.spouse_passport_number|default:"—" }}</span>
+          {% if member.spouse_date_of_birth %}&middot; DOB: {{ member.spouse_date_of_birth|date:"d M Y" }}{% endif %}
+          {% if member.spouse_phone_number %}&middot; {{ member.spouse_phone_number }}{% endif %}
+        </div>
+      </div>
+      <span class="inline-flex items-center rounded-full bg-indigo-100 px-2.5 py-0.5 text-xs font-semibold text-indigo-800">Spouse</span>
+    </div>
+    {% endif %}
+
+    <!-- Dependents Table -->
+    <div class="rounded-lg border border-gray-200 bg-white overflow-x-auto">
+      <div class="px-5 py-3 border-b border-gray-200 bg-gray-50 flex items-center justify-between">
+        <h3 class="text-sm font-bold text-gray-800">Current Dependents ({{ dependents|length }})</h3>
+      </div>
+      {% if dependents %}
+      <table class="min-w-full divide-y divide-gray-200 text-sm">
+        <thead class="bg-gray-50 text-xs uppercase text-gray-600">
+          <tr>
+            <th class="px-4 py-3 text-left">Name</th>
+            <th class="px-4 py-3 text-left">Relationship</th>
+            <th class="px-4 py-3 text-left">ID Number</th>
+            <th class="px-4 py-3 text-left">Date of Birth</th>
+            <th class="px-4 py-3 text-right">Cover</th>
+            <th class="px-4 py-3 text-right">Monthly Extra</th>
+            {% if can_edit_policy %}<th class="px-4 py-3 text-right">Actions</th>{% endif %}
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-gray-100">
+          {% for dependent in dependents %}
+          <tr class="hover:bg-gray-50">
+            <td class="px-4 py-3 font-medium text-gray-900">{{ dependent.first_name }} {{ dependent.last_name }}</td>
+            <td class="px-4 py-3 text-gray-700">{{ dependent.relationship|default:"—" }}</td>
+            <td class="px-4 py-3 font-mono text-xs text-gray-700">{{ dependent.id_number|default:"—" }}</td>
+            <td class="px-4 py-3 text-gray-700">{{ dependent.date_of_birth|date:"d M Y"|default:"—" }}</td>
+            <td class="px-4 py-3 text-right font-mono text-gray-900">
+              {% if dependent.cover_amount %}R{{ dependent.cover_amount|floatformat:2 }}{% else %}—{% endif %}
+            </td>
+            <td class="px-4 py-3 text-right">
+              {% if dependent.premium_amount and dependent.premium_amount > 0 %}
+                <span class="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">
+                  +R{{ dependent.premium_amount|floatformat:2 }}/mo
+                </span>
+              {% else %}
+                <span class="inline-flex items-center rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">
+                  Included
+                </span>
+              {% endif %}
+            </td>
+            {% if can_edit_policy %}
+            <td class="px-4 py-3 text-right whitespace-nowrap text-xs font-medium space-x-3">
+              <a href="?tab=dependents&edit_dep_id={{ dependent.id }}" class="text-blue-600 hover:text-blue-800">Edit</a>
+              <form method="post" action="{% url 'members:policy_detail' policy.id %}?tab=dependents" class="inline w-auto" onsubmit="return confirm('Delete this dependent?');">
+                {% csrf_token %}
+                <input type="hidden" name="tab" value="dependents">
+                <input type="hidden" name="delete_dep_id" value="{{ dependent.id }}">
+                <button type="submit" class="text-rose-600 hover:text-rose-800">Delete</button>
+              </form>
+            </td>
+            {% endif %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <div class="p-8 text-center text-sm text-gray-500">
+        No dependents or extended family members linked to this policy.
+      </div>
+      {% endif %}
+    </div>
+
+    <!-- Add / Edit Dependent Form -->
+    {% if can_edit_policy %}
+    <div class="rounded-lg border border-gray-200 bg-white overflow-hidden">
+      {% if editing_dependent %}
+      <form method="post" action="{% url 'members:policy_detail' policy.id %}?tab=dependents">
+        {% csrf_token %}
+        <input type="hidden" name="tab" value="dependents">
+        <input type="hidden" name="edit_dep_id" value="{{ editing_dependent.pk }}">
+        <div class="px-5 py-4 border-b border-gray-200 bg-gray-50">
+          <h3 class="text-sm font-bold text-gray-800">Edit Dependent: {{ editing_dependent.first_name }} {{ editing_dependent.last_name }}</h3>
+        </div>
+        <div class="p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {% for field in edit_dep_form %}
+          <div>
+            <label for="{{ field.id_for_label }}" class="block text-xs font-semibold text-gray-700 mb-1">
+              {{ field.label }}{% if field.field.required %} <span class="text-red-500">*</span>{% endif %}
+            </label>
+            {% render_field field class="block w-full rounded-md border border-gray-300 py-2 px-3 text-sm" %}
+            {% if field.errors %}<p class="mt-1 text-xs text-red-600">{{ field.errors|join:", " }}</p>{% endif %}
+          </div>
+          {% endfor %}
+        </div>
+        <div class="px-5 py-3 bg-gray-50 border-t border-gray-200 flex justify-end gap-2">
+          <a href="?tab=dependents" class="inline-flex items-center rounded-md border border-gray-300 bg-white px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50">Cancel</a>
+          <button type="submit" name="update_dependent" class="inline-flex items-center rounded-md bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700">
+            Update Dependent
+          </button>
+        </div>
+      </form>
+      {% else %}
+      <form method="post" action="{% url 'members:policy_detail' policy.id %}?tab=dependents">
+        {% csrf_token %}
+        <input type="hidden" name="tab" value="dependents">
+        <div class="px-5 py-4 border-b border-gray-200 bg-gray-50">
+          <h3 class="text-sm font-bold text-gray-800">Add New Dependent</h3>
+        </div>
+        {% if dep_form.non_field_errors %}
+        <div class="mx-5 mt-4 rounded-md border border-rose-300 bg-rose-50 p-3 text-xs text-rose-800">{{ dep_form.non_field_errors }}</div>
+        {% endif %}
+        <div class="p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {% for field in dep_form %}
+          <div>
+            <label for="{{ field.id_for_label }}" class="block text-xs font-semibold text-gray-700 mb-1">
+              {{ field.label }}{% if field.field.required %} <span class="text-red-500">*</span>{% endif %}
+            </label>
+            {% render_field field class="block w-full rounded-md border border-gray-300 py-2 px-3 text-sm" %}
+            {% if field.errors %}<p class="mt-1 text-xs text-red-600">{{ field.errors|join:", " }}</p>{% endif %}
+          </div>
+          {% endfor %}
+        </div>
+        <div class="px-5 py-3 bg-gray-50 border-t border-gray-200 flex justify-end">
+          <button type="submit" name="save_dependent" class="inline-flex items-center rounded-md bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700">
+            <i class="fa-solid fa-plus mr-1.5"></i> Add Dependent
+          </button>
+        </div>
+      </form>
+      {% endif %}
+    </div>
+    {% endif %}
   </div>
 {% endif %}
 
 {% if type == 'beneficiaries' %}
   <!-- Beneficiaries Section -->
-  <div class="bg-white px-6 py-6">
-    <div class="md:grid md:grid-cols-3 md:gap-6">
-      <div class="md:col-span-1">
-        <h3 class="text-lg font-medium leading-6 text-gray-900">Beneficiaries</h3>
-        <p class="mt-1 text-sm text-gray-500">
-          Manage policy beneficiaries and their details.
-        </p>
+  <div class="p-6 space-y-6 text-gray-900">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 class="text-xl font-bold text-gray-900">Beneficiaries</h2>
+        <p class="text-sm text-gray-500">Nominated claim recipients and payout percentage allocation.</p>
       </div>
-      
-      <div class="mt-5 md:mt-0 md:col-span-2">
-        <!-- Beneficiaries List -->
-        <div class="mb-8">
-          <div class="flex justify-between items-center mb-4">
-            <h4 class="text-md font-medium text-gray-900">Current Beneficiaries</h4>
-          </div>
-          
-          {% if policy.beneficiaries.all %}
-            <div class="flex flex-col">
-              <div class="-my-2 overflow-x-auto sm:-mx-6 lg:-mx-8">
-                <div class="py-2 align-middle inline-block min-w-full sm:px-6 lg:px-8">
-                  <div class="shadow overflow-hidden border-b border-gray-200 sm:rounded-lg">
-                    <table class="min-w-full divide-y divide-gray-200">
-                      <thead class="bg-gray-50">
-                        <tr>
-                          <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Name</th>
-                          <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Relationship</th>
-                          <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Allocation</th>
-                          <th scope="col" class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody class="bg-white divide-y divide-gray-200">
-                        {% for beneficiary in policy.beneficiaries.all %}
-                          <tr>
-                            <td class="px-6 py-4 whitespace-nowrap">
-                              <div class="flex items-center">
-                                <div class="text-sm font-medium text-gray-900">
-                                  {{ beneficiary.first_name }} {{ beneficiary.last_name }}
-                                </div>
-                              </div>
-                            </td>
-                            <td class="px-6 py-4 whitespace-nowrap">
-                              <div class="text-sm text-gray-900">{{ beneficiary.get_relationship_display }}</div>
-                            </td>
-                            <td class="px-6 py-4 whitespace-nowrap">
-                              <div class="text-sm text-gray-900">{{ beneficiary.allocation }}%</div>
-                            </td>
-                            <td class="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                              <a href="?tab=beneficiaries&edit_ben_id={{ beneficiary.id }}" class="text-yellow-600 hover:text-yellow-900 mr-3">Edit</a>
-                              <form method="post" action="{% url 'members:policy_detail' policy.id %}" class="inline" data-confirm="Are you sure you want to delete this beneficiary?">
-                                {% csrf_token %}
-                                <input type="hidden" name="tab" value="beneficiaries">
-                                <input type="hidden" name="delete_ben_id" value="{{ beneficiary.id }}">
-                                <button type="submit" class="text-red-600 hover:text-red-900">Delete</button>
-                              </form>
-                            </td>
-                          </tr>
-                        {% endfor %}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              </div>
-            </div>
-          {% else %}
-            <div class="text-center py-4 bg-gray-50 rounded-lg">
-              <p class="text-gray-500">No beneficiaries found.</p>
-            </div>
-          {% endif %}
-        </div>
-        
-        <!-- Add/Edit Beneficiary Form -->
-        {% if editing_beneficiary %}
-          <form method="post" action="{% url 'members:policy_detail' policy.id %}" data-tab-submit>
-            {% csrf_token %}
-            <input type="hidden" name="tab" value="beneficiaries">
-            <input type="hidden" name="edit_ben_id" value="{{ editing_beneficiary.pk }}">
-            
-            <div class="shadow overflow-hidden sm:rounded-md">
-              <div class="px-4 py-5 bg-white sm:p-6">
-                <h4 class="text-md font-medium text-gray-900 mb-4">Edit Beneficiary</h4>
-                <div class="grid grid-cols-6 gap-6">
-                  {% for field in edit_ben_form %}
-                    <div class="col-span-6 sm:col-span-3">
-                      <label for="{{ field.id_for_label }}" class="block text-sm font-medium text-gray-700">
-                        {{ field.label }}
-                        {% if field.field.required %}<span class="text-red-500">*</span>{% endif %}
-                      </label>
-                      {% render_field field class="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm" %}
-                      {% if field.help_text %}
-                        <p class="mt-1 text-sm text-gray-500">{{ field.help_text }}</p>
-                      {% endif %}
-                      {% if field.errors %}
-                        <p class="mt-1 text-sm text-red-600">{{ field.errors|join:", " }}</p>
-                      {% endif %}
-                    </div>
-                  {% endfor %}
-                </div>
-              </div>
-              
-              <div class="px-4 py-3 bg-gray-50 text-right sm:px-6">
-                <a href="?tab=beneficiaries" class="inline-flex justify-center py-2 px-4 border border-gray-300 shadow-sm text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 mr-2">
-                  Cancel
-                </a>
-                <button type="submit" name="update_beneficiary" class="inline-flex justify-center py-2 px-4 border border-transparent shadow-sm text-sm font-medium rounded-md text-white bg-yellow-600 hover:bg-yellow-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-yellow-500">
-                  Update Beneficiary
-                </button>
-              </div>
-            </div>
-          </form>
-        {% else %}
-          <form method="post" action="{% url 'members:policy_detail' policy.id %}" data-tab-submit>
-            {% csrf_token %}
-            <input type="hidden" name="tab" value="beneficiaries">
-            
-            <div class="shadow overflow-hidden sm:rounded-md">
-              <div class="px-4 py-5 bg-white sm:p-6">
-                <h4 class="text-md font-medium text-gray-900 mb-4">Add New Beneficiary</h4>
-                <div class="grid grid-cols-6 gap-6">
-                  {% for field in ben_form %}
-                    <div class="col-span-6 sm:col-span-3">
-                      <label for="{{ field.id_for_label }}" class="block text-sm font-medium text-gray-700">
-                        {{ field.label }}
-                        {% if field.field.required %}<span class="text-red-500">*</span>{% endif %}
-                      </label>
-                      {% render_field field class="mt-1 block w-full border border-gray-300 rounded-md shadow-sm py-2 px-3 focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm" %}
-                      {% if field.help_text %}
-                        <p class="mt-1 text-sm text-gray-500">{{ field.help_text }}</p>
-                      {% endif %}
-                      {% if field.errors %}
-                        <p class="mt-1 text-sm text-red-600">{{ field.errors|join:", " }}</p>
-                      {% endif %}
-                    </div>
-                  {% endfor %}
-                </div>
-              </div>
-              
-              <div class="px-4 py-3 bg-gray-50 text-right sm:px-6">
-                <button type="submit" name="save_beneficiary" class="inline-flex justify-center py-2 px-4 border border-transparent shadow-sm text-sm font-medium rounded-md text-white bg-green-600 hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-green-500">
-                  Add Beneficiary
-                </button>
-              </div>
-            </div>
-          </form>
-        {% endif %}
+      <div class="rounded-lg border border-gray-200 bg-gray-50 px-4 py-2 text-xs text-gray-700">
+        Total Allocated:
+        <strong class="text-sm {% if total_beneficiary_share == 100 %}text-emerald-700{% else %}text-amber-700{% endif %}">
+          {{ total_beneficiary_share|default:0 }}% / 100%
+        </strong>
       </div>
     </div>
+
+    <!-- Beneficiaries Table -->
+    <div class="rounded-lg border border-gray-200 bg-white overflow-x-auto">
+      <div class="px-5 py-3 border-b border-gray-200 bg-gray-50 flex items-center justify-between">
+        <h3 class="text-sm font-bold text-gray-800">Current Beneficiaries ({{ beneficiaries|length }})</h3>
+      </div>
+      {% if beneficiaries %}
+      <table class="min-w-full divide-y divide-gray-200 text-sm">
+        <thead class="bg-gray-50 text-xs uppercase text-gray-600">
+          <tr>
+            <th class="px-4 py-3 text-left">Name</th>
+            <th class="px-4 py-3 text-left">ID Number</th>
+            <th class="px-4 py-3 text-left">Relationship</th>
+            <th class="px-4 py-3 text-right">Share</th>
+            {% if can_edit_policy %}<th class="px-4 py-3 text-right">Actions</th>{% endif %}
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-gray-100">
+          {% for beneficiary in beneficiaries %}
+          <tr class="hover:bg-gray-50">
+            <td class="px-4 py-3 font-medium text-gray-900">{{ beneficiary.first_name }} {{ beneficiary.last_name }}</td>
+            <td class="px-4 py-3 font-mono text-xs text-gray-700">{{ beneficiary.id_number|default:"—" }}</td>
+            <td class="px-4 py-3 text-gray-700">{{ beneficiary.relationship_to_main_member|default:"—" }}</td>
+            <td class="px-4 py-3 text-right font-semibold text-emerald-700">{{ beneficiary.share|default:0 }}%</td>
+            {% if can_edit_policy %}
+            <td class="px-4 py-3 text-right whitespace-nowrap text-xs font-medium space-x-3">
+              <a href="?tab=beneficiaries&edit_ben_id={{ beneficiary.id }}" class="text-blue-600 hover:text-blue-800">Edit</a>
+              <form method="post" action="{% url 'members:policy_detail' policy.id %}?tab=beneficiaries" class="inline w-auto" onsubmit="return confirm('Delete this beneficiary?');">
+                {% csrf_token %}
+                <input type="hidden" name="tab" value="beneficiaries">
+                <input type="hidden" name="delete_ben_id" value="{{ beneficiary.id }}">
+                <button type="submit" class="text-rose-600 hover:text-rose-800">Delete</button>
+              </form>
+            </td>
+            {% endif %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <div class="p-8 text-center text-sm text-gray-500">
+        No beneficiaries recorded for this policy yet.
+      </div>
+      {% endif %}
+    </div>
+
+    <!-- Add / Edit Beneficiary Form -->
+    {% if can_edit_policy %}
+    <div class="rounded-lg border border-gray-200 bg-white overflow-hidden">
+      {% if editing_beneficiary %}
+      <form method="post" action="{% url 'members:policy_detail' policy.id %}?tab=beneficiaries">
+        {% csrf_token %}
+        <input type="hidden" name="tab" value="beneficiaries">
+        <input type="hidden" name="edit_ben_id" value="{{ editing_beneficiary.pk }}">
+        <div class="px-5 py-4 border-b border-gray-200 bg-gray-50">
+          <h3 class="text-sm font-bold text-gray-800">Edit Beneficiary: {{ editing_beneficiary.first_name }} {{ editing_beneficiary.last_name }}</h3>
+        </div>
+        {% if edit_ben_form.non_field_errors %}
+        <div class="mx-5 mt-4 rounded-md border border-rose-300 bg-rose-50 p-3 text-xs text-rose-800">{{ edit_ben_form.non_field_errors }}</div>
+        {% endif %}
+        <div class="p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {% for field in edit_ben_form %}
+          <div>
+            <label for="{{ field.id_for_label }}" class="block text-xs font-semibold text-gray-700 mb-1">
+              {{ field.label }}{% if field.field.required %} <span class="text-red-500">*</span>{% endif %}
+            </label>
+            {% render_field field class="block w-full rounded-md border border-gray-300 py-2 px-3 text-sm" %}
+            {% if field.errors %}<p class="mt-1 text-xs text-red-600">{{ field.errors|join:", " }}</p>{% endif %}
+          </div>
+          {% endfor %}
+        </div>
+        <div class="px-5 py-3 bg-gray-50 border-t border-gray-200 flex justify-end gap-2">
+          <a href="?tab=beneficiaries" class="inline-flex items-center rounded-md border border-gray-300 bg-white px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50">Cancel</a>
+          <button type="submit" name="update_beneficiary" class="inline-flex items-center rounded-md bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700">
+            Update Beneficiary
+          </button>
+        </div>
+      </form>
+      {% else %}
+      <form method="post" action="{% url 'members:policy_detail' policy.id %}?tab=beneficiaries">
+        {% csrf_token %}
+        <input type="hidden" name="tab" value="beneficiaries">
+        <div class="px-5 py-4 border-b border-gray-200 bg-gray-50">
+          <h3 class="text-sm font-bold text-gray-800">Add New Beneficiary</h3>
+        </div>
+        {% if ben_form.non_field_errors %}
+        <div class="mx-5 mt-4 rounded-md border border-rose-300 bg-rose-50 p-3 text-xs text-rose-800">{{ ben_form.non_field_errors }}</div>
+        {% endif %}
+        <div class="p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {% for field in ben_form %}
+          <div>
+            <label for="{{ field.id_for_label }}" class="block text-xs font-semibold text-gray-700 mb-1">
+              {{ field.label }}{% if field.field.required %} <span class="text-red-500">*</span>{% endif %}
+            </label>
+            {% render_field field class="block w-full rounded-md border border-gray-300 py-2 px-3 text-sm" %}
+            {% if field.errors %}<p class="mt-1 text-xs text-red-600">{{ field.errors|join:", " }}</p>{% endif %}
+          </div>
+          {% endfor %}
+        </div>
+        <div class="px-5 py-3 bg-gray-50 border-t border-gray-200 flex justify-end">
+          <button type="submit" name="save_beneficiary" class="inline-flex items-center rounded-md bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700">
+            <i class="fa-solid fa-plus mr-1.5"></i> Add Beneficiary
+          </button>
+        </div>
+      </form>
+      {% endif %}
+    </div>
+    {% endif %}
   </div>
 {% endif %}

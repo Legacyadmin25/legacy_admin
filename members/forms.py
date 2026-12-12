@@ -505,9 +505,71 @@ class NotesForm(forms.Form):
 
 # ——— Edit forms reuse the above behavior ————————————————
 
-class PersonalDetailsEditForm(PersonalDetailsForm):
-    """Identical to PersonalDetailsForm for inline editing."""
-    pass
+class PersonalDetailsEditForm(forms.ModelForm):
+    """Inline edit form for member personal and contact fields (excludes physical address)."""
+
+    date_of_birth = forms.DateField(
+        required=True,
+        widget=forms.DateInput(format='%Y-%m-%d', attrs={'type': 'date', 'max': date.today().isoformat()}),
+        input_formats=['%Y-%m-%d'],
+    )
+
+    class Meta:
+        model = Member
+        fields = [
+            'title',
+            'first_name',
+            'last_name',
+            'id_number',
+            'passport_number',
+            'gender',
+            'date_of_birth',
+            'phone_number',
+            'whatsapp_number',
+            'email',
+            'marital_status',
+            'nationality',
+            'country_of_birth',
+            'country_of_residence',
+        ]
+        widgets = {
+            'id_number': forms.TextInput(attrs={'maxlength': '13', 'placeholder': '13-digit SA ID number'}),
+            'passport_number': forms.TextInput(attrs={'placeholder': 'Passport number (if foreign national)'}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for optional_field in (
+            'title', 'id_number', 'passport_number', 'whatsapp_number',
+            'email', 'marital_status', 'nationality', 'country_of_birth', 'country_of_residence',
+        ):
+            self.fields[optional_field].required = False
+
+    def clean(self):
+        cleaned = super().clean()
+        id_number = (cleaned.get('id_number') or '').strip()
+        passport_number = (cleaned.get('passport_number') or '').strip()
+        cleaned['id_number'] = id_number or None
+        cleaned['passport_number'] = passport_number
+
+        if not id_number and not passport_number:
+            self.add_error('id_number', _('Provide either a South African ID number or a Passport number.'))
+            return cleaned
+
+        if id_number:
+            if not id_number.isdigit() or len(id_number) != 13 or not luhn_check(id_number):
+                self.add_error('id_number', _('Invalid South African ID number.'))
+                return cleaned
+            valid, id_dob, id_gender = validate_id_number(id_number)
+            if not valid:
+                self.add_error('id_number', _('Invalid South African ID number.'))
+                return cleaned
+            if not cleaned.get('date_of_birth') and id_dob:
+                cleaned['date_of_birth'] = id_dob
+            if not cleaned.get('gender') and id_gender:
+                cleaned['gender'] = id_gender
+
+        return cleaned
 
 
 class AddressEditForm(forms.ModelForm):

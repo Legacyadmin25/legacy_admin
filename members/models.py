@@ -269,31 +269,50 @@ class Policy(models.Model):
         
     def check_lapse_risk(self):
         """
-        Check if the policy is at risk of lapsing based on payment history.
-        Updates the lapse_warning field and returns the warning level.
-        
-        Returns:
-            str: 'none', 'warning', or 'lapsed'
+        Check if the policy is at risk of lapsing based on payment history and inception date.
+        Newly created or pre-inception policies are never marked at risk within 30 days of inception.
         """
         from payments.models import Payment
-        
-        # Get the latest completed payment
+
+        if self.status in ('cancelled', 'claimed'):
+            if self.lapse_warning != 'none':
+                self.lapse_warning = 'none'
+                self.save(update_fields=['lapse_warning'])
+            return self.lapse_warning
+
+        today = timezone.now().date()
+        lapse_months = getattr(self.plan, 'lapse_period', 2) if self.plan_id else 2
+        lapse_days = max(60, int(lapse_months or 2) * 30)
+        warning_days = max(35, lapse_days - 15)
+
         latest_payment = Payment.objects.filter(
             policy=self,
             status='COMPLETED'
         ).order_by('-date').first()
-        
+
         if not latest_payment:
-            # No payments found
-            self.lapse_warning = 'warning'
-            self.save(update_fields=['lapse_warning'])
-            return self.lapse_warning
-        
-        # Calculate days since last payment using plan lapse_period (months * 30, min 60d)
-        days_since_payment = (timezone.now().date() - latest_payment.date).days
-        lapse_months = getattr(self.plan, 'lapse_period', 2) if self.plan_id else 2
-        lapse_days = max(60, int(lapse_months or 2) * 30)
-        warning_days = max(35, lapse_days - 15)
+            reference_date = (
+                self.inception_date
+                or self.start_date
+                or (self.created_at.date() if self.created_at else today)
+            )
+            days_since_inception = (today - reference_date).days
+            if days_since_inception <= 30:
+                if self.lapse_warning != 'none':
+                    self.lapse_warning = 'none'
+                    self.save(update_fields=['lapse_warning'])
+                return self.lapse_warning
+            elif days_since_inception > lapse_days:
+                self.lapse_warning = 'lapsed'
+                self.status = 'lapsed'
+                self.save(update_fields=['lapse_warning', 'status'])
+                return self.lapse_warning
+            else:
+                self.lapse_warning = 'warning'
+                self.save(update_fields=['lapse_warning'])
+                return self.lapse_warning
+
+        days_since_payment = (today - latest_payment.date).days
 
         if days_since_payment > lapse_days:
             self.lapse_warning = 'lapsed'
@@ -307,7 +326,7 @@ class Policy(models.Model):
             self.lapse_warning = 'none'
             if self.status in ('grace', 'lapsed'):
                 self.status = 'active'
-        
+
         self.save(update_fields=['lapse_warning', 'status'])
         return self.lapse_warning
 
