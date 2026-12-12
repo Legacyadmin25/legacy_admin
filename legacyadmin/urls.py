@@ -6,6 +6,7 @@ from django.conf.urls.static import static
 from django.views.generic import RedirectView, TemplateView
 from django.views.static import serve
 from dashboard.views import index as dashboard_home
+from members.views_short_links import diy_join_redirect
 from .health import health_check, readiness_probe, liveness_probe
 from .metrics import metrics_view
 
@@ -32,6 +33,9 @@ urlpatterns = [
 
     # Dashboard
     path('dashboard/', include(('dashboard.urls', 'dashboard'), namespace='dashboard')),
+
+    # Branded Agent DIY Join Links (e.g. https://legacyadmin.co.za/join/<agent_code>/)
+    path('join/<slug:agent_ref>/', diy_join_redirect, name='diy_join'),
 
     # Public Enrollment (No auth required)
     path('apply/', include(('members.urls_public_enrollment', 'public_enrollment'), namespace='public_enrollment')),

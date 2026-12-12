@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{ scheme.name }} &mdash; Online Funeral Cover Application</title>
+
+  <!-- Canonical & Immediate Redirect for Humans Viewing Directly -->
+  <link rel="canonical" href="{{ join_url }}">
+  {% if not preview_only %}
+  <meta http-equiv="refresh" content="0;url={{ target_url }}">
+  {% endif %}
+
+  <!-- WhatsApp / Open Graph Rich Preview Card -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="{{ scheme.name }}">
+  <meta property="og:title" content="{{ scheme.name }} — Online Funeral Cover Application">
+  <meta property="og:description" content="Apply online for funeral cover with {{ scheme.name }} (Referred by {{ agent_name }}). Fast, secure, mobile-friendly self-service application.">
+  <meta property="og:url" content="{{ join_url }}">
+  {% if og_image_url %}
+  <meta property="og:image" content="{{ og_image_url }}">
+  <meta property="og:image:alt" content="{{ scheme.name }} logo">
+  {% endif %}
+
+  <!-- Twitter / Link Card Fallback -->
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="{{ scheme.name }} — Online Funeral Cover Application">
+  <meta name="twitter:description" content="Apply online for funeral cover with {{ scheme.name }} (Referred by {{ agent_name }}).">
+  {% if og_image_url %}
+  <meta name="twitter:image" content="{{ og_image_url }}">
+  {% endif %}
+
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background-color: #f1f5f9;
+      color: #0f172a;
+      font-family: system-ui, -apple-system, sans-serif;
+      padding: 1.5rem;
+    }
+    .card {
+      max-width: 440px;
+      width: 100%;
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-top: 4px solid #0b1f3a;
+      border-radius: 1rem;
+      padding: 1.75rem;
+      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.08);
+      text-align: center;
+    }
+    .btn {
+      display: inline-block;
+      margin-top: 1.25rem;
+      padding: 0.75rem 1.5rem;
+      border-radius: 0.625rem;
+      background-color: #1d4ed8;
+      color: #ffffff;
+      font-weight: 600;
+      text-decoration: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    {% if og_image_url %}
+      <img src="{{ og_image_url }}" alt="{{ scheme.name }}" style="max-height: 64px; margin: 0 auto 1rem auto; display: block;">
+    {% endif %}
+    <h1 style="font-size: 1.25rem; margin: 0 0 0.5rem 0;">{{ scheme.name }}</h1>
+    <p style="font-size: 0.9rem; color: #475569; margin: 0;">
+      Online Funeral Cover Application<br>
+      Referred by <strong>{{ agent_name }}</strong>
+    </p>
+    <a href="{{ target_url }}" class="btn">Continue to Application</a>
+  </div>
+</body>
+</html>

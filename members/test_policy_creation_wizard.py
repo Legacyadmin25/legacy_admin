@@ -594,7 +594,7 @@ class AgentDiyLinksAndRolePermissionsTests(TestCase):
             **{'wsgi.url_scheme': 'https'},
         )
         self.assertEqual(res.status_code, 200)
-        self.assertContains(res, f'https://legacyadmin.co.za/members/s/{self.agent_a1.pk}/')
+        self.assertContains(res, f'https://legacyadmin.co.za/join/{self.agent_a1.get_join_slug()}/')
         self.assertContains(res, f'https://legacyadmin.co.za/members/signup/{original_token}/')
         self.assertNotContains(res, 'localhost:8000')
 
@@ -605,7 +605,7 @@ class AgentDiyLinksAndRolePermissionsTests(TestCase):
             **{'wsgi.url_scheme': 'https'},
         )
         self.assertEqual(list_res.status_code, 200)
-        self.assertContains(list_res, f'https://legacyadmin.co.za/members/s/{self.agent_a1.pk}/')
+        self.assertContains(list_res, f'https://legacyadmin.co.za/join/{self.agent_a1.get_join_slug()}/')
         self.assertNotContains(list_res, 'localhost:8000')
 
         # Editing agent does not wipe user link or diy_token
@@ -770,6 +770,70 @@ class AgentDiyLinksAndRolePermissionsTests(TestCase):
         self.assertEqual(staff_mode.status_code, 200)
         self.assertTemplateUsed(staff_mode, 'base.html')
         self.assertContains(staff_mode, 'aria-label="Dashboard"')
+
+    def test_branded_join_url_scheme_isolation_and_whatsapp_og_preview(self):
+        # 1. Clean branded URL /join/AG1/ routes directly to agent_a1's scheme (Parlour A1)
+        join_path = reverse('diy_join', args=[self.agent_a1.get_join_slug()])
+        self.assertEqual(join_path, '/join/AG1/')
+
+        res = self.client.get(join_path, follow=True)
+        self.assertEqual(res.status_code, 200)
+        self.assertTemplateUsed(res, 'members/base_public_wizard.html')
+        self.assertContains(res, 'Parlour A1')
+        self.assertContains(res, 'Referred by Alice Agent')
+        self.assertEqual(self.client.session.get('enrollment_scheme_id'), self.scheme_a1.pk)
+        self.assertEqual(self.client.session.get('enrollment_agent_id'), self.agent_a1.pk)
+
+        # 2. WhatsApp / social link preview bot gets HTTP 200 Open Graph card (no redirect!)
+        og_res = self.client.get(
+            join_path,
+            HTTP_USER_AGENT='WhatsApp/2.24.1 A',
+            HTTP_HOST='legacyadmin.co.za',
+            **{'wsgi.url_scheme': 'https'},
+        )
+        self.assertEqual(og_res.status_code, 200)
+        self.assertTemplateUsed(og_res, 'members/diy_og_preview.html')
+        self.assertContains(og_res, 'property="og:title" content="Parlour A1 — Online Funeral Cover Application"')
+        self.assertContains(og_res, 'Referred by Alice Agent')
+        self.assertContains(og_res, 'property="og:image"')
+
+        # 3. Backwards compatibility: legacy /members/s/<id>/ also works for WhatsApp bots & humans
+        legacy_og = self.client.get(
+            reverse('members:diy_short', args=[self.agent_a1.pk]),
+            HTTP_USER_AGENT='WhatsApp/2.24.1 A',
+        )
+        self.assertEqual(legacy_og.status_code, 200)
+        self.assertContains(legacy_og, 'Parlour A1 — Online Funeral Cover Application')
+
+        # 4. Duplicate agent code across two different schemes auto-disambiguates cleanly without crossing schemes
+        self.scheme_a1.prefix = 'PA1'
+        self.scheme_a1.save(update_fields=['prefix'])
+        self.scheme_b1.prefix = 'PB1'
+        self.scheme_b1.save(update_fields=['prefix'])
+        dup_agent_b = Agent.objects.create(
+            scheme=self.scheme_b1,
+            full_name='Charlie',
+            surname='Dup',
+            contact_number='0824445555',
+            email='charlie@example.com',
+            address1='3 Street',
+            address2='Suburb',
+            address3='Cape Town',
+            code='AG1',
+        )
+        slug_a = self.agent_a1.get_join_slug()
+        slug_b = dup_agent_b.get_join_slug()
+        self.assertEqual(slug_a, f'PA1-AG1-{self.agent_a1.pk}')
+        self.assertEqual(slug_b, f'PB1-AG1-{dup_agent_b.pk}')
+
+        # Bare ambiguous '/join/AG1/' fails closed (404), while each disambiguated slug routes strictly to its own scheme
+        self.assertEqual(self.client.get('/join/AG1/').status_code, 404)
+        client_b = self.client_class()
+        res_b = client_b.get(reverse('diy_join', args=[slug_b]), follow=True)
+        self.assertEqual(res_b.status_code, 200)
+        self.assertContains(res_b, 'Parlour B1')
+        self.assertEqual(client_b.session.get('enrollment_scheme_id'), self.scheme_b1.pk)
+        self.assertEqual(client_b.session.get('enrollment_agent_id'), dup_agent_b.pk)
 
 
 @override_settings(ALLOWED_HOSTS=['*'])

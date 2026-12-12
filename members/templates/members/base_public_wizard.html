@@ -5,6 +5,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>{% block title %}{{ public_enrollment.scheme_name|default:"Policy Application" }}{% endblock %}</title>
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="{{ public_enrollment.scheme_name|default:'Funeral Cover Application' }}">
+  <meta property="og:title" content="{{ public_enrollment.scheme_name|default:'Online Funeral Cover Application' }} — Policy Application">
+  <meta property="og:description" content="Apply online for funeral cover{% if public_enrollment.scheme_name %} with {{ public_enrollment.scheme_name }}{% endif %}{% if public_enrollment.agent_name %} (Referred by {{ public_enrollment.agent_name }}){% endif %}.">
+  {% if public_enrollment.scheme and public_enrollment.scheme.logo %}
+  <meta property="og:image" content="{{ request.scheme }}://{{ request.get_host }}{{ public_enrollment.scheme.logo.url }}">
+  {% endif %}
 
   <script src="https://cdn.tailwindcss.com"></script>
   <script>

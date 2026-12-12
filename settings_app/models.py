@@ -1,5 +1,7 @@
 # settings_app/models.py
 
+import re
+
 from django.conf import settings
 from django.db import models
 from django.utils import timezone
@@ -49,6 +51,8 @@ class Branch(models.Model):
 
 # ─── AGENT ──────────────────────────────────────────────────────────────
 # settings_app/models.py
+
+import re
 
 from django.conf import settings
 from django.db import models
@@ -140,10 +144,29 @@ class Agent(models.Model):
         domain = getattr(settings, "SITE_URL", "https://legacyadmin.co.za").rstrip('/')
         return f"{domain}{diy_path}"
 
+    def get_join_slug(self):
+        """Return a clean URL-safe join code scoped safely to this agent's scheme."""
+        raw_code = re.sub(r'[^A-Za-z0-9_-]', '', (self.code or '').strip())
+        if raw_code:
+            has_duplicate = (
+                Agent.objects.filter(code__iexact=(self.code or '').strip())
+                .exclude(pk=self.pk)
+                .exists()
+            )
+            if not has_duplicate:
+                return raw_code
+
+            raw_prefix = getattr(self.scheme, 'prefix', '') if self.scheme_id else ''
+            clean_prefix = re.sub(r'[^A-Za-z0-9_-]', '', (raw_prefix or '').strip())
+            if clean_prefix:
+                return f"{clean_prefix}-{raw_code}-{self.pk}"
+            return f"{raw_code}-{self.pk}"
+        return str(self.pk) if self.pk else ''
+
     def get_short_diy_link(self, request=None):
         if not self.pk:
             return None
-        short_path = reverse('members:diy_short', args=[self.pk])
+        short_path = reverse('diy_join', args=[self.get_join_slug()])
         if request:
             return request.build_absolute_uri(short_path)
         domain = getattr(settings, "SITE_URL", "https://legacyadmin.co.za").rstrip('/')
