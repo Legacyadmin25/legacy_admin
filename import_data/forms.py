@@ -33,16 +33,22 @@ class ImportForm(CSVUploadForm):
     pass
 
 
-class PolicyAmendmentUploadForm(CSVUploadForm):
+class PolicyAmendmentUploadForm(forms.Form):
     """
-    Upload a CSV to amend existing policies.
-    Expected headers: membership_number + columns to update.
+    Upload an Excel (.xlsx) or CSV (.csv) workbook to amend existing policies.
     """
-    csv_file = forms.FileField(
-        label="CSV file",
-        widget=forms.FileInput(attrs={"accept": ".csv"}),
-        help_text="Upload a CSV with membership_number and fields to amend."
+    file = forms.FileField(
+        label="Excel (.xlsx) or CSV (.csv) File",
+        widget=forms.FileInput(attrs={"accept": ".xlsx,.csv"}),
+        help_text="Upload a .xlsx or .csv file using the Policy Amendments template (Amendments sheet)."
     )
+
+    def clean_file(self):
+        uploaded = self.cleaned_data.get('file')
+        name = (getattr(uploaded, 'name', '') or '').lower()
+        if not name.endswith(('.xlsx', '.csv')):
+            raise forms.ValidationError("Please upload a valid .xlsx Excel workbook or .csv file.")
+        return uploaded
 
 
 class LapsedReactivateUploadForm(CSVUploadForm):

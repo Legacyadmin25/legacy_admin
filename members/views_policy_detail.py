@@ -79,6 +79,47 @@ def _render_sms_template_text(template_text, policy):
     return rendered
 
 
+def _mask_bank_account(value):
+    raw = str(value or '').strip()
+    if not raw:
+        return ''
+    if len(raw) >= 4:
+        return f"****{raw[-4:]}"
+    return '****'
+
+
+def _format_audit_value(field_name, value):
+    if value is None or value == '':
+        return '—'
+    if isinstance(value, bool):
+        return 'Yes' if value else 'No'
+    if hasattr(value, 'strftime'):
+        return value.strftime('%Y-%m-%d')
+    if field_name == 'account_number':
+        masked = _mask_bank_account(value)
+        return masked or '—'
+    if hasattr(value, 'full_name') and hasattr(value, 'surname'):
+        return f"{value.full_name} {value.surname}".strip() or '—'
+    if hasattr(value, 'name') and hasattr(value, 'branch_code'):
+        return value.name or '—'
+    s = str(value).strip()
+    return s if s else '—'
+
+
+def _format_member_address(member):
+    parts = [
+        (getattr(member, f, '') or '').strip()
+        for f in (
+            'physical_address_line_1',
+            'physical_address_line_2',
+            'physical_address_city',
+            'physical_address_postal_code',
+        )
+    ]
+    non_empty = [p for p in parts if p]
+    return ', '.join(non_empty) if non_empty else '—'
+
+
 def _log_policy_amendment(policy, user, request, field, old_value, new_value, note_text, reason=''):
     """Record an insurer-visible policy amendment in both PolicyNote and AuditLog."""
     if note_text:
@@ -249,17 +290,49 @@ def policy_detail(request, policy_id):
             return redirect(f"{reverse('members:policy_detail', args=[policy.id])}?tab={active_tab}")
 
         if 'save_personal' in request.POST:
+            personal_fields = list(PersonalDetailsEditForm.Meta.fields)
+            old_personal = {
+                f: _format_audit_value(f, getattr(policy.member, f, None))
+                for f in personal_fields
+            }
             personal_form = PersonalDetailsEditForm(request.POST, instance=policy.member, prefix='personal')
             if personal_form.is_valid():
-                personal_form.save()
+                saved_member = personal_form.save()
+                for f in personal_fields:
+                    old_val = old_personal.get(f, '—')
+                    new_val = _format_audit_value(f, getattr(saved_member, f, None))
+                    if old_val != new_val:
+                        _log_policy_amendment(
+                            policy,
+                            request.user,
+                            request,
+                            field=f'member_{f}',
+                            old_value=old_val,
+                            new_value=new_val,
+                            note_text=f"Member {f.replace('_', ' ')} changed from '{old_val}' to '{new_val}'.",
+                            reason='Personal details updated on Policy Detail',
+                        )
                 messages.success(request, 'Personal details updated successfully.')
                 return redirect(f"{reverse('members:policy_detail', args=[policy.id])}?tab=personal")
             active_tab = 'personal'
 
         elif 'save_address' in request.POST:
+            old_addr = _format_member_address(policy.member)
             address_form = AddressEditForm(request.POST, instance=policy.member, prefix='address')
             if address_form.is_valid():
-                address_form.save()
+                saved_member = address_form.save()
+                new_addr = _format_member_address(saved_member)
+                if old_addr != new_addr:
+                    _log_policy_amendment(
+                        policy,
+                        request.user,
+                        request,
+                        field='member_address',
+                        old_value=old_addr,
+                        new_value=new_addr,
+                        note_text=f"Member address updated from '{old_addr}' to '{new_addr}'.",
+                        reason='Address updated on Policy Detail',
+                    )
                 messages.success(request, 'Address details updated successfully.')
                 return redirect(f"{reverse('members:policy_detail', args=[policy.id])}?tab=address")
             active_tab = 'address'
@@ -401,6 +474,12 @@ def policy_detail(request, policy_id):
 
         elif 'save_beneficiary' in request.POST or 'update_beneficiary' in request.POST:
             is_update = 'update_beneficiary' in request.POST and editing_beneficiary is not None
+            old_ben_summary = (
+                f"{editing_beneficiary.first_name} {editing_beneficiary.last_name} "
+                f"({editing_beneficiary.relationship_to_main_member}, {editing_beneficiary.share}%)"
+                if is_update
+                else 'None'
+            )
             form_obj = BeneficiaryForm(
                 request.POST,
                 instance=editing_beneficiary if is_update else None,
@@ -411,6 +490,22 @@ def policy_detail(request, policy_id):
                 ben = form_obj.save(commit=False)
                 ben.policy = policy
                 ben.save()
+                new_ben_summary = (
+                    f"{ben.first_name} {ben.last_name} "
+                    f"({ben.relationship_to_main_member}, {ben.share}%)"
+                )
+                _log_policy_amendment(
+                    policy,
+                    request.user,
+                    request,
+                    field='beneficiary_updated' if is_update else 'beneficiary_added',
+                    old_value=old_ben_summary,
+                    new_value=new_ben_summary,
+                    note_text=(
+                        f"Beneficiary {'updated' if is_update else 'added'}: {new_ben_summary}."
+                    ),
+                    reason='Beneficiary updated on Policy Detail',
+                )
                 messages.success(
                     request,
                     f"Beneficiary {ben.first_name} {ben.last_name} {'updated' if is_update else 'added'}.",
@@ -425,7 +520,21 @@ def policy_detail(request, policy_id):
         elif 'delete_ben_id' in request.POST:
             ben_to_del = get_object_or_404(Beneficiary, pk=request.POST.get('delete_ben_id'), policy=policy)
             ben_name = f"{ben_to_del.first_name} {ben_to_del.last_name}".strip()
+            old_ben_summary = (
+                f"{ben_to_del.first_name} {ben_to_del.last_name} "
+                f"({ben_to_del.relationship_to_main_member}, {ben_to_del.share}%)"
+            )
             ben_to_del.delete()
+            _log_policy_amendment(
+                policy,
+                request.user,
+                request,
+                field='beneficiary_removed',
+                old_value=old_ben_summary,
+                new_value='Removed',
+                note_text=f"Beneficiary removed from policy: {old_ben_summary}.",
+                reason='Beneficiary removed on Policy Detail',
+            )
             messages.success(request, f"Beneficiary {ben_name} removed.")
             return redirect(f"{reverse('members:policy_detail', args=[policy.id])}?tab=beneficiaries")
 
@@ -436,6 +545,11 @@ def policy_detail(request, policy_id):
             old_plan_name = policy.plan.name if policy.plan else 'None'
             old_premium = policy.premium_amount or 0
             old_agent_id = policy.underwritten_by_id
+            old_agent_name = (
+                f"{policy.underwritten_by.full_name} {policy.underwritten_by.surname}".strip()
+                if policy.underwritten_by
+                else 'Direct / None'
+            )
             amendment_reason = (request.POST.get('amendment_reason') or '').strip()
 
             policy_form = PolicyEditForm(request.POST, instance=policy, prefix='policy')
@@ -504,13 +618,15 @@ def policy_detail(request, policy_id):
                         if updated.underwritten_by
                         else 'Direct / None'
                     )
-                    PolicyNote.objects.create(
-                        policy=updated,
-                        created_by=request.user,
-                        content=f"Referring agent updated to '{new_ag_name}'.",
-                        category='servicing',
-                        priority='low',
-                        tags='agent-update',
+                    _log_policy_amendment(
+                        updated,
+                        request.user,
+                        request,
+                        field='referring_agent',
+                        old_value=old_agent_name,
+                        new_value=new_ag_name,
+                        note_text=f"Referring agent updated from '{old_agent_name}' to '{new_ag_name}'.",
+                        reason=amendment_reason or 'Referring agent updated on Policy Detail',
                     )
 
                 messages.success(request, 'Policy details updated successfully.')
@@ -518,9 +634,33 @@ def policy_detail(request, policy_id):
             active_tab = 'policy'
 
         elif 'save_payment' in request.POST:
+            payment_fields = (
+                'payment_method', 'bank', 'branch_code',
+                'account_holder_name', 'account_number',
+                'debit_instruction_day', 'eft_agreed',
+            )
+            old_payment = {
+                f: _format_audit_value(f, getattr(policy, f, None))
+                for f in payment_fields
+            }
             payment_form = PaymentOptionsEditForm(request.POST, instance=policy, prefix='payment')
             if payment_form.is_valid():
-                payment_form.save()
+                saved_policy = payment_form.save()
+                for f in payment_fields:
+                    old_val = old_payment.get(f, '—')
+                    new_val = _format_audit_value(f, getattr(saved_policy, f, None))
+                    if old_val != new_val:
+                        audit_field = 'payment_method' if f == 'payment_method' else f'payment_{f}'
+                        _log_policy_amendment(
+                            saved_policy,
+                            request.user,
+                            request,
+                            field=audit_field,
+                            old_value=old_val,
+                            new_value=new_val,
+                            note_text=f"Payment {f.replace('_', ' ')} changed from '{old_val}' to '{new_val}'.",
+                            reason='Payment details updated on Policy Detail',
+                        )
                 messages.success(request, 'Payment details updated successfully.')
                 return redirect(f"{reverse('members:policy_detail', args=[policy.id])}?tab=payment")
             active_tab = 'payment'

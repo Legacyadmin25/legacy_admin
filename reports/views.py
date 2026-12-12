@@ -881,8 +881,37 @@ AMENDMENT_FIELD_LABELS = {
     'dependent_added': 'Dependent Added',
     'dependent_updated': 'Dependent Updated',
     'dependent_removed': 'Dependent Removed',
+    'beneficiary_added': 'Beneficiary Added',
+    'beneficiary_updated': 'Beneficiary Updated',
+    'beneficiary_removed': 'Beneficiary Removed',
+    'member_title': 'Member Title',
+    'member_first_name': 'Member First Name',
+    'member_last_name': 'Member Surname',
+    'member_id_number': 'Member SA ID Number',
+    'member_passport_number': 'Member Passport Number',
+    'member_gender': 'Member Gender',
+    'member_date_of_birth': 'Member Date of Birth',
+    'member_phone_number': 'Member Cell Number',
+    'member_whatsapp_number': 'Member WhatsApp Number',
+    'member_email': 'Member Email',
+    'member_marital_status': 'Member Marital Status',
+    'member_nationality': 'Member Nationality',
+    'member_country_of_birth': 'Member Country of Birth',
+    'member_country_of_residence': 'Member Country of Residence',
+    'member_address': 'Member Physical Address',
+    'payment_method': 'Payment Method',
+    'payment_bank': 'Payment Bank',
+    'payment_branch_code': 'Payment Branch Code',
+    'payment_account_holder_name': 'Account Holder Name',
+    'payment_account_number': 'Bank Account Number',
+    'payment_debit_instruction_day': 'Debit Order Day',
+    'payment_eft_agreed': 'EFT Agreement',
+    'referring_agent': 'Referring Agent',
     'underwriter_policy_number': 'Underwriter Policy No.',
     'status': 'Policy Status',
+    'cover_date': 'Cover Date',
+    'inception_date': 'Inception Date',
+    'start_date': 'Start Date',
 }
 
 
@@ -898,22 +927,38 @@ def collect_amendment_entries(filter_scheme='', filter_branch='', start_date='',
         import_logs = import_logs.filter(import_batch__uploaded_at__date__lte=end_date)
 
     for log in import_logs:
-        policy = Policy.objects.select_related('member', 'scheme').filter(membership_number=log.membership_number).first()
+        policy = Policy.objects.select_related('member', 'scheme').filter(
+            Q(membership_number=log.membership_number) | Q(policy_number=log.membership_number)
+        ).first()
         if filter_scheme and (not policy or str(policy.scheme_id) != str(filter_scheme)):
             continue
         if filter_branch and (not policy or str(policy.scheme.branch_id if policy and policy.scheme_id else '') != str(filter_branch)):
             continue
         if source and source != 'import':
             continue
-        for field_name, values in (log.changes or {}).items():
+        raw_changes = log.changes or {}
+        meta = raw_changes.get('__meta__') if isinstance(raw_changes.get('__meta__'), dict) else {}
+        note_parts = []
+        if meta.get('effective_date'):
+            note_parts.append(f"Effective: {meta['effective_date']}")
+        if meta.get('reason'):
+            note_parts.append(str(meta['reason']))
+        notes_text = ' | '.join(note_parts)
+
+        for field_name, values in raw_changes.items():
+            if field_name == '__meta__':
+                continue
             old_value, new_value = (values + ['', ''])[:2] if isinstance(values, list) else ('', values)
             client_name = f"{policy.member.first_name} {policy.member.last_name}" if policy and policy.member_id else ''
             if search_term:
                 haystack = ' '.join([
                     log.membership_number or '',
                     policy.policy_number if policy else '',
+                    policy.underwriter_policy_number if policy else '',
                     client_name,
                     field_name,
+                    AMENDMENT_FIELD_LABELS.get(field_name, field_name),
+                    notes_text,
                 ]).lower()
                 if search_term.lower() not in haystack:
                     continue
@@ -931,7 +976,7 @@ def collect_amendment_entries(filter_scheme='', filter_branch='', start_date='',
                 'new_value': new_value,
                 'changed_by': log.import_batch.uploaded_by.username if log.import_batch.uploaded_by else 'system',
                 'reference': f'AMEND-{log.import_batch_id}-ROW-{log.row_number}',
-                'notes': '',
+                'notes': notes_text,
             })
 
     policy_ct = ContentType.objects.get_for_model(Policy)

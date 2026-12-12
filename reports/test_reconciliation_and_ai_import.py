@@ -242,6 +242,176 @@ class PolicyReportingAndReconciliationTests(TestCase):
         self.assertEqual(ben.date_of_birth, date(1992, 2, 2))
         self.assertEqual(ben.gender, 'F')
 
+    def test_policy_amendments_template_download_and_upload_page(self):
+        page = self.client.get(reverse('import_data:policy_amendments_import'))
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, 'amendments-dropzone')
+        self.assertContains(page, 'DataTransfer')
+        self.assertContains(page, 'Download Excel Template')
+
+        dl = self.client.get(reverse('import_data:download_policy_amendments_template'))
+        self.assertEqual(dl.status_code, 200)
+        self.assertIn('spreadsheetml', dl['Content-Type'])
+        wb = load_workbook(io.BytesIO(dl.content))
+        self.assertIn('Amendments', wb.sheetnames)
+        self.assertIn('Action Guide', wb.sheetnames)
+
+    def test_bulk_policy_amendments_xlsx_actions_reprice_scope_and_log_without_duplicates(self):
+        # Set up second plan (Family R40k) with Spouse & Child/Extended tiers, plus another scheme for isolation
+        family_plan = Plan.objects.create(
+            name='CNT FAMILY PLAN - (18 - 64) - R40 000',
+            template_code='CNTFAM40K',
+            scheme=self.scheme,
+            underwriter='Clientele',
+            policy_type='cash',
+            premium=Decimal('240.00'),
+            main_premium=Decimal('240.00'),
+            main_cover=Decimal('40000.00'),
+            main_uw_cover=Decimal('40000.00'),
+            main_uw_premium=Decimal('110.00'),
+            waiting_period=6,
+            lapse_period=2,
+        )
+        PlanMemberTier.objects.create(
+            plan=family_plan, user_type='Spouse', age_from=18, age_to=74,
+            cover=Decimal('40000.00'), premium=Decimal('35.00'),
+            underwriter_cover=Decimal('40000.00'), underwriter_premium=Decimal('15.00'),
+        )
+        PlanMemberTier.objects.create(
+            plan=family_plan, user_type='Child', age_from=0, age_to=21,
+            cover=Decimal('20000.00'), premium=Decimal('0.00'),
+            underwriter_cover=Decimal('20000.00'), underwriter_premium=Decimal('0.00'),
+        )
+        PlanMemberTier.objects.create(
+            plan=family_plan, user_type='Extended', age_from=21, age_to=74,
+            cover=Decimal('15000.00'), premium=Decimal('45.00'),
+            underwriter_cover=Decimal('15000.00'), underwriter_premium=Decimal('20.00'),
+        )
+
+        # Second branch/scheme policy to verify tenant scoping blocks cross-branch edits
+        other_branch = Branch.objects.create(name='Cape Branch', bank=self.bank, code='WC99')
+        other_scheme = Scheme.objects.create(
+            branch=other_branch, name='Cape Scheme', prefix='CPS',
+            registration_no='REG-CP', fsp_number='FSP-CP',
+            email='cp@example.com', phone='0210001111', debit_order_no='DO-CP', account_no='62000999',
+        )
+        other_member = Member.objects.create(
+            first_name='Cross', last_name='Tenant', id_number='8706270097086',
+            gender='Female', date_of_birth=date(1987, 6, 27), phone_number='0830001111',
+        )
+        other_policy = Policy.objects.create(
+            member=other_member, scheme=other_scheme, plan=self.plan,
+            policy_number='CPS999', membership_number='CPS999',
+            start_date=date(2026, 4, 1), cover_date=date(2026, 12, 1),
+            payment_method='EFT', cover_amount=Decimal('30000.00'), premium_amount=Decimal('180.00'),
+        )
+        branch_owner_group, _ = Group.objects.get_or_create(name='Branch Owner')
+        kzn_owner = get_user_model().objects.create_user(
+            username='kzn_amend_owner', password='password123', branch=self.branch,
+        )
+        kzn_owner.groups.add(branch_owner_group)
+        self.client.force_login(kzn_owner)
+
+        # Build multi-action .xlsx workbook targeting self.policy (GFS102) + cross-tenant CPS999
+        wb = Workbook()
+        ws = wb.active
+        ws.title = 'Amendments'
+        headers = [
+            'policy_number', 'action', 'effective_date', 'reason',
+            'plan_code_or_name', 'underwriter_policy_number',
+            'relationship', 'first_name', 'last_name', 'id_number', 'passport_number',
+            'date_of_birth', 'gender', 'phone_number', 'email',
+            'address_line_1', 'address_line_2', 'city', 'postal_code',
+            'share_percent', 'payment_method', 'bank_name',
+            'account_holder_name', 'account_number', 'branch_code', 'debit_day', 'status',
+        ]
+        ws.append(headers)
+        # 1. CHANGE_PLAN (blank effective_date -> defaults to 1st of next month)
+        ws.append(['GFS102', 'CHANGE_PLAN', '', 'Upgraded to R40k family', 'CNTFAM40K'] + [''] * 22)
+        # 2. ADD_SPOUSE
+        ws.append(['GFS102', 'ADD_SPOUSE', '', 'Added spouse', '', '', 'Spouse', 'Nomsa', 'Dlamini', '8706270097086'] + [''] * 17)
+        # 3. ADD_DEPENDENT (Extended age ~25 -> +R45/mo)
+        ws.append(['GFS102', 'ADD_DEPENDENT', '', 'Added extended brother', '', '', 'Extended Family', 'Bheki', 'Dlamini', '0111255172087'] + [''] * 17)
+        # 4. REMOVE_DEPENDENT (Junior Dlamini existing Child from setUp)
+        ws.append(['GFS102', 'REMOVE_DEPENDENT', '2026-12-01', 'Child removed', '', '', 'Child', 'Junior', 'Dlamini'] + [''] * 18)
+        # 5. UPDATE_UW_POLICY_NO
+        ws.append(['GFS102', 'UPDATE_UW_POLICY_NO', '2026-12-01', 'Insurer ref stamped', '', 'CL-2026-554433'] + [''] * 21)
+        # 6. UPDATE_MEMBER
+        ws.append(['GFS102', 'UPDATE_MEMBER', '2026-12-01', 'Updated cell and address', '', '', '', '', '', '', '', '', '', '0828887777', '', '99 Main Rd', '', 'Greytown', '3250'] + [''] * 8)
+        # 7. REPLACE_BENEFICIARY
+        ws.append(['GFS102', 'REPLACE_BENEFICIARY', '2026-12-01', 'Replaced beneficiary', '', '', 'Spouse', 'Nomsa', 'Dlamini', '', '', '', '', '', '', '', '', '', '', 100] + [''] * 7)
+        # 8. UPDATE_PAYMENT
+        ws.append(['GFS102', 'UPDATE_PAYMENT', '2027-01-01', 'Switched to FNB debit order', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', 'DEBIT_ORDER', 'FNB', 'S Dlamini', '62000123456', '250655', 25, ''])
+        # 9. CANCEL then REINSTATE
+        ws.append(['GFS102', 'CANCEL', '2026-12-15', 'Temp cancel'] + [''] * 23)
+        ws.append(['GFS102', 'REINSTATE', '2026-12-20', 'Member paid arrears'] + [''] * 22 + ['active'])
+        # 10. Cross-tenant policy must be rejected as Not Found in scope
+        ws.append(['CPS999', 'UPDATE_UW_POLICY_NO', '', 'Should fail scope', '', 'CL-HACK'] + [''] * 21)
+
+        buf = io.BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+        xlsx_upload = SimpleUploadedFile(
+            'bulk_amendments.xlsx',
+            buf.read(),
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+
+        resp_up = self.client.post(reverse('import_data:policy_amendments_import'), {'file': xlsx_upload})
+        self.assertEqual(resp_up.status_code, 302)
+        preview_url = resp_up['Location']
+
+        # Preview shows Ready actions and Not Found for CPS999
+        resp_prev = self.client.get(preview_url)
+        self.assertEqual(resp_prev.status_code, 200)
+        self.assertContains(resp_prev, 'CHANGE_PLAN')
+        self.assertContains(resp_prev, 'CL-2026-554433')
+        self.assertContains(resp_prev, '****3456')
+        self.assertContains(resp_prev, 'Not Found')
+
+        # Apply batch
+        resp_apply = self.client.post(preview_url)
+        self.assertRedirects(resp_apply, preview_url)
+
+        self.policy.refresh_from_db()
+        self.member.refresh_from_db()
+        other_policy.refresh_from_db()
+
+        self.assertEqual(self.policy.plan_id, family_plan.pk)
+        # Base R240 + Spouse R35 + Extended R45 = R320.00
+        self.assertEqual(self.policy.premium_amount, Decimal('320.00'))
+        self.assertEqual(self.policy.underwriter_policy_number, 'CL-2026-554433')
+        self.assertEqual(self.policy.payment_method, 'DEBIT_ORDER')
+        self.assertEqual(self.policy.account_number, '62000123456')
+        self.assertEqual(self.policy.status, 'active')
+        self.assertEqual(self.member.spouse_first_name, 'Nomsa')
+        self.assertEqual(self.member.phone_number, '0828887777')
+        self.assertEqual(self.member.physical_address_city, 'Greytown')
+        self.assertFalse(Dependent.objects.filter(policy=self.policy, first_name='Junior').exists())
+        self.assertTrue(Dependent.objects.filter(policy=self.policy, first_name='Bheki', relationship='Extended Family').exists())
+        self.assertEqual(Beneficiary.objects.filter(policy=self.policy, first_name='Nomsa').count(), 1)
+        # Cross-tenant policy untouched
+        self.assertEqual(other_policy.underwriter_policy_number, '')
+
+        # Double POST on already-completed batch is a safe no-op
+        from import_data.models import PolicyAmendmentRowLog
+        log_count_before = PolicyAmendmentRowLog.objects.count()
+        resp_repost = self.client.post(preview_url)
+        self.assertRedirects(resp_repost, preview_url)
+        self.assertEqual(PolicyAmendmentRowLog.objects.count(), log_count_before)
+
+        # Amendments Report contains single non-duplicated entries + notes + masked bank account
+        resp_rep = self.client.get(reverse('reports:amendments_report'), {'search': self.policy.membership_number})
+        self.assertEqual(resp_rep.status_code, 200)
+        self.assertContains(resp_rep, 'Plan Upgraded / Amended')
+        self.assertContains(resp_rep, 'CL-2026-554433')
+        self.assertContains(resp_rep, 'Member paid arrears')
+        self.assertContains(resp_rep, '****3456')
+        self.assertNotContains(resp_rep, '62000123456')
+        self.assertNotContains(resp_rep, '__meta__')
+        # Verify CANCEL/REINSTATE produced only Import Amendment entries (no duplicate Audit Update status rows)
+        self.assertEqual(resp_rep.content.decode().count('Policy Status'), 2)
+
 
 class AIBranchImportTests(TestCase):
     def setUp(self):

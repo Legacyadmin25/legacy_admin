@@ -1,51 +1,139 @@
 {% extends "base.html" %}
 
+{% block title %}Preview Policy Amendments #{{ batch.pk }}{% endblock %}
+
 {% block content %}
-<div class="w-full px-6 py-8">
-  <h1 class="text-2xl font-semibold mb-4">Preview Policy Amendments</h1>
+<div class="space-y-6">
+  <div class="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+    <div>
+      <div class="flex items-center gap-3">
+        <h1 class="text-2xl font-semibold text-white">Policy Amendments Batch #{{ batch.pk }}</h1>
+        <span class="rounded-full px-3 py-1 text-xs font-semibold {% if is_completed %}bg-emerald-500/20 text-emerald-300{% else %}bg-amber-500/20 text-amber-300{% endif %}">
+          {% if is_completed %}Applied{% else %}Staged for Preview{% endif %}
+        </span>
+      </div>
+      <p class="mt-1 text-sm text-slate-300">
+        File: <span class="font-mono text-slate-200">{{ batch.file.name }}</span> &middot; Uploaded {{ batch.uploaded_at|date:"Y-m-d H:i" }}
+      </p>
+    </div>
+    <div class="flex flex-wrap gap-2">
+      {% if is_completed %}
+        <a href="{% url 'reports:amendments_report' %}?source=import" class="inline-flex items-center rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 shadow-lg transition">
+          <i class="fa-solid fa-file-lines mr-2"></i> View on Amendments Report
+        </a>
+      {% endif %}
+      <a href="{% url 'import_data:policy_amendments_import' %}" class="inline-flex items-center rounded-lg border border-slate-600 bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700 transition">
+        <i class="fa-solid fa-arrow-left mr-2"></i> Upload Another File
+      </a>
+    </div>
+  </div>
 
-  <table class="min-w-full bg-white">
-    <thead class="bg-gray-100">
-      <tr>
-        <th class="px-4 py-2 text-left">Row</th>
-        <th class="px-4 py-2 text-left">Membership #</th>
-        <th class="px-4 py-2 text-left">Status</th>
-        <th class="px-4 py-2 text-left">Changes</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for row in preview_rows %}
-      <tr class="border-t">
-        <td class="px-4 py-2">{{ row.row }}</td>
-        <td class="px-4 py-2">{{ row.membership_number }}</td>
-        <td class="px-4 py-2">
-          {% if row.status != 'success' %}
-            <span class="text-red-600">{{ row.status|capfirst }}</span>
-          {% else %}
-            <span class="text-green-600">Success</span>
-          {% endif %}
-        </td>
-        <td class="px-4 py-2">
-          {% if row.changes %}
-            <ul class="list-disc list-inside">
-              {% for field, vals in row.changes.items %}
-                <li>{{ field }}: “{{ vals.0 }}” → “{{ vals.1 }}”</li>
-              {% endfor %}
-            </ul>
-          {% else %}
-            &mdash;
-          {% endif %}
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
+  <!-- Summary KPI Cards -->
+  <div class="grid grid-cols-2 gap-4 md:grid-cols-4">
+    <div class="rounded-xl border border-slate-700 bg-slate-900/90 p-4">
+      <div class="text-xs uppercase tracking-wide text-slate-400">Total Rows</div>
+      <div class="mt-1 text-2xl font-bold text-white">{{ counts.total|default:0 }}</div>
+    </div>
+    <div class="rounded-xl border border-emerald-500/30 bg-emerald-950/30 p-4">
+      <div class="text-xs uppercase tracking-wide text-emerald-300">{% if is_completed %}Applied / OK{% else %}Ready to Apply{% endif %}</div>
+      <div class="mt-1 text-2xl font-bold text-emerald-300">{{ counts.ready|default:0 }}</div>
+    </div>
+    <div class="rounded-xl border border-amber-500/30 bg-amber-950/30 p-4">
+      <div class="text-xs uppercase tracking-wide text-amber-300">Not Found / Out of Scope</div>
+      <div class="mt-1 text-2xl font-bold text-amber-300">{{ counts.not_found|default:0 }}</div>
+    </div>
+    <div class="rounded-xl border border-rose-500/30 bg-rose-950/30 p-4">
+      <div class="text-xs uppercase tracking-wide text-rose-300">Validation Errors</div>
+      <div class="mt-1 text-2xl font-bold text-rose-300">{{ counts.error|default:0 }}</div>
+    </div>
+  </div>
 
-  <form method="post" class="mt-6">
+  <!-- Preview / Result Table -->
+  <div class="rounded-xl border border-slate-700 bg-slate-900/90 shadow-xl overflow-x-auto">
+    <table class="min-w-full text-sm text-slate-200">
+      <thead class="bg-slate-800/90 text-xs uppercase tracking-wider text-slate-300">
+        <tr>
+          <th class="px-3 py-3 text-left">Row</th>
+          <th class="px-3 py-3 text-left">Policy #</th>
+          <th class="px-3 py-3 text-left">Client &amp; Scheme</th>
+          <th class="px-3 py-3 text-left">Action</th>
+          <th class="px-3 py-3 text-left">Effective</th>
+          <th class="px-3 py-3 text-left">Changes (Old &rarr; New)</th>
+          <th class="px-3 py-3 text-left">Reason</th>
+          <th class="px-3 py-3 text-left">Status</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-800">
+        {% for row in preview_rows %}
+        <tr class="hover:bg-slate-800/40">
+          <td class="px-3 py-3 font-mono text-xs text-slate-400">#{{ row.row }}</td>
+          <td class="px-3 py-3 font-mono text-xs font-semibold text-white">{{ row.membership_number|default:"—" }}</td>
+          <td class="px-3 py-3">
+            {% if row.client_name %}
+              <div class="font-medium text-white">{{ row.client_name }}</div>
+              <div class="text-xs text-slate-400">{{ row.scheme_name }}</div>
+            {% else %}
+              <span class="text-slate-500">&mdash;</span>
+            {% endif %}
+          </td>
+          <td class="px-3 py-3">
+            <span class="inline-flex rounded bg-slate-800 px-2 py-0.5 font-mono text-xs text-sky-300 border border-slate-700">{{ row.action|default:"FIELD_UPDATE" }}</span>
+          </td>
+          <td class="px-3 py-3 font-mono text-xs text-slate-300">{{ row.effective_date|default:"—" }}</td>
+          <td class="px-3 py-3 text-xs">
+            {% if row.changes %}
+              <ul class="space-y-1">
+                {% for field, vals in row.changes.items %}
+                  <li>
+                    <span class="font-semibold text-slate-300">{{ field }}:</span>
+                    <span class="text-rose-300">{{ vals.0|default:"—" }}</span>
+                    <span class="text-slate-500">&rarr;</span>
+                    <span class="text-emerald-300 font-medium">{{ vals.1|default:"—" }}</span>
+                  </li>
+                {% endfor %}
+              </ul>
+            {% elif row.errors %}
+              <ul class="space-y-1 text-rose-300">
+                {% for k, msg in row.errors.items %}
+                  <li><strong>{{ k }}:</strong> {{ msg }}</li>
+                {% endfor %}
+              </ul>
+            {% else %}
+              <span class="text-slate-500">No changes detected</span>
+            {% endif %}
+          </td>
+          <td class="px-3 py-3 text-xs text-slate-300">{{ row.reason|default:"—" }}</td>
+          <td class="px-3 py-3 text-xs">
+            {% if row.status == 'ready' or row.status == 'success' %}
+              <span class="rounded-full bg-emerald-500/20 px-2.5 py-0.5 font-semibold text-emerald-300">{% if row.status == 'success' %}Applied{% else %}Ready{% endif %}</span>
+            {% elif row.status == 'no_change' %}
+              <span class="rounded-full bg-slate-700 px-2.5 py-0.5 font-medium text-slate-300">No Change</span>
+            {% elif row.status == 'not_found' %}
+              <span class="rounded-full bg-amber-500/20 px-2.5 py-0.5 font-semibold text-amber-300">Not Found</span>
+            {% else %}
+              <span class="rounded-full bg-rose-500/20 px-2.5 py-0.5 font-semibold text-rose-300">Error</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% empty %}
+        <tr>
+          <td colspan="8" class="px-4 py-8 text-center text-slate-400">No amendment rows found in this file.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {% if not is_completed %}
+  <form method="post" class="flex items-center justify-between rounded-xl border border-slate-700 bg-slate-900/90 p-4">
     {% csrf_token %}
-    <button type="submit" class="px-4 py-2 bg-green-600 text-white rounded">
-      Confirm &amp; Apply
+    <p class="text-xs text-slate-400">
+      Rows marked <strong>Error</strong> or <strong>Not Found</strong> will be safely skipped and logged; only valid rows will be applied.
+    </p>
+    <button type="submit" class="inline-flex items-center rounded-lg bg-emerald-600 px-6 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 shadow-lg transition">
+      <i class="fa-solid fa-check-double mr-2"></i> Confirm &amp; Apply Amendments
     </button>
   </form>
+  {% endif %}
 </div>
 {% endblock %}

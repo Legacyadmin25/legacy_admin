@@ -37,17 +37,127 @@ def download_policy_template(request):
 @login_required
 def download_policy_amendments_template(request):
     """
-    Download a CSV header row for policy-amendments.
+    Generate and return a 2-sheet XLSX template for Bulk Policy Amendments:
+      Sheet 1 "Amendments"   — policy_number + action + amendment fields
+      Sheet 2 "Action Guide" — reference guide for all supported action types
     """
-    headers = [
-        'membership_number',
-        'premium_amount',
-        'beneficiary_name',
-        'beneficiary_relationship',
-        'cover_date',
-        # add any other fields you support amending…
+    wb = openpyxl.Workbook()
+
+    header_font = Font(bold=True, color='FFFFFF')
+    header_fill_blue = PatternFill(fill_type='solid', fgColor='1D4ED8')
+    header_fill_green = PatternFill(fill_type='solid', fgColor='15803D')
+    center = Alignment(horizontal='center')
+
+    def style_header_row(ws, fill):
+        for cell in ws[1]:
+            cell.font = header_font
+            cell.fill = fill
+            cell.alignment = center
+
+    def auto_width(ws):
+        for col in ws.columns:
+            max_len = max((len(str(c.value or '')) for c in col), default=12)
+            ws.column_dimensions[col[0].column_letter].width = min(max(max_len + 4, 15), 48)
+
+    ws1 = wb.active
+    ws1.title = 'Amendments'
+    amendment_headers = [
+        'policy_number', 'action', 'effective_date', 'reason',
+        'plan_code_or_name', 'underwriter_policy_number',
+        'relationship', 'first_name', 'last_name', 'id_number', 'passport_number',
+        'date_of_birth', 'gender', 'phone_number', 'email',
+        'address_line_1', 'address_line_2', 'city', 'postal_code',
+        'share_percent', 'payment_method', 'bank_name',
+        'account_holder_name', 'account_number', 'branch_code', 'debit_day', 'status',
     ]
-    return generate_csv_template(headers, "policy_amendments_template.csv")
+    ws1.append(amendment_headers)
+
+    sample_rows = [
+        [
+            'GFS00001', 'ADD_DEPENDENT', '', 'Added new child dependent',
+            '', '', 'Child', 'Thandi', 'Dlamini', '1803100009082', '', '2018-03-10', 'Female',
+            '', '', '', '', '', '', '', '', '', '', '', '', '', '',
+        ],
+        [
+            'GFS00002', 'REMOVE_DEPENDENT', '', 'Child turned 21 and moved off policy',
+            '', '', 'Child', 'Junior', 'Dlamini', '', '', '', '',
+            '', '', '', '', '', '', '', '', '', '', '', '', '', '',
+        ],
+        [
+            'GFS00003', 'ADD_SPOUSE', '', 'Married spouse added to cover',
+            '', '', 'Spouse', 'Nomsa', 'Nkosi', '9208150009084', '', '1992-08-15', 'Female',
+            '0821112222', 'nomsa@example.com', '', '', '', '', '', '', '', '', '', '', '', '',
+        ],
+        [
+            'GFS00004', 'CHANGE_PLAN', '', 'Upgraded from Member Only to Family',
+            'CNTFAM30K', '', '', '', '', '', '', '', '',
+            '', '', '', '', '', '', '', '', '', '', '', '', '', '',
+        ],
+        [
+            'GFS00005', 'UPDATE_UW_POLICY_NO', '2026-12-01', 'Clientele underwriter policy issued',
+            '', 'CL-2026-009481', '', '', '', '', '', '', '',
+            '', '', '', '', '', '', '', '', '', '', '', '', '', '',
+        ],
+        [
+            'GFS00006', 'UPDATE_MEMBER', '2026-12-01', 'Updated cell number and address',
+            '', '', '', '', '', '', '', '', '',
+            '0829998888', '', '45 Voortrekker Rd', 'Unit 2', 'Greytown', '3250',
+            '', '', '', '', '', '', '', '',
+        ],
+        [
+            'GFS00007', 'REPLACE_BENEFICIARY', '2026-12-01', 'Member updated beneficiary to 100%',
+            '', '', 'Spouse', 'Bongani', 'Mkhize', '8901015009081', '', '', '',
+            '', '', '', '', '', '', 100, '', '', '', '', '', '', '',
+        ],
+        [
+            'GFS00008', 'UPDATE_PAYMENT', '2027-01-01', 'Switched to FNB Debit Order on 25th',
+            '', '', '', '', '', '', '', '', '',
+            '', '', '', '', '', '', '', 'DEBIT_ORDER', 'FNB', 'S Dlamini', '62000123456', '250655', 25, '',
+        ],
+        [
+            'GFS00009', 'CANCEL', '2026-12-31', 'Client requested cancellation',
+            '', '', '', '', '', '', '', '', '',
+            '', '', '', '', '', '', '', '', '', '', '', '', '', 'cancelled',
+        ],
+    ]
+    for row in sample_rows:
+        ws1.append(row)
+    style_header_row(ws1, header_fill_blue)
+    auto_width(ws1)
+
+    ws2 = wb.create_sheet(title='Action Guide')
+    ws2.append(['Action', 'Purpose', 'Required Columns', 'Optional Columns'])
+    guide_rows = [
+        ('ADD_DEPENDENT', 'Add a Child or Extended Family dependent and auto-calculate tier cover & premium', 'policy_number, relationship (Child/Extended Family), first_name, date_of_birth or 13-digit id_number', 'last_name, gender, effective_date, reason'),
+        ('REMOVE_DEPENDENT', 'Remove a matching dependent and recalculate policy premium', 'policy_number, (id_number OR first_name + last_name)', 'relationship, effective_date, reason'),
+        ('ADD_SPOUSE', 'Add a spouse and recalculate spouse/policy premium', 'policy_number, first_name, last_name', 'id_number, passport_number, date_of_birth, gender, phone_number, email, effective_date, reason'),
+        ('UPDATE_SPOUSE', 'Update existing spouse details and recalculate premium', 'policy_number, first_name, last_name', 'id_number, passport_number, date_of_birth, gender, phone_number, email, effective_date, reason'),
+        ('REMOVE_SPOUSE', 'Clear spouse details and recalculate policy premium', 'policy_number', 'effective_date, reason'),
+        ('CHANGE_PLAN', 'Upgrade/downgrade policy to another active plan in the same scheme and re-price all dependents', 'policy_number, plan_code_or_name', 'effective_date, reason'),
+        ('UPDATE_UW_POLICY_NO', 'Stamp or update Underwriter Policy Number from insurer schedule', 'policy_number, underwriter_policy_number', 'effective_date, reason'),
+        ('UPDATE_MEMBER', 'Update main member contact, ID/passport, DOB, or address fields', 'policy_number + at least one member/address column', 'effective_date, reason'),
+        ('ADD_BENEFICIARY', 'Add a beneficiary (validates total share <= 100%)', 'policy_number, first_name, last_name, relationship, share_percent', 'id_number, effective_date, reason'),
+        ('REPLACE_BENEFICIARY', 'Replace existing beneficiaries with a new beneficiary record', 'policy_number, first_name, last_name, relationship, share_percent (1-100)', 'id_number, effective_date, reason'),
+        ('UPDATE_PAYMENT', 'Switch payment method (EFT / EASYPAY / DEBIT_ORDER) and/or update bank details', 'policy_number + payment_method or bank fields', 'bank_name, account_holder_name, account_number, branch_code, debit_day, effective_date, reason'),
+        ('CANCEL', 'Cancel an existing policy and log reason for insurer', 'policy_number', 'effective_date, reason'),
+        ('REINSTATE', 'Reinstate a lapsed or cancelled policy to active (or waiting)', 'policy_number', 'status (active/waiting), effective_date, reason'),
+        ('(blank action)', 'Legacy flat field update (premium_amount, cover_date, inception_date, start_date, underwriter_policy_number, status)', 'policy_number + field column(s)', 'reason'),
+        ('Effective Date Rule', 'If effective_date is blank on ADD_DEPENDENT, ADD_SPOUSE, or CHANGE_PLAN, it defaults to the 1st of next month', 'YYYY-MM-DD or DD/MM/YYYY', 'Stored in PolicyNote & Amendments Report notes'),
+    ]
+    for g in guide_rows:
+        ws2.append(list(g))
+    style_header_row(ws2, header_fill_green)
+    auto_width(ws2)
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    response = HttpResponse(
+        buf.read(),
+        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    )
+    response['Content-Disposition'] = 'attachment; filename="policy_amendments_template.xlsx"'
+    return response
 
 @login_required
 def download_lapsed_reactivation_template(request):

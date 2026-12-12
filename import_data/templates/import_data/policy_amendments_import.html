@@ -1,46 +1,262 @@
 {% extends "base.html" %}
-{% load widget_tweaks %}
 
-{% block title %}Policy Amendments Import{% endblock %}
+{% block title %}Bulk Policy Amendments{% endblock %}
 
 {% block content %}
-<div class="w-full px-6 py-8">
-  <h1 class="text-2xl font-semibold mb-4">Policy Amendments Import</h1>
-
-  <div class="mb-4">
-    <a
-      href="{% url 'import_data:download_policy_amendments_template' %}"
-      class="inline-block px-3 py-1 bg-gray-200 text-gray-800 rounded hover:bg-gray-300"
-    >
-      Download sample CSV
-    </a>
+<div class="space-y-6">
+  <div class="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+    <div>
+      <h1 class="text-2xl font-semibold text-white">Bulk Policy Amendments</h1>
+      <p class="mt-1 text-sm text-slate-300">
+        Update existing policies in bulk from Excel (<code>.xlsx</code>) or CSV (<code>.csv</code>) &mdash; add/remove dependents or spouses, upgrade plans, stamp underwriter policy numbers, update member/payment details, or process cancellations &amp; reinstatements.
+      </p>
+    </div>
+    <div class="flex flex-wrap gap-2 shrink-0">
+      <a href="{% url 'import_data:download_policy_amendments_template' %}" class="inline-flex items-center rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 shadow-lg transition">
+        <i class="fa-solid fa-file-excel mr-2"></i> Download Excel Template (.xlsx)
+      </a>
+      <a href="{% url 'reports:amendments_report' %}" class="inline-flex items-center rounded-lg border border-slate-600 bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700 transition">
+        <i class="fa-solid fa-clock-rotate-left mr-2 text-sky-400"></i> Amendments Report
+      </a>
+    </div>
   </div>
 
-  <form method="post" enctype="multipart/form-data" class="space-y-4">
-    {% csrf_token %}
-    {% if form.non_field_errors %}
-      <div class="bg-red-100 text-red-700 p-3 rounded">
-        {{ form.non_field_errors|join:", " }}
-      </div>
-    {% endif %}
+  <!-- Info Banner -->
+  <div class="rounded-xl border border-sky-500/30 bg-sky-950/30 p-4 text-sm text-sky-100 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
     <div>
-      <label for="{{ form.file.id_for_label }}" class="block text-sm font-medium text-gray-700">
-        {{ form.file.label }}
-      </label>
-      {% render_field form.file class="mt-1 block w-full rounded border-gray-300 shadow-sm focus:ring" %}
-      {% if form.file.help_text %}
-        <p class="mt-1 text-sm text-gray-500">{{ form.file.help_text }}</p>
+      <span class="font-semibold text-sky-300"><i class="fa-solid fa-shield-check mr-1.5"></i> Full Insurer Audit &amp; Auto-Repricing:</span>
+      Every applied amendment automatically updates premiums from plan age tiers, records an underwriting note with the effective date, and logs to the <strong>Amendments Report</strong>. Blank effective dates on life additions &amp; plan changes default to the <strong>1st of next month</strong>.
+    </div>
+  </div>
+
+  <!-- Upload Card -->
+  <section class="rounded-xl border border-slate-700 bg-slate-900/90 p-6 shadow-xl">
+    <form method="post" enctype="multipart/form-data" class="space-y-5">
+      {% csrf_token %}
+
+      {% if form.non_field_errors %}
+        <div class="rounded-lg border border-rose-500/40 bg-rose-950/50 p-3 text-sm text-rose-200">
+          {{ form.non_field_errors|join:", " }}
+        </div>
       {% endif %}
       {% if form.file.errors %}
-        <p class="mt-1 text-sm text-red-600">{{ form.file.errors|join:", " }}</p>
+        <div class="rounded-lg border border-rose-500/40 bg-rose-950/50 p-3 text-sm text-rose-200">
+          {{ form.file.errors|join:", " }}
+        </div>
       {% endif %}
+
+      <div id="amendments-dropzone" class="cursor-pointer rounded-xl border-2 border-dashed border-slate-600 bg-slate-950/60 p-6 text-center transition hover:border-emerald-500/70">
+        <i class="fa-solid fa-cloud-arrow-up text-3xl text-emerald-400 mb-2"></i>
+        <p class="text-sm font-medium text-white mb-1">Drag and drop your amendments spreadsheet here, or click to browse</p>
+        <p class="text-xs text-slate-400 mb-3">Supports <code>.xlsx</code> workbooks (reads <code>Amendments</code> sheet) or <code>.csv</code> files</p>
+        <input type="file" name="file" id="amendments_file" accept=".xlsx,.csv" class="sr-only">
+        <label for="amendments_file" class="inline-flex cursor-pointer items-center rounded-lg border border-emerald-500/40 bg-emerald-600/20 px-4 py-2 text-sm font-medium text-emerald-200 hover:bg-emerald-600/30 transition">
+          <i class="fa-solid fa-folder-open mr-2"></i> Browse File
+        </label>
+
+        <div id="amendments-selected-file-badge" class="hidden mt-4 inline-flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-950/60 px-3 py-1.5 text-xs text-emerald-200">
+          <i class="fa-solid fa-file-circle-check text-emerald-400"></i>
+          <span id="amendments-selected-file-name" class="font-medium"></span>
+          <span id="amendments-selected-file-size" class="text-emerald-300/80"></span>
+          <button type="button" id="amendments-clear-file-btn" class="ml-1 rounded px-1.5 py-0.5 text-rose-300 hover:bg-rose-500/20 hover:text-rose-200" title="Clear selected file">
+            <i class="fa-solid fa-xmark"></i> Clear
+          </button>
+        </div>
+
+        <div id="amendments-drop-error" class="hidden mt-3 rounded-lg border border-rose-500/40 bg-rose-950/50 px-3 py-2 text-xs text-rose-200"></div>
+      </div>
+
+      <div class="flex justify-end">
+        <button type="submit" class="inline-flex items-center rounded-lg bg-emerald-600 px-6 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 shadow-lg transition">
+          <i class="fa-solid fa-magnifying-glass-chart mr-2"></i> Upload &amp; Preview Changes
+        </button>
+      </div>
+    </form>
+  </section>
+
+  <!-- Supported Action Reference Grid -->
+  <section class="rounded-xl border border-slate-700 bg-slate-900/80 p-5">
+    <h2 class="text-sm font-semibold uppercase tracking-wide text-slate-300 mb-3">Supported Bulk Amendment Actions</h2>
+    <div class="grid grid-cols-1 gap-3 md:grid-cols-3 text-xs">
+      <div class="rounded-lg border border-slate-700/80 bg-slate-950/50 p-3">
+        <span class="font-mono font-semibold text-emerald-300">ADD_DEPENDENT / REMOVE_DEPENDENT</span>
+        <p class="mt-1 text-slate-400">Adds or removes Children &amp; Extended Family members, validates age bands, and recalculates premiums automatically.</p>
+      </div>
+      <div class="rounded-lg border border-slate-700/80 bg-slate-950/50 p-3">
+        <span class="font-mono font-semibold text-emerald-300">ADD_SPOUSE / UPDATE_SPOUSE / REMOVE_SPOUSE</span>
+        <p class="mt-1 text-slate-400">Adds, edits, or removes a spouse with SA ID DOB/gender extraction and automatic spouse tier pricing.</p>
+      </div>
+      <div class="rounded-lg border border-slate-700/80 bg-slate-950/50 p-3">
+        <span class="font-mono font-semibold text-sky-300">CHANGE_PLAN</span>
+        <p class="mt-1 text-slate-400">Upgrades or downgrades policies using plan code or name within the scheme and re-prices all dependents.</p>
+      </div>
+      <div class="rounded-lg border border-slate-700/80 bg-slate-950/50 p-3">
+        <span class="font-mono font-semibold text-indigo-300">UPDATE_UW_POLICY_NO</span>
+        <p class="mt-1 text-slate-400">Bulk stamps underwriter policy numbers returned from insurer schedules (e.g. Clientele).</p>
+      </div>
+      <div class="rounded-lg border border-slate-700/80 bg-slate-950/50 p-3">
+        <span class="font-mono font-semibold text-amber-300">UPDATE_MEMBER &amp; BENEFICIARIES</span>
+        <p class="mt-1 text-slate-400"><code>UPDATE_MEMBER</code> cleans up contact/ID/address details; <code>ADD_BENEFICIARY</code> / <code>REPLACE_BENEFICIARY</code> updates shares (1&ndash;100%).</p>
+      </div>
+      <div class="rounded-lg border border-slate-700/80 bg-slate-950/50 p-3">
+        <span class="font-mono font-semibold text-rose-300">UPDATE_PAYMENT / CANCEL / REINSTATE</span>
+        <p class="mt-1 text-slate-400">Switches payment method &amp; debit order bank details, or processes batch cancellations &amp; reinstatements.</p>
+      </div>
     </div>
-    <button
-      type="submit"
-      class="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 focus:outline-none focus:ring focus:ring-blue-300"
-    >
-      Upload &amp; Preview
-    </button>
-  </form>
+  </section>
+
+  {% if recent_batches %}
+  <section class="rounded-xl border border-slate-700 bg-slate-900/80 p-5">
+    <h2 class="text-sm font-semibold uppercase tracking-wide text-slate-300 mb-3">Recent Amendment Batches</h2>
+    <div class="divide-y divide-slate-800 text-sm">
+      {% for b in recent_batches %}
+      <div class="flex flex-wrap items-center justify-between gap-2 py-2.5">
+        <div>
+          <a href="{% url 'import_data:policy_amendments_preview' b.pk %}" class="font-medium text-emerald-400 hover:underline">Amendment Batch #{{ b.pk }}</a>
+          <span class="ml-2 text-xs text-slate-400">{{ b.file.name }} &middot; {{ b.uploaded_at|date:"Y-m-d H:i" }}{% if b.uploaded_by %} by {{ b.uploaded_by.username }}{% endif %}</span>
+        </div>
+        <span class="rounded-full px-2.5 py-0.5 text-xs font-medium {% if b.status == 'completed' %}bg-emerald-500/20 text-emerald-300{% elif b.status == 'failed' %}bg-rose-500/20 text-rose-300{% else %}bg-amber-500/20 text-amber-300{% endif %}">
+          {{ b.get_status_display }}
+        </span>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
 </div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  const dropzone = document.getElementById('amendments-dropzone');
+  const fileInput = document.getElementById('amendments_file');
+  const badge = document.getElementById('amendments-selected-file-badge');
+  const fileNameEl = document.getElementById('amendments-selected-file-name');
+  const fileSizeEl = document.getElementById('amendments-selected-file-size');
+  const clearBtn = document.getElementById('amendments-clear-file-btn');
+  const errorBox = document.getElementById('amendments-drop-error');
+
+  const allowedExtensions = ['.xlsx', '.csv'];
+  const highlightClasses = ['border-emerald-400', 'bg-emerald-950/40', 'ring-2', 'ring-emerald-500/30'];
+  let dragDepth = 0;
+
+  function formatBytes(bytes) {
+    if (!bytes && bytes !== 0) return '';
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+    return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+  }
+
+  function hasAllowedExtension(name) {
+    const low = (name || '').toLowerCase();
+    return allowedExtensions.some(function (ext) { return low.endsWith(ext); });
+  }
+
+  function showError(msg) {
+    if (!errorBox) return;
+    errorBox.textContent = msg;
+    errorBox.classList.remove('hidden');
+  }
+
+  function clearError() {
+    if (!errorBox) return;
+    errorBox.textContent = '';
+    errorBox.classList.add('hidden');
+  }
+
+  function updateFileBadge(file) {
+    if (!badge || !fileNameEl || !fileSizeEl) return;
+    if (file) {
+      fileNameEl.textContent = file.name;
+      fileSizeEl.textContent = '(' + formatBytes(file.size) + ')';
+      badge.classList.remove('hidden');
+    } else {
+      fileNameEl.textContent = '';
+      fileSizeEl.textContent = '';
+      badge.classList.add('hidden');
+    }
+  }
+
+  function clearSelectedFile() {
+    if (fileInput) fileInput.value = '';
+    updateFileBadge(null);
+  }
+
+  function handleSelectedFile(file) {
+    if (!file) {
+      updateFileBadge(null);
+      return;
+    }
+    if (!hasAllowedExtension(file.name)) {
+      clearSelectedFile();
+      showError('Unsupported file type "' + file.name + '". Please upload a .xlsx or .csv file.');
+      return;
+    }
+    clearError();
+    if (fileInput) {
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      fileInput.files = dt.files;
+    }
+    updateFileBadge(file);
+  }
+
+  window.addEventListener('dragover', function (e) { e.preventDefault(); });
+  window.addEventListener('drop', function (e) { e.preventDefault(); });
+
+  if (dropzone && fileInput) {
+    dropzone.addEventListener('dragenter', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      dragDepth += 1;
+      dropzone.classList.add.apply(dropzone.classList, highlightClasses);
+    });
+    dropzone.addEventListener('dragover', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+      dropzone.classList.add.apply(dropzone.classList, highlightClasses);
+    });
+    dropzone.addEventListener('dragleave', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) dropzone.classList.remove.apply(dropzone.classList, highlightClasses);
+    });
+    dropzone.addEventListener('drop', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      dragDepth = 0;
+      dropzone.classList.remove.apply(dropzone.classList, highlightClasses);
+      const files = e.dataTransfer && e.dataTransfer.files;
+      if (files && files.length > 0) handleSelectedFile(files[0]);
+    });
+    dropzone.addEventListener('click', function (e) {
+      if (e.target === fileInput || e.target.closest('label[for="amendments_file"]') || e.target.closest('#amendments-clear-file-btn')) {
+        return;
+      }
+      fileInput.click();
+    });
+    fileInput.addEventListener('change', function () {
+      const file = fileInput.files && fileInput.files[0];
+      if (!file) { updateFileBadge(null); return; }
+      if (!hasAllowedExtension(file.name)) {
+        clearSelectedFile();
+        showError('Unsupported file type "' + file.name + '". Please upload a .xlsx or .csv file.');
+        return;
+      }
+      clearError();
+      updateFileBadge(file);
+    });
+  }
+
+  if (clearBtn) {
+    clearBtn.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      clearError();
+      clearSelectedFile();
+    });
+  }
+});
+</script>
 {% endblock %}

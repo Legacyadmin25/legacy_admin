@@ -1210,3 +1210,123 @@ class Stage2PolicyServicingAndEnrollmentTests(TestCase):
         del_draft = self.client.post(reverse('members:delete_incomplete_application', args=[draft_policy.pk]))
         self.assertRedirects(del_draft, inc_url)
         self.assertFalse(Policy.objects.filter(pk=draft_policy.pk).exists())
+
+    # ── 18. Complete 1-by-1 Policy Detail Audit Logging ──────────────────────
+    def test_all_policy_detail_edits_appear_on_amendments_report(self):
+        self.client.force_login(self.superuser)
+        detail_url = reverse('members:policy_detail', args=[self.policy.pk])
+        agent = Agent.objects.create(full_name='Nomvula', surname='Khumalo', scheme=self.scheme_a)
+
+        # 1. Personal Details edit
+        resp_personal = self.client.post(
+            f"{detail_url}?tab=personal",
+            {
+                'save_personal': '1',
+                'personal-title': 'Mr',
+                'personal-first_name': 'Sipho',
+                'personal-last_name': 'Mthembu',
+                'personal-id_number': '9001015009086',
+                'personal-gender': 'Male',
+                'personal-date_of_birth': '1990-01-01',
+                'personal-phone_number': '0829991111',
+                'personal-email': 'mthembu@example.com',
+            },
+        )
+        self.assertEqual(resp_personal.status_code, 302)
+
+        # 2. Address edit
+        resp_address = self.client.post(
+            f"{detail_url}?tab=address",
+            {
+                'save_address': '1',
+                'address-physical_address_line_1': '12 Voortrekker Road',
+                'address-physical_address_line_2': 'Unit 4',
+                'address-physical_address_city': 'Greytown',
+                'address-physical_address_postal_code': '3250',
+            },
+        )
+        self.assertEqual(resp_address.status_code, 302)
+
+        # 3. Beneficiary add, edit, remove
+        resp_ben_add = self.client.post(
+            f"{detail_url}?tab=beneficiaries",
+            {
+                'save_beneficiary': '1',
+                'ben-id_number': '8706270097086',
+                'ben-first_name': 'Thandi',
+                'ben-last_name': 'Mthembu',
+                'ben-relationship_to_main_member': 'Spouse',
+                'ben-share': '100',
+            },
+        )
+        self.assertEqual(resp_ben_add.status_code, 302)
+        ben = Beneficiary.objects.get(policy=self.policy, first_name='Thandi')
+
+        resp_ben_edit = self.client.post(
+            f"{detail_url}?tab=beneficiaries&edit_ben_id={ben.pk}",
+            {
+                'update_beneficiary': '1',
+                'edit_ben_id': str(ben.pk),
+                'edit_ben-id_number': '8706270097086',
+                'edit_ben-first_name': 'Thandiwe',
+                'edit_ben-last_name': 'Mthembu',
+                'edit_ben-relationship_to_main_member': 'Spouse',
+                'edit_ben-share': '80',
+            },
+        )
+        self.assertEqual(resp_ben_edit.status_code, 302)
+
+        resp_ben_del = self.client.post(
+            f"{detail_url}?tab=beneficiaries",
+            {'delete_ben_id': str(ben.pk)},
+        )
+        self.assertEqual(resp_ben_del.status_code, 302)
+
+        # 4. Payment method + bank details edit (account number masked)
+        resp_payment = self.client.post(
+            f"{detail_url}?tab=payment",
+            {
+                'save_payment': '1',
+                'payment-payment_method': 'DEBIT_ORDER',
+                'payment-bank': str(self.bank.pk),
+                'payment-branch_code': '250655',
+                'payment-account_holder_name': 'S Mthembu',
+                'payment-account_number': '62000123456',
+                'payment-debit_instruction_day': '25',
+            },
+        )
+        self.assertEqual(resp_payment.status_code, 302)
+
+        # 5. Referring agent update on Policy tab
+        resp_policy = self.client.post(
+            f"{detail_url}?tab=policy",
+            {
+                'save_policy': '1',
+                'policy-scheme': self.scheme_a.pk,
+                'policy-plan': self.plan_a.pk,
+                'policy-membership_number': self.policy.membership_number,
+                'policy-underwriter_policy_number': self.policy.underwriter_policy_number,
+                'policy-underwritten_by': str(agent.pk),
+                'policy-status': 'active',
+                'amendment_reason': 'Assigned field agent',
+            },
+        )
+        self.assertEqual(resp_policy.status_code, 302)
+
+        # Verify all 5 change categories appear on Amendments Report without leaking full account number
+        resp_report = self.client.get(reverse('reports:amendments_report'), {'search': self.policy.membership_number})
+        self.assertEqual(resp_report.status_code, 200)
+        self.assertContains(resp_report, 'Member Surname')
+        self.assertContains(resp_report, 'Mthembu')
+        self.assertContains(resp_report, 'Member Physical Address')
+        self.assertContains(resp_report, '12 Voortrekker Road, Unit 4, Greytown, 3250')
+        self.assertContains(resp_report, 'Beneficiary Added')
+        self.assertContains(resp_report, 'Beneficiary Updated')
+        self.assertContains(resp_report, 'Beneficiary Removed')
+        self.assertContains(resp_report, 'Payment Method')
+        self.assertContains(resp_report, 'DEBIT_ORDER')
+        self.assertContains(resp_report, 'Bank Account Number')
+        self.assertContains(resp_report, '****3456')
+        self.assertNotContains(resp_report, '62000123456')
+        self.assertContains(resp_report, 'Referring Agent')
+        self.assertContains(resp_report, 'Nomvula Khumalo')

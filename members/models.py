@@ -323,7 +323,7 @@ class Policy(models.Model):
         self.save(update_fields=['lapse_warning', 'status'])
         return self.lapse_warning
 
-    def cancel(self, user=None, reason=''):
+    def cancel(self, user=None, reason='', log_audit=True):
         """Cancel this policy, record lifecycle metadata, PolicyNote, and AuditLog."""
         previous_status = self.status
         self.status = 'cancelled'
@@ -344,23 +344,24 @@ class Policy(models.Model):
             is_important=True,
             tags='cancellation,status-change',
         )
-        try:
-            from audit.models import AuditLog
-            AuditLog.log_update(
-                self,
-                user=user,
-                changes={
-                    'field': 'status',
-                    'old_value': previous_status,
-                    'new_value': 'cancelled',
-                    'reason': self.cancellation_reason,
-                },
-            )
-        except Exception:
-            pass
+        if log_audit:
+            try:
+                from audit.models import AuditLog
+                AuditLog.log_update(
+                    self,
+                    user=user,
+                    changes={
+                        'field': 'status',
+                        'old_value': previous_status,
+                        'new_value': 'cancelled',
+                        'reason': self.cancellation_reason,
+                    },
+                )
+            except Exception:
+                pass
         return self
 
-    def reinstate(self, user=None, notes='', new_status='active'):
+    def reinstate(self, user=None, notes='', new_status='active', log_audit=True):
         """Reinstate a lapsed or cancelled policy and record PolicyNote + AuditLog."""
         previous_status = self.status
         self.status = new_status
@@ -387,20 +388,21 @@ class Policy(models.Model):
             is_important=True,
             tags='reinstatement,status-change',
         )
-        try:
-            from audit.models import AuditLog
-            AuditLog.log_update(
-                self,
-                user=user,
-                changes={
-                    'field': 'status',
-                    'old_value': previous_status,
-                    'new_value': new_status,
-                    'reason': self.reinstatement_notes,
-                },
-            )
-        except Exception:
-            pass
+        if log_audit:
+            try:
+                from audit.models import AuditLog
+                AuditLog.log_update(
+                    self,
+                    user=user,
+                    changes={
+                        'field': 'status',
+                        'old_value': previous_status,
+                        'new_value': new_status,
+                        'reason': self.reinstatement_notes,
+                    },
+                )
+            except Exception:
+                pass
         return self
 
 
