@@ -183,18 +183,45 @@ def send_bulk_sms(to: str, message: str) -> SMSLog:
     return send_bulksms(to, message)
 
 
-def send_otp_sms(to: str, otp_code: str) -> SMSLog:
+def send_otp_sms(
+    to: str,
+    otp_code: str,
+    scheme_name: str = None,
+    plan_name: str = None,
+    premium_amount=None,
+) -> SMSLog:
     """
-    Send OTP verification SMS.
-    
-    Args:
-        to: Phone number
-        otp_code: 6-digit OTP code
-    
-    Returns:
-        SMSLog instance
+    Send OTP verification SMS confirming a funeral policy/product application.
+    Keeps message concise (<= 160 chars) so single-part SMS never truncates the OTP.
     """
-    message = f"Your verification code is: {otp_code}. Valid for 15 minutes. Do not share this code."
+    details = []
+    if plan_name:
+        details.append(str(plan_name).strip())
+    if premium_amount not in (None, '', 0, '0', '0.00'):
+        try:
+            prem_val = float(premium_amount)
+            if prem_val > 0:
+                details.append(f"R{prem_val:.2f}/pm")
+        except (TypeError, ValueError):
+            pass
+
+    detail_str = f" ({', '.join(details)})" if details else ""
+    scheme_str = f" with {str(scheme_name).strip()}" if scheme_name else ""
+
+    message = (
+        f"Confirm you are taking a funeral product{detail_str}{scheme_str}. "
+        f"Your OTP is: {otp_code}. Valid 15 min. Do not share."
+    )
+    if len(message) > 160:
+        message = (
+            f"Confirm you are taking a funeral product{scheme_str}. "
+            f"Your OTP is: {otp_code}. Valid 15 min. Do not share."
+        )
+    if len(message) > 160:
+        message = (
+            f"Confirm you are taking a funeral product. "
+            f"Your OTP is: {otp_code}. Valid 15 min. Do not share this code."
+        )
     return send_bulksms(to, message)
 
 

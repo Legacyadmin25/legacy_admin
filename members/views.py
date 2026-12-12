@@ -1074,7 +1074,10 @@ def download_policy_document(request, pk):
     """
     Download the policy document PDF.
     Accessible to authenticated staff/scheme users and session-authorized applicants.
+    Automatically regenerates stale or fontless blank PDFs.
     """
+    from utils.pdf_fonts import pdf_has_embedded_fonts
+
     policy = get_object_or_404(Policy, pk=pk)
 
     session_authorized = (
@@ -1099,7 +1102,18 @@ def download_policy_document(request, pk):
             return redirect('dashboard:index')
         return redirect('members:step1_personal')
 
-    if not policy.document:
+    needs_regen = request.GET.get('regenerate') == '1' or not policy.document
+    if policy.document and not needs_regen:
+        try:
+            policy.document.open('rb')
+            existing_bytes = policy.document.read()
+            policy.document.close()
+            if not pdf_has_embedded_fonts(existing_bytes):
+                needs_regen = True
+        except Exception:
+            needs_regen = True
+
+    if needs_regen:
         from members.utils.pdf_generator import generate_and_save_policy_document
         success = generate_and_save_policy_document(policy)
         if not success:

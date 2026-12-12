@@ -91,12 +91,23 @@ def generate_policy_document(policy):
 
     try:
         HTML, CSS = _get_weasyprint()
+        from utils.pdf_fonts import get_weasyprint_font_config_and_css, pdf_has_embedded_fonts
+        font_config, font_css = get_weasyprint_font_config_and_css()
+
+        stylesheets = [
+            CSS(string='@page { size: A4; margin: 2cm; }', font_config=font_config),
+            CSS(string=font_css, font_config=font_config),
+        ]
         pdf_file = BytesIO()
-        HTML(string=html_string, base_url=str(settings.MEDIA_ROOT)).write_pdf(
+        HTML(string=html_string, base_url=str(settings.BASE_DIR)).write_pdf(
             pdf_file,
-            stylesheets=[CSS(string='@page { size: A4; margin: 2cm; }')],
+            stylesheets=stylesheets,
+            font_config=font_config,
         )
-        return ContentFile(pdf_file.getvalue(), name=filename)
+        pdf_bytes = pdf_file.getvalue()
+        if not pdf_has_embedded_fonts(pdf_bytes):
+            logger.warning('Generated WeasyPrint PDF for %s appears to contain no embedded font objects.', policy.policy_number)
+        return ContentFile(pdf_bytes, name=filename)
     except (RuntimeError, OSError, ImportError) as exc:
         logger.warning('WeasyPrint unavailable (%s); trying xhtml2pdf/minimal fallback.', exc)
         try:

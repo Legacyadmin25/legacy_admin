@@ -19,48 +19,52 @@
             }
         }
         body {
-            font-family: Arial, sans-serif;
-            font-size: 12pt;
-            line-height: 1.5;
-            color: #333;
+            font-family: 'LegacyPDF', 'Droid Sans Fallback', sans-serif;
+            font-size: 10.5pt;
+            line-height: 1.45;
+            color: #1f2937;
         }
-        .header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-bottom: 2cm;
-            padding-bottom: 0.5cm;
-            border-bottom: 1px solid #ddd;
+        .header-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 16px;
+            border-bottom: 1px solid #d1d5db;
+        }
+        .header-table td {
+            border: none;
+            padding: 0 0 10px 0;
+            vertical-align: middle;
         }
         .logo {
-            height: 2cm;
+            max-height: 55px;
+            max-width: 180px;
         }
         .document-title {
             text-align: center;
-            font-size: 24pt;
+            font-size: 20pt;
             font-weight: bold;
-            margin-bottom: 1cm;
+            margin: 12px 0 18px 0;
             color: #1a56db;
         }
         .section {
-            margin-bottom: 1cm;
+            margin-bottom: 18px;
         }
         .section-title {
-            font-size: 16pt;
+            font-size: 13pt;
             font-weight: bold;
-            margin-bottom: 0.5cm;
+            margin-bottom: 8px;
             color: #1a56db;
-            border-bottom: 1px solid #ddd;
-            padding-bottom: 0.2cm;
+            border-bottom: 1px solid #d1d5db;
+            padding-bottom: 4px;
         }
         table {
             width: 100%;
             border-collapse: collapse;
-            margin-bottom: 0.5cm;
+            margin-bottom: 8px;
         }
         th, td {
-            border: 1px solid #ddd;
-            padding: 0.3cm;
+            border: 1px solid #d1d5db;
+            padding: 6px 8px;
             text-align: left;
             vertical-align: top;
         }
@@ -68,60 +72,47 @@
             background-color: #f8fafc;
             font-weight: bold;
         }
-        .info-grid {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 0.5cm;
-        }
-        .info-item {
-            margin-bottom: 0.3cm;
+        table.info-table td {
+            width: 50%;
+            border: 1px solid #e5e7eb;
+            background-color: #ffffff;
         }
         .info-label {
             font-weight: bold;
-            color: #666;
-            font-size: 10pt;
+            color: #6b7280;
+            font-size: 8.5pt;
+            text-transform: uppercase;
         }
         .info-value {
-            font-size: 12pt;
+            font-size: 10.5pt;
+            color: #111827;
+            margin-top: 2px;
         }
         .payment-box {
-            border: 1px solid #ddd;
-            padding: 0.5cm;
+            border: 1px solid #d1d5db;
+            padding: 12px;
             background-color: #f8fafc;
-            margin-bottom: 1cm;
+            margin-bottom: 14px;
         }
         .payment-title {
             font-weight: bold;
-            margin-bottom: 0.3cm;
-        }
-        .payment-grid {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 0.5cm;
-        }
-        .payment-codes {
-            display: flex;
-            justify-content: space-between;
-            margin-top: 0.5cm;
-        }
-        .code-container {
-            text-align: center;
-            width: 48%;
+            margin: 8px 0 6px 0;
+            color: #1e3a8a;
         }
         .code-image {
-            max-width: 100%;
+            max-width: 160px;
             height: auto;
         }
         .terms {
-            font-size: 10pt;
-            color: #666;
-            margin-top: 1cm;
-            padding-top: 0.5cm;
-            border-top: 1px solid #ddd;
+            font-size: 9pt;
+            color: #4b5563;
+            margin-top: 10px;
+            padding-top: 8px;
+            border-top: 1px solid #d1d5db;
         }
         .total-row {
             font-weight: bold;
-            background-color: #f0f4f8;
+            background-color: #eff6ff;
         }
         .page-break {
             page-break-before: always;
@@ -129,118 +120,152 @@
     </style>
 </head>
 <body>
-    <div class="header">
-        {% if company_logo %}
-        <img src="{{ company_logo }}" alt="{{ company_name }} Logo" class="logo">
-        {% endif %}
-        {% if policy.scheme and policy.scheme.logo %}
-        <img src="{{ policy.scheme.logo.url }}" alt="{{ policy.scheme.name }} Logo" class="logo">
-        {% endif %}
-    </div>
+    {% if company_logo or policy.scheme and policy.scheme.logo %}
+    <table class="header-table">
+        <tr>
+            <td>
+                {% if company_logo %}
+                <img src="{{ company_logo }}" alt="{{ company_name }} Logo" class="logo">
+                {% endif %}
+            </td>
+            <td style="text-align: right;">
+                {% if policy.scheme and policy.scheme.logo %}
+                <img src="{{ policy.scheme.logo.url }}" alt="{{ policy.scheme.name }} Logo" class="logo">
+                {% endif %}
+            </td>
+        </tr>
+    </table>
+    {% endif %}
 
     <div class="document-title">Policy Certificate</div>
 
     <div class="section">
         <div class="section-title">Policy Information</div>
-        <div class="info-grid">
-            <div class="info-item">
-                <div class="info-label">Policy Number</div>
-                <div class="info-value">{{ policy.policy_number }}</div>
-            </div>
-            <div class="info-item">
-                <div class="info-label">Scheme / Parlour</div>
-                <div class="info-value">{{ policy.scheme.name|default:"—" }}</div>
-            </div>
-            <div class="info-item">
-                <div class="info-label">Plan</div>
-                <div class="info-value">{{ policy.plan.name|default:"—" }}</div>
-            </div>
-            <div class="info-item">
-                <div class="info-label">Underwriter</div>
-                <div class="info-value">{{ policy.plan.underwriter|default:"—" }}</div>
-            </div>
-            <div class="info-item">
-                <div class="info-label">Start Date</div>
-                <div class="info-value">{{ policy.start_date|date:"F j, Y"|default:"Today" }}</div>
-            </div>
-            <div class="info-item">
-                <div class="info-label">Waiting Period</div>
-                <div class="info-value">{{ policy.plan.waiting_period|default:6 }} months</div>
-            </div>
-            <div class="info-item">
-                <div class="info-label">Issue Date</div>
-                <div class="info-value">{{ policy.created_at|date:"F j, Y" }}</div>
-            </div>
-        </div>
+        <table class="info-table">
+            <tr>
+                <td>
+                    <div class="info-label">Policy Number</div>
+                    <div class="info-value">{{ policy.policy_number }}</div>
+                </td>
+                <td>
+                    <div class="info-label">Scheme / Parlour</div>
+                    <div class="info-value">{{ policy.scheme.name|default:"—" }}</div>
+                </td>
+            </tr>
+            <tr>
+                <td>
+                    <div class="info-label">Plan</div>
+                    <div class="info-value">{{ policy.plan.name|default:"—" }}</div>
+                </td>
+                <td>
+                    <div class="info-label">Underwriter</div>
+                    <div class="info-value">{{ policy.plan.underwriter|default:"—" }}</div>
+                </td>
+            </tr>
+            <tr>
+                <td>
+                    <div class="info-label">Start Date</div>
+                    <div class="info-value">{{ policy.start_date|date:"F j, Y"|default:"Today" }}</div>
+                </td>
+                <td>
+                    <div class="info-label">Waiting Period</div>
+                    <div class="info-value">{{ policy.plan.waiting_period|default:6 }} months</div>
+                </td>
+            </tr>
+            <tr>
+                <td>
+                    <div class="info-label">Issue Date</div>
+                    <div class="info-value">{{ policy.created_at|date:"F j, Y" }}</div>
+                </td>
+                <td>
+                    <div class="info-label">Status</div>
+                    <div class="info-value">{{ policy.get_status_display|default:"Active" }}</div>
+                </td>
+            </tr>
+        </table>
     </div>
 
     <div class="section">
         <div class="section-title">Policyholder Information</div>
-        <div class="info-grid">
-            <div class="info-item">
-                <div class="info-label">Full Name</div>
-                <div class="info-value">{{ member.full_name }}</div>
-            </div>
-            <div class="info-item">
-                <div class="info-label">ID / Passport Number</div>
-                <div class="info-value">{{ member.id_number|default:member.passport_number|default:"—" }}</div>
-            </div>
-            <div class="info-item">
-                <div class="info-label">Date of Birth</div>
-                <div class="info-value">{{ member.date_of_birth|date:"F j, Y" }}</div>
-            </div>
-            <div class="info-item">
-                <div class="info-label">Gender</div>
-                <div class="info-value">{{ member.gender }}</div>
-            </div>
-            <div class="info-item">
-                <div class="info-label">Phone Number</div>
-                <div class="info-value">{{ member.phone_number }}</div>
-            </div>
-            <div class="info-item">
-                <div class="info-label">Email</div>
-                <div class="info-value">{{ member.email|default:"—" }}</div>
-            </div>
-            <div class="info-item">
-                <div class="info-label">Physical Address</div>
-                <div class="info-value">
-                    {{ member.physical_address_line_1 }}<br>
-                    {% if member.physical_address_line_2 %}{{ member.physical_address_line_2 }}<br>{% endif %}
-                    {{ member.physical_address_city }} {{ member.physical_address_postal_code }}
-                </div>
-            </div>
-        </div>
+        <table class="info-table">
+            <tr>
+                <td>
+                    <div class="info-label">Full Name</div>
+                    <div class="info-value">{{ member.full_name }}</div>
+                </td>
+                <td>
+                    <div class="info-label">ID / Passport Number</div>
+                    <div class="info-value">{{ member.id_number|default:member.passport_number|default:"—" }}</div>
+                </td>
+            </tr>
+            <tr>
+                <td>
+                    <div class="info-label">Date of Birth</div>
+                    <div class="info-value">{{ member.date_of_birth|date:"F j, Y" }}</div>
+                </td>
+                <td>
+                    <div class="info-label">Gender</div>
+                    <div class="info-value">{{ member.gender }}</div>
+                </td>
+            </tr>
+            <tr>
+                <td>
+                    <div class="info-label">Phone Number</div>
+                    <div class="info-value">{{ member.phone_number }}</div>
+                </td>
+                <td>
+                    <div class="info-label">Email</div>
+                    <div class="info-value">{{ member.email|default:"—" }}</div>
+                </td>
+            </tr>
+            <tr>
+                <td colspan="2">
+                    <div class="info-label">Physical Address</div>
+                    <div class="info-value">
+                        {{ member.physical_address_line_1 }}{% if member.physical_address_line_2 %}, {{ member.physical_address_line_2 }}{% endif %}
+                        {% if member.physical_address_city %}, {{ member.physical_address_city }}{% endif %}
+                        {% if member.physical_address_postal_code %} {{ member.physical_address_postal_code }}{% endif %}
+                    </div>
+                </td>
+            </tr>
+        </table>
     </div>
 
     {% if spouse_present %}
     <div class="section">
         <div class="section-title">Spouse Information</div>
-        <div class="info-grid">
-            <div class="info-item">
-                <div class="info-label">Full Name</div>
-                <div class="info-value">{{ member.spouse_first_name }} {{ member.spouse_last_name }}</div>
-            </div>
-            <div class="info-item">
-                <div class="info-label">ID / Passport Number</div>
-                <div class="info-value">{{ member.spouse_id_number|default:member.spouse_passport_number|default:"—" }}</div>
-            </div>
-            <div class="info-item">
-                <div class="info-label">Date of Birth</div>
-                <div class="info-value">{{ member.spouse_date_of_birth|date:"F j, Y"|default:"—" }}</div>
-            </div>
-            <div class="info-item">
-                <div class="info-label">Gender</div>
-                <div class="info-value">{{ member.spouse_gender|default:"—" }}</div>
-            </div>
-            <div class="info-item">
-                <div class="info-label">Cover Amount</div>
-                <div class="info-value">R {{ pricing.spouse_cover|floatformat:2 }}</div>
-            </div>
-            <div class="info-item">
-                <div class="info-label">Monthly Cost</div>
-                <div class="info-value">{% if pricing.spouse_extra_premium > 0 %}+R {{ pricing.spouse_extra_premium|floatformat:2 }}{% else %}Included (R0.00){% endif %}</div>
-            </div>
-        </div>
+        <table class="info-table">
+            <tr>
+                <td>
+                    <div class="info-label">Full Name</div>
+                    <div class="info-value">{{ member.spouse_first_name }} {{ member.spouse_last_name }}</div>
+                </td>
+                <td>
+                    <div class="info-label">ID / Passport Number</div>
+                    <div class="info-value">{{ member.spouse_id_number|default:member.spouse_passport_number|default:"—" }}</div>
+                </td>
+            </tr>
+            <tr>
+                <td>
+                    <div class="info-label">Date of Birth</div>
+                    <div class="info-value">{{ member.spouse_date_of_birth|date:"F j, Y"|default:"—" }}</div>
+                </td>
+                <td>
+                    <div class="info-label">Gender</div>
+                    <div class="info-value">{{ member.spouse_gender|default:"—" }}</div>
+                </td>
+            </tr>
+            <tr>
+                <td>
+                    <div class="info-label">Cover Amount</div>
+                    <div class="info-value">R {{ pricing.spouse_cover|floatformat:2 }}</div>
+                </td>
+                <td>
+                    <div class="info-label">Monthly Cost</div>
+                    <div class="info-value">{% if pricing.spouse_extra_premium > 0 %}+R {{ pricing.spouse_extra_premium|floatformat:2 }}{% else %}Included (R0.00){% endif %}</div>
+                </td>
+            </tr>
+        </table>
     </div>
     {% endif %}
 
@@ -331,7 +356,7 @@
     {% endif %}
 
     <div class="section">
-        <div class="section-title">Coverage & Premium Summary</div>
+        <div class="section-title">Coverage &amp; Premium Summary</div>
         <table>
             <thead>
                 <tr>
@@ -380,65 +405,77 @@
         <div class="section-title">Payment Information</div>
         <div class="payment-box">
             <div class="payment-title">Payment Method: {{ policy.get_payment_method_display }}</div>
-            <div class="payment-grid">
-                <div class="info-item">
-                    <div class="info-label">Total Monthly Premium</div>
-                    <div class="info-value">R {{ pricing.total_premium|floatformat:2 }}</div>
-                </div>
-                <div class="info-item">
-                    <div class="info-label">Due Date</div>
-                    <div class="info-value">1st of each month</div>
-                </div>
-            </div>
+            <table class="info-table">
+                <tr>
+                    <td>
+                        <div class="info-label">Total Monthly Premium</div>
+                        <div class="info-value">R {{ pricing.total_premium|floatformat:2 }}</div>
+                    </td>
+                    <td>
+                        <div class="info-label">Due Date</div>
+                        <div class="info-value">1st of each month</div>
+                    </td>
+                </tr>
+            </table>
 
             {% if policy.payment_method == 'EASYPAY' %}
             <div class="payment-title">Easypay Payment Details</div>
-            <div class="info-item">
-                <div class="info-label">Easypay Number</div>
-                <div class="info-value">{{ policy.easypay_number }}</div>
-            </div>
-            {% if policy.barcode or policy.qr_code %}
-            <div class="payment-codes">
-                {% if policy.barcode %}
-                <div class="code-container">
-                    <div class="info-label">Barcode</div>
-                    <img src="{{ policy.barcode.url }}" alt="Easypay Barcode" class="code-image">
-                </div>
+            <table class="info-table">
+                <tr>
+                    <td colspan="2">
+                        <div class="info-label">Easypay Number</div>
+                        <div class="info-value">{{ policy.easypay_number }}</div>
+                    </td>
+                </tr>
+                {% if policy.barcode or policy.qr_code %}
+                <tr>
+                    <td style="text-align: center;">
+                        {% if policy.barcode %}
+                        <div class="info-label">Barcode</div>
+                        <img src="{{ policy.barcode.url }}" alt="Easypay Barcode" class="code-image">
+                        {% endif %}
+                    </td>
+                    <td style="text-align: center;">
+                        {% if policy.qr_code %}
+                        <div class="info-label">QR Code</div>
+                        <img src="{{ policy.qr_code.url }}" alt="Easypay QR Code" class="code-image">
+                        {% endif %}
+                    </td>
+                </tr>
                 {% endif %}
-                {% if policy.qr_code %}
-                <div class="code-container">
-                    <div class="info-label">QR Code</div>
-                    <img src="{{ policy.qr_code.url }}" alt="Easypay QR Code" class="code-image">
-                </div>
-                {% endif %}
-            </div>
-            {% endif %}
+            </table>
             {% endif %}
 
             {% if policy.payment_method == 'DEBIT_ORDER' %}
             <div class="payment-title">Debit Order Details</div>
-            <div class="payment-grid">
-                <div class="info-item">
-                    <div class="info-label">Bank</div>
-                    <div class="info-value">{% if policy.bank %}{{ policy.bank.name }}{% else %}—{% endif %}</div>
-                </div>
-                <div class="info-item">
-                    <div class="info-label">Branch Code</div>
-                    <div class="info-value">{{ policy.branch_code|default:"—" }}</div>
-                </div>
-                <div class="info-item">
-                    <div class="info-label">Account Holder</div>
-                    <div class="info-value">{{ policy.account_holder_name|default:"—" }}</div>
-                </div>
-                <div class="info-item">
-                    <div class="info-label">Account Number</div>
-                    <div class="info-value">{{ policy.account_number|default:"—" }}</div>
-                </div>
-                <div class="info-item">
-                    <div class="info-label">Debit Day</div>
-                    <div class="info-value">{{ policy.debit_instruction_day|default:"—" }}</div>
-                </div>
-            </div>
+            <table class="info-table">
+                <tr>
+                    <td>
+                        <div class="info-label">Bank</div>
+                        <div class="info-value">{% if policy.bank %}{{ policy.bank.name }}{% else %}—{% endif %}</div>
+                    </td>
+                    <td>
+                        <div class="info-label">Branch Code</div>
+                        <div class="info-value">{{ policy.branch_code|default:"—" }}</div>
+                    </td>
+                </tr>
+                <tr>
+                    <td>
+                        <div class="info-label">Account Holder</div>
+                        <div class="info-value">{{ policy.account_holder_name|default:"—" }}</div>
+                    </td>
+                    <td>
+                        <div class="info-label">Account Number</div>
+                        <div class="info-value">{{ policy.account_number|default:"—" }}</div>
+                    </td>
+                </tr>
+                <tr>
+                    <td colspan="2">
+                        <div class="info-label">Debit Day</div>
+                        <div class="info-value">{{ policy.debit_instruction_day|default:"—" }}</div>
+                    </td>
+                </tr>
+            </table>
             {% endif %}
         </div>
     </div>

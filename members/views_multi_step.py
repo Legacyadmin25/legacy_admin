@@ -88,7 +88,15 @@ def _send_policy_otp(policy, otp_verification):
     Returns (success: bool, sms_log, otp_code: str).
     """
     otp_code = otp_verification.generate_new_code()
-    sms_log = send_otp_sms(policy.member.phone_number, otp_code)
+    scheme_name = policy.scheme.name if policy.scheme_id else None
+    plan_name = policy.plan.name if policy.plan_id else None
+    sms_log = send_otp_sms(
+        policy.member.phone_number,
+        otp_code,
+        scheme_name=scheme_name,
+        plan_name=plan_name,
+        premium_amount=policy.premium_amount,
+    )
 
     if sms_log.status.upper() in ('SENT', 'TEST'):
         return True, sms_log, otp_code
@@ -96,12 +104,14 @@ def _send_policy_otp(policy, otp_verification):
     member = policy.member
     if member.email:
         try:
+            product_line = f' ({plan_name})' if plan_name else ''
+            scheme_line = f' with {scheme_name}' if scheme_name else ''
             send_mail(
-                subject='Legacy Core Verification Code',
+                subject='Confirm Funeral Policy Application - OTP Code',
                 message=(
-                    f'Your verification code is: {otp_code}\n'
-                    f'This code is valid for 15 minutes.\n'
-                    f'Do not share this code.'
+                    f'Please confirm you are taking a funeral product{product_line}{scheme_line}.\n'
+                    f'Your verification OTP is: {otp_code}\n'
+                    f'This code is valid for 15 minutes. Do not share this code.'
                 ),
                 from_email=settings.DEFAULT_FROM_EMAIL,
                 recipient_list=[member.email],

@@ -705,3 +705,91 @@ class AgentDiyLinksAndRolePermissionsTests(TestCase):
         self.assertFalse(Agent.objects.filter(code='AGNO').exists())
         self.assertEqual(self.client.get(reverse('settings:agent_edit', args=[branch_agent.pk])).status_code, 403)
 
+
+@override_settings(ALLOWED_HOSTS=['*'])
+class PdfFontAndOtpSmsTests(TestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.superuser = User.objects.create_superuser('pdf_admin', 'pdf@example.com', 'Pass123!')
+        self.bank = Bank.objects.create(name='Nedbank', branch_code='198765')
+        self.branch = Branch.objects.create(name='PDF Branch', bank=self.bank, code='PDFB')
+        self.scheme = Scheme.objects.create(name='African Legacy', branch=self.branch, active=True)
+        self.plan = Plan.objects.create(
+            name='Gold Plan',
+            scheme=self.scheme,
+            policy_type='cash',
+            premium=Decimal('180.00'),
+            main_cover=Decimal('15000.00'),
+            main_age_from=18,
+            main_age_to=64,
+        )
+        dob = timezone.now().date().replace(year=timezone.now().date().year - 35, month=5, day=5)
+        self.member = Member.objects.create(
+            first_name='Noluthando',
+            last_name='Mokoena',
+            id_number=make_sa_id(dob, male=False),
+            gender='Female',
+            date_of_birth=dob,
+            phone_number='0824445555',
+            email='nolu@example.com',
+        )
+        self.policy = Policy.objects.create(
+            member=self.member,
+            scheme=self.scheme,
+            plan=self.plan,
+            premium_amount=Decimal('180.00'),
+            cover_amount=Decimal('15000.00'),
+            is_complete=True,
+        )
+
+    def test_bundled_ttf_fonts_resolve_and_pdf_auto_heals_fontless_document(self):
+        from django.core.files.base import ContentFile
+        from utils.pdf_fonts import get_weasyprint_font_config_and_css, pdf_has_embedded_fonts
+
+        font_config, font_css = get_weasyprint_font_config_and_css()
+        self.assertIn("@font-face", font_css)
+        self.assertIn("DejaVuSans.ttf", font_css)
+        self.assertIn("DejaVuSans-Bold.ttf", font_css)
+        self.assertIn("'LegacyPDF'", font_css)
+
+        # Simulate blank/fontless cached PDF (like pre-fix 7.6 KB PDF on cPanel)
+        blank_pdf = b'%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj\n%%EOF' + (b' ' * 2000)
+        self.assertFalse(pdf_has_embedded_fonts(blank_pdf))
+        self.policy.document.save('blank.pdf', ContentFile(blank_pdf, name='blank.pdf'), save=True)
+
+        self.client.force_login(self.superuser)
+        res = self.client.get(reverse('members:download_policy_document', args=[self.policy.pk]))
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res['Content-Type'], 'application/pdf')
+        regenerated_bytes = b''.join(res.streaming_content)
+        self.assertTrue(pdf_has_embedded_fonts(regenerated_bytes))
+
+    def test_otp_sms_confirms_funeral_product_within_single_sms(self):
+        from members.communications.sms_sender import send_otp_sms
+        import os
+
+        old_val = os.environ.get('OTP_TEST_MODE')
+        os.environ['OTP_TEST_MODE'] = 'True'
+        try:
+            default_log = send_otp_sms('0824445555', '654321')
+            self.assertIn('Confirm you are taking a funeral product', default_log.message)
+            self.assertIn('654321', default_log.message)
+            self.assertLessEqual(len(default_log.message), 160)
+
+            detailed_log = send_otp_sms(
+                '0824445555',
+                '987654',
+                scheme_name='African Legacy Burial Society',
+                plan_name='Gold Family Cover',
+                premium_amount=Decimal('250.00'),
+            )
+            self.assertIn('Confirm you are taking a funeral', detailed_log.message)
+            self.assertIn('987654', detailed_log.message)
+            self.assertLessEqual(len(detailed_log.message), 160)
+        finally:
+            if old_val is None:
+                os.environ.pop('OTP_TEST_MODE', None)
+            else:
+                os.environ['OTP_TEST_MODE'] = old_val
+
+

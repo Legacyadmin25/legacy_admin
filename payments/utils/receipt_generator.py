@@ -56,11 +56,17 @@ def generate_payment_receipt_pdf(payment, receipt_number=''):
     template = get_template('payments/pdf/payment_receipt.html')
     html_string = template.render(context)
     HTML, CSS = _get_weasyprint()
+    from utils.pdf_fonts import get_weasyprint_font_config_and_css
+    font_config, font_css = get_weasyprint_font_config_and_css()
 
     pdf_buffer = BytesIO()
-    HTML(string=html_string).write_pdf(
+    HTML(string=html_string, base_url=str(settings.BASE_DIR)).write_pdf(
         pdf_buffer,
-        stylesheets=[CSS(string='@page { size: A4; margin: 1.5cm }')],
+        stylesheets=[
+            CSS(string='@page { size: A4; margin: 1.5cm }', font_config=font_config),
+            CSS(string=font_css, font_config=font_config),
+        ],
+        font_config=font_config,
     )
     pdf_buffer.seek(0)
 
