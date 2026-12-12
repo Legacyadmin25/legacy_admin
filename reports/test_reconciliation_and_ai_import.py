@@ -447,3 +447,8 @@ class AIBranchImportTests(TestCase):
         self.assertContains(resp, 'DataTransfer')
         self.assertContains(resp, 'name="import_file"')
         self.assertContains(resp, 'data-branch-id=')
+        self.assertNotContains(resp, 'Policy Bulk Registration')
+
+    def test_legacy_bulk_policy_upload_redirects_to_ai_branch_importer(self):
+        resp = self.client.get(reverse('import_data:bulk_policy_upload'))
+        self.assertRedirects(resp, reverse('import_data:branch_ai_import'))

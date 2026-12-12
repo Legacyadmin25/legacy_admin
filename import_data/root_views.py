@@ -207,44 +207,10 @@ def data_import(request):
 @login_required
 def bulk_policy_import(request):
     """
-    Upload & process bulk-policy CSV.
+    Legacy bulk-policy CSV registration route — superseded by AI Branch Importer.
     """
-    if request.method == 'POST':
-        form = ImportForm(request.POST, request.FILES)
-        if form.is_valid():
-            csvfile = form.cleaned_data['csv_file']
-            log = ImportLog.objects.create(
-                filename=csvfile.name,
-                status='processing',
-                created_by=request.user,
-                category='policy',
-                subtype='bulk',
-            )
-            path = default_storage.save(f'tmp/{csvfile.name}', csvfile)
-
-            try:
-                # TODO: Implement CSV parser & save Policy instances
-                log.records_processed = 100
-                log.records_successful = 95
-                log.records_failed = 5
-                log.status = 'success'
-                log.save()
-                messages.success(request, "Bulk policy import successful.")
-            except Exception as e:
-                log.status = 'failed'
-                log.error_message = str(e)
-                log.save()
-                messages.error(request, f"Bulk import failed: {e}")
-            finally:
-                default_storage.delete(path)
-
-            return redirect('import_data:logs')
-    else:
-        form = ImportForm()
-
-    return render(request, 'import_data/bulk_policy_import.html', {
-        'form': form,
-    })
+    messages.info(request, "Policy Bulk Registration has been replaced by the AI Branch Importer.")
+    return redirect('import_data:branch_ai_import')
 
 
 # import_data/root_views.py
