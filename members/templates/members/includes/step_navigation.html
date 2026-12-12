@@ -1,82 +1,108 @@
-<nav class="rounded-xl border border-slate-700/60 bg-slate-900/70 mb-6 overflow-x-auto">
-  <div class="flex items-center justify-between gap-2 px-4 py-3 text-xs sm:text-sm min-w-max">
-    <a href="{% url 'members:step1_personal' %}"
-       class="flex flex-col items-center px-3 py-2 rounded-lg transition {% if step == 1 %}bg-blue-600/20 text-blue-300 font-semibold border border-blue-500/40{% else %}text-slate-400 hover:bg-slate-800/70{% endif %}">
-      <span class="flex items-center justify-center w-7 h-7 rounded-full {% if step >= 1 %}bg-blue-600 text-white{% else %}bg-slate-700 text-slate-300{% endif %} mb-1">1</span>
-      <span>Personal</span>
-    </a>
+<nav class="rounded-xl border border-gray-200 bg-white shadow-sm mb-5 overflow-hidden">
+  <!-- Compact Mobile Progress Bar -->
+  <div class="sm:hidden px-4 py-3">
+    <div class="flex items-center justify-between text-xs font-semibold text-gray-700 mb-2">
+      <span>
+        Step {{ step }} of 9:
+        {% if step == 1 %}Personal &amp; Address
+        {% elif step == 2 %}Select Plan
+        {% elif step == 3 %}Spouse Details
+        {% elif step == 4 %}Dependents
+        {% elif step == 5 %}Beneficiaries
+        {% elif step == 6 %}Payment Method
+        {% elif step == 7 %}OTP Verification
+        {% elif step == 8 %}Review Summary
+        {% elif step == 9 %}Policy Document
+        {% endif %}
+      </span>
+      <span class="text-blue-600">{% widthratio step 9 100 %}%</span>
+    </div>
+    <div class="w-full bg-gray-200 rounded-full h-2">
+      <div class="bg-blue-600 h-2 rounded-full transition-all duration-300" style="width: {% widthratio step 9 100 %}%;"></div>
+    </div>
+  </div>
 
-    {% if policy and policy.pk %}
-      <a href="{% url 'members:step2_policy_details' pk=policy.pk %}"
-         class="flex flex-col items-center px-3 py-2 rounded-lg transition {% if step == 2 %}bg-blue-600/20 text-blue-300 font-semibold border border-blue-500/40{% else %}text-slate-400 hover:bg-slate-800/70{% endif %}">
-        <span class="flex items-center justify-center w-7 h-7 rounded-full {% if step >= 2 %}bg-blue-600 text-white{% else %}bg-slate-700 text-slate-300{% endif %} mb-1">2</span>
-        <span>Plan</span>
+  <!-- Full 9-Step Strip (Tablet & Desktop) -->
+  <div class="hidden sm:block overflow-x-auto">
+    <div class="flex items-center justify-between gap-2 px-4 py-3 text-xs sm:text-sm min-w-max">
+      <a href="{% url 'members:step1_personal' %}"
+         class="flex flex-col items-center px-3 py-2 rounded-lg transition {% if step == 1 %}bg-blue-50 text-blue-700 font-semibold border border-blue-200{% else %}text-gray-600 hover:bg-gray-50{% endif %}">
+        <span class="flex items-center justify-center w-7 h-7 rounded-full {% if step >= 1 %}bg-blue-600 text-white{% else %}bg-gray-200 text-gray-700{% endif %} mb-1">1</span>
+        <span>Personal</span>
       </a>
 
-      {% if policy.plan and policy.plan.spouses_allowed == 0 %}
-        <span class="flex flex-col items-center px-3 py-2 rounded-lg text-slate-500 opacity-60" title="Not applicable for this plan">
-          <span class="flex items-center justify-center w-7 h-7 rounded-full bg-slate-800 text-slate-500 mb-1">3</span>
-          <span>Spouse (Skipped)</span>
-        </span>
-      {% else %}
-        <a href="{% url 'members:step3_spouse_info' pk=policy.pk %}"
-           class="flex flex-col items-center px-3 py-2 rounded-lg transition {% if step == 3 %}bg-blue-600/20 text-blue-300 font-semibold border border-blue-500/40{% else %}text-slate-400 hover:bg-slate-800/70{% endif %}">
-          <span class="flex items-center justify-center w-7 h-7 rounded-full {% if step >= 3 %}bg-blue-600 text-white{% else %}bg-slate-700 text-slate-300{% endif %} mb-1">3</span>
-          <span>Spouse</span>
+      {% if policy and policy.pk %}
+        <a href="{% url 'members:step2_policy_details' pk=policy.pk %}"
+           class="flex flex-col items-center px-3 py-2 rounded-lg transition {% if step == 2 %}bg-blue-50 text-blue-700 font-semibold border border-blue-200{% else %}text-gray-600 hover:bg-gray-50{% endif %}">
+          <span class="flex items-center justify-center w-7 h-7 rounded-full {% if step >= 2 %}bg-blue-600 text-white{% else %}bg-gray-200 text-gray-700{% endif %} mb-1">2</span>
+          <span>Plan</span>
         </a>
-      {% endif %}
 
-      <a href="{% url 'members:step4_children_info' pk=policy.pk %}"
-         class="flex flex-col items-center px-3 py-2 rounded-lg transition {% if step == 4 %}bg-blue-600/20 text-blue-300 font-semibold border border-blue-500/40{% else %}text-slate-400 hover:bg-slate-800/70{% endif %}">
-        <span class="flex items-center justify-center w-7 h-7 rounded-full {% if step >= 4 %}bg-blue-600 text-white{% else %}bg-slate-700 text-slate-300{% endif %} mb-1">4</span>
-        <span>Dependents</span>
-      </a>
+        {% if policy.plan and policy.plan.spouses_allowed == 0 %}
+          <span class="flex flex-col items-center px-3 py-2 rounded-lg text-gray-400 opacity-60" title="Not applicable for this plan">
+            <span class="flex items-center justify-center w-7 h-7 rounded-full bg-gray-200 text-gray-500 mb-1">3</span>
+            <span>Spouse (Skipped)</span>
+          </span>
+        {% else %}
+          <a href="{% url 'members:step3_spouse_info' pk=policy.pk %}"
+             class="flex flex-col items-center px-3 py-2 rounded-lg transition {% if step == 3 %}bg-blue-50 text-blue-700 font-semibold border border-blue-200{% else %}text-gray-600 hover:bg-gray-50{% endif %}">
+            <span class="flex items-center justify-center w-7 h-7 rounded-full {% if step >= 3 %}bg-blue-600 text-white{% else %}bg-gray-200 text-gray-700{% endif %} mb-1">3</span>
+            <span>Spouse</span>
+          </a>
+        {% endif %}
 
-      <a href="{% url 'members:step5_beneficiaries' pk=policy.pk %}"
-         class="flex flex-col items-center px-3 py-2 rounded-lg transition {% if step == 5 %}bg-blue-600/20 text-blue-300 font-semibold border border-blue-500/40{% else %}text-slate-400 hover:bg-slate-800/70{% endif %}">
-        <span class="flex items-center justify-center w-7 h-7 rounded-full {% if step >= 5 %}bg-blue-600 text-white{% else %}bg-slate-700 text-slate-300{% endif %} mb-1">5</span>
-        <span>Beneficiaries</span>
-      </a>
-
-      <a href="{% url 'members:step6_payment_options' pk=policy.pk %}"
-         class="flex flex-col items-center px-3 py-2 rounded-lg transition {% if step == 6 %}bg-blue-600/20 text-blue-300 font-semibold border border-blue-500/40{% else %}text-slate-400 hover:bg-slate-800/70{% endif %}">
-        <span class="flex items-center justify-center w-7 h-7 rounded-full {% if step >= 6 %}bg-blue-600 text-white{% else %}bg-slate-700 text-slate-300{% endif %} mb-1">6</span>
-        <span>Payment</span>
-      </a>
-
-      <a href="{% url 'members:step7_otp_verification' pk=policy.pk %}"
-         class="flex flex-col items-center px-3 py-2 rounded-lg transition {% if step == 7 %}bg-blue-600/20 text-blue-300 font-semibold border border-blue-500/40{% else %}text-slate-400 hover:bg-slate-800/70{% endif %}">
-        <span class="flex items-center justify-center w-7 h-7 rounded-full {% if step >= 7 %}bg-blue-600 text-white{% else %}bg-slate-700 text-slate-300{% endif %} mb-1">7</span>
-        <span>OTP</span>
-      </a>
-
-      <a href="{% url 'members:step8_policy_summary' pk=policy.pk %}"
-         class="flex flex-col items-center px-3 py-2 rounded-lg transition {% if step == 8 %}bg-blue-600/20 text-blue-300 font-semibold border border-blue-500/40{% else %}text-slate-400 hover:bg-slate-800/70{% endif %}">
-        <span class="flex items-center justify-center w-7 h-7 rounded-full {% if step >= 8 %}bg-blue-600 text-white{% else %}bg-slate-700 text-slate-300{% endif %} mb-1">8</span>
-        <span>Summary</span>
-      </a>
-
-      {% if policy.is_complete %}
-        <a href="{% url 'members:step9_policy_confirmation' pk=policy.pk %}"
-           class="flex flex-col items-center px-3 py-2 rounded-lg transition {% if step == 9 %}bg-blue-600/20 text-blue-300 font-semibold border border-blue-500/40{% else %}text-slate-400 hover:bg-slate-800/70{% endif %}">
-          <span class="flex items-center justify-center w-7 h-7 rounded-full {% if step >= 9 %}bg-blue-600 text-white{% else %}bg-slate-700 text-slate-300{% endif %} mb-1">9</span>
-          <span>Document</span>
+        <a href="{% url 'members:step4_children_info' pk=policy.pk %}"
+           class="flex flex-col items-center px-3 py-2 rounded-lg transition {% if step == 4 %}bg-blue-50 text-blue-700 font-semibold border border-blue-200{% else %}text-gray-600 hover:bg-gray-50{% endif %}">
+          <span class="flex items-center justify-center w-7 h-7 rounded-full {% if step >= 4 %}bg-blue-600 text-white{% else %}bg-gray-200 text-gray-700{% endif %} mb-1">4</span>
+          <span>Dependents</span>
         </a>
+
+        <a href="{% url 'members:step5_beneficiaries' pk=policy.pk %}"
+           class="flex flex-col items-center px-3 py-2 rounded-lg transition {% if step == 5 %}bg-blue-50 text-blue-700 font-semibold border border-blue-200{% else %}text-gray-600 hover:bg-gray-50{% endif %}">
+          <span class="flex items-center justify-center w-7 h-7 rounded-full {% if step >= 5 %}bg-blue-600 text-white{% else %}bg-gray-200 text-gray-700{% endif %} mb-1">5</span>
+          <span>Beneficiaries</span>
+        </a>
+
+        <a href="{% url 'members:step6_payment_options' pk=policy.pk %}"
+           class="flex flex-col items-center px-3 py-2 rounded-lg transition {% if step == 6 %}bg-blue-50 text-blue-700 font-semibold border border-blue-200{% else %}text-gray-600 hover:bg-gray-50{% endif %}">
+          <span class="flex items-center justify-center w-7 h-7 rounded-full {% if step >= 6 %}bg-blue-600 text-white{% else %}bg-gray-200 text-gray-700{% endif %} mb-1">6</span>
+          <span>Payment</span>
+        </a>
+
+        <a href="{% url 'members:step7_otp_verification' pk=policy.pk %}"
+           class="flex flex-col items-center px-3 py-2 rounded-lg transition {% if step == 7 %}bg-blue-50 text-blue-700 font-semibold border border-blue-200{% else %}text-gray-600 hover:bg-gray-50{% endif %}">
+          <span class="flex items-center justify-center w-7 h-7 rounded-full {% if step >= 7 %}bg-blue-600 text-white{% else %}bg-gray-200 text-gray-700{% endif %} mb-1">7</span>
+          <span>OTP</span>
+        </a>
+
+        <a href="{% url 'members:step8_policy_summary' pk=policy.pk %}"
+           class="flex flex-col items-center px-3 py-2 rounded-lg transition {% if step == 8 %}bg-blue-50 text-blue-700 font-semibold border border-blue-200{% else %}text-gray-600 hover:bg-gray-50{% endif %}">
+          <span class="flex items-center justify-center w-7 h-7 rounded-full {% if step >= 8 %}bg-blue-600 text-white{% else %}bg-gray-200 text-gray-700{% endif %} mb-1">8</span>
+          <span>Summary</span>
+        </a>
+
+        {% if policy.is_complete %}
+          <a href="{% url 'members:step9_policy_confirmation' pk=policy.pk %}"
+             class="flex flex-col items-center px-3 py-2 rounded-lg transition {% if step == 9 %}bg-blue-50 text-blue-700 font-semibold border border-blue-200{% else %}text-gray-600 hover:bg-gray-50{% endif %}">
+            <span class="flex items-center justify-center w-7 h-7 rounded-full {% if step >= 9 %}bg-blue-600 text-white{% else %}bg-gray-200 text-gray-700{% endif %} mb-1">9</span>
+            <span>Document</span>
+          </a>
+        {% else %}
+          <span class="flex flex-col items-center px-3 py-2 rounded-lg text-gray-400">
+            <span class="flex items-center justify-center w-7 h-7 rounded-full bg-gray-200 text-gray-500 mb-1">9</span>
+            <span>Document</span>
+          </span>
+        {% endif %}
       {% else %}
-        <span class="flex flex-col items-center px-3 py-2 rounded-lg text-slate-500">
-          <span class="flex items-center justify-center w-7 h-7 rounded-full bg-slate-800 text-slate-400 mb-1">9</span>
-          <span>Document</span>
-        </span>
+        <span class="flex flex-col items-center px-3 py-2 text-gray-400"><span class="flex items-center justify-center w-7 h-7 rounded-full bg-gray-200 mb-1">2</span><span>Plan</span></span>
+        <span class="flex flex-col items-center px-3 py-2 text-gray-400"><span class="flex items-center justify-center w-7 h-7 rounded-full bg-gray-200 mb-1">3</span><span>Spouse</span></span>
+        <span class="flex flex-col items-center px-3 py-2 text-gray-400"><span class="flex items-center justify-center w-7 h-7 rounded-full bg-gray-200 mb-1">4</span><span>Dependents</span></span>
+        <span class="flex flex-col items-center px-3 py-2 text-gray-400"><span class="flex items-center justify-center w-7 h-7 rounded-full bg-gray-200 mb-1">5</span><span>Beneficiaries</span></span>
+        <span class="flex flex-col items-center px-3 py-2 text-gray-400"><span class="flex items-center justify-center w-7 h-7 rounded-full bg-gray-200 mb-1">6</span><span>Payment</span></span>
+        <span class="flex flex-col items-center px-3 py-2 text-gray-400"><span class="flex items-center justify-center w-7 h-7 rounded-full bg-gray-200 mb-1">7</span><span>OTP</span></span>
+        <span class="flex flex-col items-center px-3 py-2 text-gray-400"><span class="flex items-center justify-center w-7 h-7 rounded-full bg-gray-200 mb-1">8</span><span>Summary</span></span>
+        <span class="flex flex-col items-center px-3 py-2 text-gray-400"><span class="flex items-center justify-center w-7 h-7 rounded-full bg-gray-200 mb-1">9</span><span>Document</span></span>
       {% endif %}
-    {% else %}
-      <span class="flex flex-col items-center px-3 py-2 text-slate-500"><span class="flex items-center justify-center w-7 h-7 rounded-full bg-slate-800 mb-1">2</span><span>Plan</span></span>
-      <span class="flex flex-col items-center px-3 py-2 text-slate-500"><span class="flex items-center justify-center w-7 h-7 rounded-full bg-slate-800 mb-1">3</span><span>Spouse</span></span>
-      <span class="flex flex-col items-center px-3 py-2 text-slate-500"><span class="flex items-center justify-center w-7 h-7 rounded-full bg-slate-800 mb-1">4</span><span>Dependents</span></span>
-      <span class="flex flex-col items-center px-3 py-2 text-slate-500"><span class="flex items-center justify-center w-7 h-7 rounded-full bg-slate-800 mb-1">5</span><span>Beneficiaries</span></span>
-      <span class="flex flex-col items-center px-3 py-2 text-slate-500"><span class="flex items-center justify-center w-7 h-7 rounded-full bg-slate-800 mb-1">6</span><span>Payment</span></span>
-      <span class="flex flex-col items-center px-3 py-2 text-slate-500"><span class="flex items-center justify-center w-7 h-7 rounded-full bg-slate-800 mb-1">7</span><span>OTP</span></span>
-      <span class="flex flex-col items-center px-3 py-2 text-slate-500"><span class="flex items-center justify-center w-7 h-7 rounded-full bg-slate-800 mb-1">8</span><span>Summary</span></span>
-      <span class="flex flex-col items-center px-3 py-2 text-slate-500"><span class="flex items-center justify-center w-7 h-7 rounded-full bg-slate-800 mb-1">9</span><span>Document</span></span>
-    {% endif %}
+    </div>
   </div>
 </nav>

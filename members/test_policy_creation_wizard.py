@@ -716,6 +716,8 @@ class AgentDiyLinksAndRolePermissionsTests(TestCase):
         self.assertContains(anon_res, 'Assisted by Alice Agent')
         self.assertNotContains(anon_res, 'aria-label="Dashboard"')
         self.assertNotContains(anon_res, 'href="/dashboard/"')
+        self.assertNotContains(anon_res, 'ui_style_guide.css')
+        self.assertNotContains(anon_res, 'ui_style_guide.js')
 
         # 2. Logged-in branch owner / agent testing DIY link ALSO sees standalone layout & clean Step 9 without Dashboard links
         staff_client = self.client_class()
