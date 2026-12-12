@@ -2,197 +2,224 @@
 {% load widget_tweaks %}
 
 {% block content %}
-<div class="w-full px-6 py-8">
+<div class="w-full px-4 py-4 space-y-5">
 
-  <!-- Form Card -->
-  <div class="bg-white p-6 rounded-lg shadow space-y-8">
-    <h1 class="text-2xl font-bold border-b pb-2">
-      {% if editing %}Edit User{% else %}New User{% endif %}
-    </h1>
+  <!-- Compact Form Card -->
+  <div class="bg-slate-900/75 border border-slate-700/80 p-5 rounded-xl shadow space-y-5">
+    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700/70 pb-3">
+      <div>
+        <h1 class="text-xl font-bold text-slate-100">
+          {% if editing %}Edit User{% else %}New User{% endif %}
+        </h1>
+        <p class="text-xs text-slate-400">Create or update staff, manager, and linked agent credentials.</p>
+      </div>
+      <a href="{% url 'settings:user_setup' %}"
+         class="inline-flex items-center px-3 py-1.5 rounded-lg border border-slate-600 text-xs font-medium text-slate-200 hover:bg-slate-800">
+        Cancel
+      </a>
+    </div>
 
     <form method="post"
           action="{% if editing %}{% url 'settings:user_edit' form.instance.pk %}{% else %}{% url 'settings:user_create' %}{% endif %}"
-          class="space-y-8">
+          class="space-y-5">
       {% csrf_token %}
 
-      <!-- Personal Details -->
-      <section class="space-y-4">
-        <h2 class="text-lg font-semibold">Personal Details</h2>
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div class="space-y-4">
-            <label class="block font-semibold">First Name <span class="text-red-600">*</span></label>
-            {% render_field form.first_name class="w-full px-4 py-2 border rounded" %}
-
-            <label class="block font-semibold">Last Name <span class="text-red-600">*</span></label>
-            {% render_field form.last_name class="w-full px-4 py-2 border rounded" %}
-
-            <label class="block font-semibold">ID / Passport</label>
-            {% render_field form.id_number class="w-full px-4 py-2 border rounded" %}
-
-            <label class="block font-semibold">Cell Number</label>
-            {% render_field form.cell_no class="w-full px-4 py-2 border rounded" %}
+      <!-- Personal & Address Details (Compact 3-Col Grid) -->
+      <section class="space-y-3">
+        <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-300 border-b border-slate-800 pb-1.5">
+          Personal &amp; Address Details
+        </h2>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-300 mb-1">First Name <span class="text-red-400">*</span></label>
+            {% render_field form.first_name class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
           </div>
-
-          <div class="space-y-4">
-            <label class="block font-semibold">Physical Address</label>
-            {% render_field form.physical_address class="w-full px-4 py-2 border rounded" %}
-
-            <label class="block font-semibold">Street</label>
-            {% render_field form.street class="w-full px-4 py-2 border rounded" %}
-
-            <label class="block font-semibold">Town</label>
-            {% render_field form.town class="w-full px-4 py-2 border rounded" %}
-
-            <label class="block font-semibold">Province</label>
-            {% render_field form.province class="w-full px-4 py-2 border rounded" %}
-
-            <label class="block font-semibold">Postal Code</label>
-            {% render_field form.code class="w-full px-4 py-2 border rounded" %}
+          <div>
+            <label class="block text-xs font-semibold text-slate-300 mb-1">Last Name <span class="text-red-400">*</span></label>
+            {% render_field form.last_name class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-300 mb-1">ID / Passport</label>
+            {% render_field form.id_number class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-300 mb-1">Cell Number</label>
+            {% render_field form.cell_no class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-300 mb-1">Physical Address</label>
+            {% render_field form.physical_address class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-300 mb-1">Street</label>
+            {% render_field form.street class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-300 mb-1">Town</label>
+            {% render_field form.town class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-300 mb-1">Province</label>
+            {% render_field form.province class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-300 mb-1">Postal Code</label>
+            {% render_field form.code class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
           </div>
         </div>
       </section>
 
-      <!-- Access Details -->
-      <section class="space-y-4">
-        <h2 class="text-lg font-semibold">Access Details</h2>
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <!-- Access, Branch & Scheme Assignment (Compact 3-Col Grid) -->
+      <section class="space-y-3">
+        <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-300 border-b border-slate-800 pb-1.5">
+          Access, Branch &amp; Scheme Assignment
+        </h2>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 items-start">
           <div>
-            <label class="block font-semibold">Username <span class="text-red-600">*</span></label>
-            {% render_field form.username class="w-full px-4 py-2 border rounded" %}
+            <label class="block text-xs font-semibold text-slate-300 mb-1">Username <span class="text-red-400">*</span></label>
+            {% render_field form.username class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
           </div>
           <div>
-            <label class="block font-semibold">Password <span class="text-red-600">*</span></label>
-            {% render_field form.password class="w-full px-4 py-2 border rounded" %}
+            <label class="block text-xs font-semibold text-slate-300 mb-1">Password <span class="text-red-400">*</span></label>
+            {% render_field form.password class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
           </div>
           <div>
-            <label class="block font-semibold">Confirm Password <span class="text-red-600">*</span></label>
-            {% render_field form.confirm_password class="w-full px-4 py-2 border rounded" %}
+            <label class="block text-xs font-semibold text-slate-300 mb-1">Confirm Password <span class="text-red-400">*</span></label>
+            {% render_field form.confirm_password class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
             {% if form.confirm_password.errors %}
-              <p class="text-sm text-red-600 mt-1">{{ form.confirm_password.errors.0 }}</p>
+              <p class="text-xs text-red-400 mt-1">{{ form.confirm_password.errors.0 }}</p>
             {% endif %}
           </div>
           <div>
-            <label class="block font-semibold">Active</label>
-            {% render_field form.is_active class="w-6 h-6 text-green-500 border-gray-300 rounded" %}
-            <span class="text-sm ml-2 text-gray-700">Allow user to log in</span>
-          </div>
-          <div class="lg:col-span-2">
-            <label class="block font-semibold">Select Branch</label>
-            {% render_field form.branch class="w-full px-4 py-2 border rounded" %}
+            <label class="block text-xs font-semibold text-slate-300 mb-1">Select Branch</label>
+            {% render_field form.branch class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
             {% if form.branch.errors %}
-              <p class="text-sm text-red-600 mt-1">{{ form.branch.errors.0 }}</p>
-            {% endif %}
-          </div>
-        </div>
-      </section>
-
-      <section class="space-y-4">
-        <h2 class="text-lg font-semibold">Scheme Assignment</h2>
-        <div>
-          <label class="block font-semibold">Assigned Scheme</label>
-          {% render_field form.assigned_scheme class="w-full px-4 py-2 border rounded" %}
-          {% if form.assigned_scheme.errors %}
-            <p class="text-sm text-red-600 mt-1">{{ form.assigned_scheme.errors.0 }}</p>
-          {% endif %}
-          <p class="text-sm text-gray-500 mt-1">Only schemes for the selected branch are shown.</p>
-        </div>
-      </section>
-
-      <section class="space-y-4 border rounded-lg p-4 bg-blue-50/40">
-        <h2 class="text-lg font-semibold">Agent Profile</h2>
-        <p class="text-sm text-gray-600">
-          Use this section when the user should also operate as an agent. The system will update the linked agent record from this screen so you do not need to capture the same person twice.
-        </p>
-
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div class="lg:col-span-2 flex items-start gap-3">
-            {% render_field form.is_agent_profile class="mt-1 h-5 w-5 text-blue-600 border-gray-300 rounded" %}
-            <div>
-              <label class="block font-semibold">Create or update linked agent profile</label>
-              <p class="text-sm text-gray-600">Shared details like name, email, phone and address will sync from this user record.</p>
-            </div>
-          </div>
-          <div>
-            <label class="block font-semibold">Agent Scheme</label>
-            {% render_field form.agent_scheme class="w-full px-4 py-2 border rounded" %}
-            {% if form.agent_scheme.errors %}
-              <p class="text-sm text-red-600 mt-1">{{ form.agent_scheme.errors.0 }}</p>
-            {% endif %}
-            {% if form.agent_scheme.help_text %}
-              <p class="text-sm text-gray-500 mt-1">{{ form.agent_scheme.help_text }}</p>
+              <p class="text-xs text-red-400 mt-1">{{ form.branch.errors.0 }}</p>
             {% endif %}
           </div>
           <div>
-            <label class="block font-semibold">Agent Commission %</label>
-            {% render_field form.agent_commission_percentage class="w-full px-4 py-2 border rounded" %}
+            <label class="block text-xs font-semibold text-slate-300 mb-1">Assigned Scheme</label>
+            {% render_field form.assigned_scheme class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
+            {% if form.assigned_scheme.errors %}
+              <p class="text-xs text-red-400 mt-1">{{ form.assigned_scheme.errors.0 }}</p>
+            {% endif %}
+            <p class="text-[11px] text-slate-400 mt-1">Only schemes for the selected branch are shown.</p>
           </div>
+          <div class="pt-5">
+            <label class="inline-flex items-center gap-2.5 cursor-pointer text-sm text-slate-200">
+              {% render_field form.is_active class="h-4 w-4 text-emerald-500 border-slate-500 rounded" %}
+              <span class="font-medium">Active — allow user to log in</span>
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <!-- Side-by-Side Optional Agent Profile & Client Signup Link -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <!-- Agent Profile -->
+        <section x-data="{ showAgent: {% if form.is_agent_profile.value or form.agent_scheme.errors %}true{% else %}false{% endif %} }"
+                 class="rounded-xl border border-slate-700/80 border-l-4 border-l-blue-500 bg-slate-900/65 p-4 space-y-3">
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-semibold text-blue-300 flex items-center gap-1.5">
+                <i class="fa-solid fa-user-tie"></i> Agent Profile (Optional)
+              </h2>
+              <p class="text-xs text-slate-400 mt-0.5">Sync a linked selling agent directly from this user record.</p>
+            </div>
+          </div>
+
+          <label class="flex items-start gap-2.5 cursor-pointer text-xs text-slate-200">
+            {% render_field form.is_agent_profile class="mt-0.5 h-4 w-4 text-blue-500 border-slate-500 rounded shrink-0" @change="showAgent = $event.target.checked" %}
+            <span>
+              <strong class="block text-slate-100">Create or update linked agent profile</strong>
+              <span class="text-slate-400">Name, email, phone &amp; address sync automatically.</span>
+            </span>
+          </label>
+
+          <div x-show="showAgent" x-cloak class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-800">
+            <div class="sm:col-span-2">
+              <label class="block text-xs font-semibold text-slate-300 mb-1">Agent Scheme</label>
+              {% render_field form.agent_scheme class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
+              {% if form.agent_scheme.errors %}
+                <p class="text-xs text-red-400 mt-1">{{ form.agent_scheme.errors.0 }}</p>
+              {% endif %}
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-300 mb-1">Agent Commission %</label>
+              {% render_field form.agent_commission_percentage class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-300 mb-1">Commission Rand Amount</label>
+              {% render_field form.agent_commission_rand_value class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
+            </div>
+            <div class="sm:col-span-2">
+              <label class="block text-xs font-semibold text-slate-300 mb-1">Agent Notes</label>
+              {% render_field form.agent_notes rows="2" class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
+            </div>
+          </div>
+        </section>
+
+        <!-- Client Signup Link -->
+        <section x-data="{ showSignup: {% if form.generate_enrollment_link.value or form.enrollment_scheme.errors %}true{% else %}false{% endif %} }"
+                 class="rounded-xl border border-slate-700/80 border-l-4 border-l-emerald-500 bg-slate-900/65 p-4 space-y-3">
           <div>
-            <label class="block font-semibold">Agent Commission Amount</label>
-            {% render_field form.agent_commission_rand_value class="w-full px-4 py-2 border rounded" %}
+            <h2 class="text-sm font-semibold text-emerald-300 flex items-center gap-1.5">
+              <i class="fa-solid fa-link"></i> Client Signup Link (Optional)
+            </h2>
+            <p class="text-xs text-slate-400 mt-0.5">Generate a shareable self-service link tied to this branch, scheme &amp; agent.</p>
           </div>
-          <div class="lg:col-span-2">
-            <label class="block font-semibold">Agent Notes</label>
-            {% render_field form.agent_notes class="w-full px-4 py-2 border rounded" %}
-          </div>
-        </div>
-      </section>
 
-      <section class="space-y-4 border rounded-lg p-4 bg-green-50/40">
-        <h2 class="text-lg font-semibold">Client Signup Link</h2>
-        <p class="text-sm text-gray-600">
-          Generate a public enrollment link that keeps the client under the selected branch and scheme. If this user has a linked agent record and the scheme matches, the final policy will attach to that agent automatically.
-        </p>
+          <label class="flex items-start gap-2.5 cursor-pointer text-xs text-slate-200">
+            {% render_field form.generate_enrollment_link class="mt-0.5 h-4 w-4 text-emerald-500 border-slate-500 rounded shrink-0" @change="showSignup = $event.target.checked" %}
+            <span>
+              <strong class="block text-slate-100">Generate signup link after saving</strong>
+              <span class="text-slate-400">Creates a shareable enrollment link for this user.</span>
+            </span>
+          </label>
 
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div class="lg:col-span-2 flex items-start gap-3">
-            {% render_field form.generate_enrollment_link class="mt-1 h-5 w-5 text-green-600 border-gray-300 rounded" %}
+          <div x-show="showSignup" x-cloak class="space-y-3 pt-2 border-t border-slate-800">
+            <label class="flex items-start gap-2.5 cursor-pointer text-xs text-slate-200">
+              {% render_field form.shorten_enrollment_link class="mt-0.5 h-4 w-4 text-emerald-500 border-slate-500 rounded shrink-0" %}
+              <span>
+                <strong class="block text-slate-100">Shorten the share link</strong>
+                <span class="text-slate-400">Uses a clean short link by default.</span>
+              </span>
+            </label>
             <div>
-              <label class="block font-semibold">Generate signup link after saving</label>
-              <p class="text-sm text-gray-600">Turn this on when you want the system to create a shareable policy enrollment link for this user.</p>
+              <label class="block text-xs font-semibold text-slate-300 mb-1">Signup Link Scheme</label>
+              {% render_field form.enrollment_scheme class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
+              {% if form.enrollment_scheme.errors %}
+                <p class="text-xs text-red-400 mt-1">{{ form.enrollment_scheme.errors.0 }}</p>
+              {% endif %}
             </div>
           </div>
-          <div class="lg:col-span-2 flex items-start gap-3">
-            {% render_field form.shorten_enrollment_link class="mt-1 h-5 w-5 text-green-600 border-gray-300 rounded" %}
-            <div>
-              <label class="block font-semibold">Shorten the share link</label>
-              <p class="text-sm text-gray-600">Use a fast internal short link by default, or a configured external provider if one is available.</p>
-            </div>
-          </div>
-          <div class="lg:col-span-2">
-            <label class="block font-semibold">Signup Link Scheme</label>
-            {% render_field form.enrollment_scheme class="w-full px-4 py-2 border rounded" %}
-            {% if form.enrollment_scheme.errors %}
-              <p class="text-sm text-red-600 mt-1">{{ form.enrollment_scheme.errors.0 }}</p>
-            {% endif %}
-            {% if form.enrollment_scheme.help_text %}
-              <p class="text-sm text-gray-500 mt-1">{{ form.enrollment_scheme.help_text }}</p>
-            {% endif %}
-          </div>
-        </div>
-      </section>
+        </section>
+      </div>
 
-      <!-- Security Groups -->
-      <section class="space-y-4">
-        <h2 class="text-lg font-semibold">Security Groups</h2>
+      <!-- Security Groups (Compact Pills) -->
+      <section class="space-y-2">
+        <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-300 border-b border-slate-800 pb-1.5">
+          Security Groups
+        </h2>
         {{ form.security_groups.errors }}
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div class="flex flex-wrap gap-2">
           {% for checkbox in form.security_groups %}
-            <label class="flex items-center space-x-2"{% if checkbox.choice_label == 'Agent' %} data-agent-group-option="true"{% endif %}>
+            <label class="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-800/70 px-3 py-1.5 text-xs font-medium text-slate-200 cursor-pointer hover:border-blue-500/60 !mb-0"{% if checkbox.choice_label == 'Agent' %} data-agent-group-option="true"{% endif %}>
               {{ checkbox.tag }}
-              <span class="text-sm text-gray-800">{{ checkbox.choice_label }}</span>
+              <span>{{ checkbox.choice_label }}</span>
             </label>
           {% endfor %}
         </div>
       </section>
 
-      <!-- Buttons -->
-      <div class="pt-4 flex justify-end space-x-4">
+      <!-- Submit Bar -->
+      <div class="pt-3 border-t border-slate-800 flex justify-end gap-3">
         <a href="{% url 'settings:user_setup' %}"
-           class="px-6 py-2 border rounded hover:bg-gray-100">
+           class="px-4 py-2 rounded-lg border border-slate-600 text-sm font-medium text-slate-200 hover:bg-slate-800">
           Cancel
         </a>
         <button type="submit"
-                class="px-6 py-2 bg-green-600 text-white rounded hover:bg-green-700">
+                class="px-5 py-2 rounded-lg bg-emerald-600 text-sm font-semibold text-white hover:bg-emerald-700">
           {% if editing %}Save Changes{% else %}Create User{% endif %}
         </button>
       </div>
@@ -375,6 +402,7 @@
 
       if (agentGroupInput.checked) {
         agentProfileField.checked = true;
+        agentProfileField.dispatchEvent(new Event('change'));
       }
     }
 

@@ -381,7 +381,8 @@ button[class*="bg-red-600"]:hover {
 /* 7. Dark-Theme Contrast Overrides for Pastel Surfaces & Dark Text Utilities */
 .bg-blue-50,
 .bg-blue-100,
-.bg-blue-200 {
+.bg-blue-200,
+.bg-blue-50\/40 {
   background-color: rgba(30, 58, 138, 0.28) !important;
   border-color: rgba(96, 165, 250, 0.28) !important;
 }
@@ -410,7 +411,8 @@ button[class*="bg-red-600"]:hover {
 .bg-emerald-100,
 .bg-emerald-50\/40,
 .bg-green-50,
-.bg-green-100 {
+.bg-green-100,
+.bg-green-50\/40 {
   background-color: rgba(6, 95, 70, 0.28) !important;
   border-color: rgba(52, 211, 153, 0.28) !important;
 }
@@ -452,6 +454,8 @@ button[class*="bg-red-600"]:hover {
 
 .bg-slate-50,
 .bg-slate-100,
+.bg-slate-50\/40,
+.bg-gray-50\/40,
 .bg-light {
   background-color: rgba(30, 41, 59, 0.72) !important;
   color: #F1F5F9 !important;

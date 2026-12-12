@@ -16,23 +16,39 @@
   <!-- Search Form -->
   <div class="max-w-xl mx-auto bg-white rounded-lg shadow p-6 mb-8">
     <form method="get" class="space-y-4">
-      <label for="q" class="block text-sm font-medium text-gray-700">Search for Member</label>
-      <input type="text" name="q" id="q" value="{{ query }}" class="w-full px-3 py-2 border rounded shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="Member Name, ID, or Membership Number">
-      <p class="text-xs text-gray-500">Search by Member Name, ID, or Membership Number</p>
+      <label for="q" class="block text-sm font-medium text-gray-700">Search for Member / Policy</label>
+      <input type="text" name="q" id="q" value="{{ query }}" class="w-full px-3 py-2 border rounded shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="Search by SA ID / Passport, Member Name, Phone, Policy No., UW Policy No., or EasyPay No.">
+      <p class="text-xs text-gray-500">Supports encrypted SA ID numbers, names, phones, policy/UW numbers, and EasyPay references.</p>
       {% if error_message %}<p class="text-red-600 text-sm">{{ error_message }}</p>{% endif %}
       <button type="submit" class="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700">Search</button>
     </form>
   </div>
 
+  {% if matched_policies|length > 1 %}
+  <div class="max-w-2xl mx-auto bg-white rounded-lg shadow p-4 mb-6">
+    <div class="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-2">Multiple matching policies ({{ matched_policies|length }}) — select policy:</div>
+    <div class="flex flex-wrap gap-2">
+      {% for mp in matched_policies %}
+      <a href="?q={{ query|urlencode }}&policy_id={{ mp.pk }}"
+         class="inline-flex items-center rounded-md px-3 py-1.5 text-xs font-semibold border {% if policy and mp.pk == policy.pk %}bg-blue-600 text-white border-blue-600{% else %}bg-gray-50 text-gray-700 border-gray-300 hover:bg-gray-100{% endif %}">
+        {{ mp.membership_number|default:mp.policy_number }} &middot; {{ mp.plan.name|default:"No Plan" }}
+      </a>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
   {% if member %}
     <!-- Member Summary -->
     <div class="max-w-2xl mx-auto bg-white rounded-lg shadow p-6 mb-8">
-      <h2 class="text-lg font-semibold mb-2">Member Details</h2>
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <h2 class="text-lg font-semibold mb-2">Member &amp; Policy Details</h2>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
         <div><span class="font-medium">First Name:</span> {{ member.first_name }}</div>
         <div><span class="font-medium">Last Name:</span> {{ member.last_name }}</div>
-        <div><span class="font-medium">ID Number:</span> {{ member.id_number }}</div>
-        <div><span class="font-medium">Policy Number:</span> {{ policy.unique_policy_number }}</div>
+        <div><span class="font-medium">ID Number:</span> <span class="font-mono">{{ member.id_number|default:"—" }}</span></div>
+        <div><span class="font-medium">Policy Number:</span> <span class="font-mono">{{ policy.membership_number|default:policy.policy_number|default:policy.unique_policy_number|default:"—" }}</span></div>
+        <div><span class="font-medium">Scheme / Plan:</span> {{ policy.scheme.name|default:"—" }} &middot; {{ policy.plan.name|default:"—" }}</div>
+        <div><span class="font-medium">EasyPay Number:</span> <span class="font-mono">{{ policy.easypay_number|default:"—" }}</span></div>
       </div>
     </div>
 

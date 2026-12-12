@@ -230,3 +230,50 @@ class Stage3BillingReversalsReceiptsAndBankReconTests(TestCase):
         # Row logs reflect 2 success + 2 errors (1 duplicate + 1 unmatched)
         self.assertEqual(BankReconciliationRowLog.objects.filter(import_batch=batch, status='success').count(), 2)
         self.assertEqual(BankReconciliationRowLog.objects.filter(import_batch=batch, status='error').count(), 2)
+
+    # ── 4. Policy Payment & Payment List Encrypted ID Search + User Setup UI ─
+    def test_policy_payment_and_lists_find_by_encrypted_id_and_user_setup_is_compact(self):
+        from utils.easypay import ensure_valid_easypay_number
+
+        ep = ensure_valid_easypay_number(self.policy, save=True)
+        User = get_user_model()
+        g_bo, _ = Group.objects.get_or_create(name='Branch Owner')
+        other_branch = Branch.objects.create(name='Limpopo Branch', bank=self.bank, code='LP01')
+        other_owner = User.objects.create_user(username='lp_owner_s3', password='password123', branch=other_branch)
+        other_owner.groups.add(g_bo)
+
+        self.client.force_login(self.superuser)
+        pay_url = reverse('payments:policy_payment')
+
+        # 1. Policy Payment finds member & policy by full encrypted ID, partial ID, full name & EasyPay
+        for q_val in ('9001015009086', '900101', 'Sipho Dlamini', ep):
+            resp = self.client.get(pay_url, {'q': q_val})
+            self.assertEqual(resp.status_code, 200)
+            self.assertContains(resp, 'Sipho', msg_prefix=f'Expected Sipho for {q_val!r}')
+            self.assertContains(resp, 'SFS00100', msg_prefix=f'Expected SFS00100 for {q_val!r}')
+
+        # 2. Cross-tenant isolation on Policy Payment
+        self.client.force_login(other_owner)
+        resp_cross = self.client.get(pay_url, {'q': '9001015009086'})
+        self.assertEqual(resp_cross.status_code, 200)
+        self.assertContains(resp_cross, 'No policy or member found')
+
+        # 3. Payment List & Payment History find Sipho Dlamini / SFS00100 by encrypted SA ID number
+        self.client.force_login(self.superuser)
+        resp_list = self.client.get(reverse('payments:payment_list'), {'search': '9001015009086'})
+        self.assertEqual(resp_list.status_code, 200)
+        self.assertContains(resp_list, 'Sipho Dlamini')
+        self.assertContains(resp_list, 'SFS00100')
+
+        resp_hist = self.client.get(reverse('payments:payment_history'), {'search': '9001015009086'})
+        self.assertEqual(resp_hist.status_code, 200)
+        self.assertContains(resp_hist, 'Sipho Dlamini')
+        self.assertContains(resp_hist, 'SFS00100')
+
+        # 4. New User Setup renders compact dark cards without washed-out bg-blue-50/40 or bg-green-50/40
+        resp_user = self.client.get(reverse('settings:user_create'))
+        self.assertEqual(resp_user.status_code, 200)
+        self.assertNotContains(resp_user, 'bg-blue-50/40')
+        self.assertNotContains(resp_user, 'bg-green-50/40')
+        self.assertContains(resp_user, 'Agent Profile (Optional)')
+        self.assertContains(resp_user, 'Client Signup Link (Optional)')

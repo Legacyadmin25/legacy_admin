@@ -16,7 +16,9 @@ from django.contrib.auth.mixins import UserPassesTestMixin
 from django.views.generic import DetailView, UpdateView, DeleteView, ListView
 import calendar
 
+from config.permissions import filter_by_user_scope
 from members.models import Member, Policy
+from members.services_policy_search import find_exact_policy_redirect, search_policies
 from payments.models import Payment, PaymentAllocation, PaymentReceipt, PaymentImport, ImportRecord
 from .forms import PaymentForm, PaymentReceiptForm, PaymentFilterForm, PaymentImportForm
 from .utils import (
@@ -32,8 +34,10 @@ logger = logging.getLogger(__name__)
 
 @login_required
 def policy_payment(request):
-    query = request.GET.get('q', '').strip()
+    query = (request.GET.get('q') or '').strip()
+    selected_policy_id = (request.GET.get('policy_id') or '').strip()
     member = policy = None
+    matched_policies = []
     payment_history = []
     payment_form = PaymentForm(prefix='payment')
     receipt_form = PaymentReceiptForm(prefix='receipt')
@@ -47,29 +51,35 @@ def policy_payment(request):
     plan_premium = None
     allow_override = request.user.is_superuser
 
-    if query:
-        # Try to find the member by name, ID or policy number
-        member = Member.objects.filter(
-            Q(first_name__icontains=query)
-            | Q(last_name__icontains=query)
-            | Q(id_number__icontains=query)
-            | Q(policies__policy_number__icontains=query)
-        ).first()
+    scoped_policies = filter_by_user_scope(
+        Policy.objects.select_related('member', 'plan', 'scheme', 'scheme__branch', 'underwritten_by')
+        .prefetch_related('dependents', 'beneficiaries'),
+        request.user,
+        Policy,
+    )
 
-        if not member:
-            error_message = "No member found for the given search criteria."
+    if query or selected_policy_id:
+        if query:
+            matched_qs, _ = search_policies(scoped_policies, query)
+            matched_policies = list(matched_qs.order_by('-created_at', '-id')[:10])
+        elif selected_policy_id.isdigit():
+            matched_policies = list(scoped_policies.filter(pk=int(selected_policy_id)))
+
+        if selected_policy_id.isdigit():
+            policy = scoped_policies.filter(pk=int(selected_policy_id)).first()
+            if policy and policy not in matched_policies:
+                matched_policies.insert(0, policy)
+
+        if not policy and query:
+            policy = find_exact_policy_redirect(scoped_policies, query) or (
+                matched_policies[0] if matched_policies else None
+            )
+
+        if not policy:
+            error_message = "No policy or member found for the given search criteria."
         else:
-            # Try to load their policy
+            member = policy.member
             try:
-                policy_queryset = Policy.objects.filter(member=member).select_related(
-                    'plan', 'scheme', 'underwritten_by'
-                )
-                policy = policy_queryset.filter(
-                    Q(policy_number__icontains=query)
-                    | Q(unique_policy_number__icontains=query)
-                    | Q(membership_number__icontains=query)
-                ).first() or policy_queryset.order_by('-created_at', '-id').first()
-
                 if not policy:
                     raise Policy.DoesNotExist
                 
@@ -82,9 +92,8 @@ def policy_payment(request):
                     status='COMPLETED'
                 ).order_by('-date').first()
                 
-                # Get plan premium for auto-fill
-                if policy and policy.plan:
-                    plan_premium = policy.plan.premium
+                # Get total monthly retail premium for auto-fill (including extended lives)
+                plan_premium = policy.premium_amount or (policy.plan.premium if policy.plan else None)
                 
                 # Get AI-powered payment summary for eligible roles
                 user_groups = [group.name for group in request.user.groups.all()]
@@ -231,6 +240,7 @@ def policy_payment(request):
         'query': query,
         'member': member,
         'policy': policy,
+        'matched_policies': matched_policies,
         'payment_history': payment_history,
         'payment_form': payment_form,
         'receipt_form': receipt_form,
@@ -245,7 +255,7 @@ def policy_payment(request):
         'avg_payment': avg_payment,
         'plan_premium': plan_premium,
         'allow_override': allow_override,
-        'whatsapp_link': get_whatsapp_link(member.phone, receipt.receipt_number) if receipt and member.phone else None,
+        'whatsapp_link': get_whatsapp_link(getattr(member, 'phone_number', ''), receipt.receipt_number) if receipt and getattr(member, 'phone_number', '') else None,
     }
     return render(request, 'payments/policy_payment.html', context)
 
@@ -301,15 +311,24 @@ def payment_list(request):
         if max_amount:
             filters['amount__lte'] = max_amount
         
-        # Search filter (member name, ID, reference)
-        search = filter_form.cleaned_data.get('search')
+        # Search filter (member name, encrypted ID/passport, policy/UW/EasyPay, or payment ref)
+        search = (filter_form.cleaned_data.get('search') or '').strip()
         if search:
+            scoped_policies_qs = filter_by_user_scope(
+                Policy.objects.select_related('member', 'plan', 'scheme', 'scheme__branch', 'underwritten_by')
+                .prefetch_related('dependents', 'beneficiaries'),
+                request.user,
+                Policy,
+            )
+            matched_policy_ids = list(
+                search_policies(scoped_policies_qs, search)[0].values_list('id', flat=True)
+            )
             payments = payments.filter(
-                Q(member__first_name__icontains=search) |
-                Q(member__last_name__icontains=search) |
-                Q(member__id_number__icontains=search) |
-                Q(reference_number__icontains=search) |
-                Q(policy__policy_number__icontains=search)
+                Q(policy_id__in=matched_policy_ids)
+                | Q(member__first_name__icontains=search)
+                | Q(member__last_name__icontains=search)
+                | Q(reference_number__icontains=search)
+                | Q(policy__policy_number__icontains=search)
             )
         
         # Apply all other filters
@@ -452,15 +471,24 @@ def payment_history(request):
         if max_amount:
             filters['amount__lte'] = max_amount
         
-        # Search filter (member name, ID, reference)
-        search = filter_form.cleaned_data.get('search')
+        # Search filter (member name, encrypted ID/passport, policy/UW/EasyPay, or payment ref)
+        search = (filter_form.cleaned_data.get('search') or '').strip()
         if search:
+            scoped_policies_qs = filter_by_user_scope(
+                Policy.objects.select_related('member', 'plan', 'scheme', 'scheme__branch', 'underwritten_by')
+                .prefetch_related('dependents', 'beneficiaries'),
+                request.user,
+                Policy,
+            )
+            matched_policy_ids = list(
+                search_policies(scoped_policies_qs, search)[0].values_list('id', flat=True)
+            )
             payments = payments.filter(
-                Q(member__first_name__icontains=search) |
-                Q(member__last_name__icontains=search) |
-                Q(member__id_number__icontains=search) |
-                Q(reference_number__icontains=search) |
-                Q(policy__policy_number__icontains=search)
+                Q(policy_id__in=matched_policy_ids)
+                | Q(member__first_name__icontains=search)
+                | Q(member__last_name__icontains=search)
+                | Q(reference_number__icontains=search)
+                | Q(policy__policy_number__icontains=search)
             )
         
         # Apply all other filters
