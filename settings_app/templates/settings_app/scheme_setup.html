@@ -11,11 +11,7 @@
     <form
       method="post"
       enctype="multipart/form-data"
-      action="{% if form.instance.pk %}
-                {% url 'settings:scheme_edit' form.instance.pk %}
-              {% else %}
-                {% url 'settings:scheme_create' %}
-              {% endif %}"
+      action="{% if form.instance.pk %}{% url 'schemes:scheme_edit' form.instance.pk %}{% else %}{% url 'schemes:scheme_create' %}{% endif %}"
     >
       {% csrf_token %}
 
@@ -120,7 +116,7 @@
                 <option value="">Select Bank</option>
                 {% for bank in form.bank.field.queryset %}
                     <option value="{{ bank.id }}" 
-                            {% if form.bank.value == bank.id %}selected{% endif %}
+                            {% if form.bank.value|stringformat:"s" == bank.id|stringformat:"s" %}selected{% endif %}
                             data-branch-code="{{ bank.branch_code|default:'' }}">
                         {{ bank.name }}
                     </option>
@@ -143,12 +139,19 @@
             {% render_field form.account_type class="w-full px-4 py-2 border rounded focus:ring" %}
             {{ form.account_type.errors }}
           </div>
+          {% if form.easypay_biller_code %}
+          <div>
+            <label for="id_easypay_biller_code" class="block font-semibold mb-1">EasyPay Biller / Receiver Code</label>
+            {% render_field form.easypay_biller_code class="w-full px-4 py-2 border rounded focus:ring" placeholder="e.g. 5047" %}
+            {{ form.easypay_biller_code.errors }}
+          </div>
+          {% endif %}
         </div>
       </div><!-- /grid -->
 
       <div class="mt-8 flex justify-end space-x-4">
         {% if form.instance.pk %}
-          <a href="{% url 'settings:scheme_delete' form.instance.pk %}"
+          <a href="{% url 'schemes:scheme_delete' form.instance.pk %}"
              class="px-4 py-2 bg-red-500 text-white rounded hover:bg-red-600">
             Delete Scheme
           </a>
@@ -164,7 +167,7 @@
   <div class="bg-white p-6 rounded-lg shadow">
     <div class="flex justify-between items-center mb-4">
       <h2 class="text-xl font-semibold">Scheme List</h2>
-      <a href="{% url 'settings:scheme_create' %}"
+      <a href="{% url 'schemes:scheme_create' %}"
          class="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700">
         New Scheme
       </a>
@@ -189,8 +192,8 @@
               </span>
             </td>
             <td class="px-4 py-2 space-x-2">
-              <a href="{% url 'settings:scheme_edit' scheme.pk %}" class="text-blue-600 hover:underline">Edit</a>
-              <a href="{% url 'settings:scheme_delete' scheme.pk %}" class="text-red-600 hover:underline">Delete</a>
+              <a href="{% url 'schemes:scheme_edit' scheme.pk %}" class="text-blue-600 hover:underline">Edit</a>
+              <a href="{% url 'schemes:scheme_delete' scheme.pk %}" class="text-red-600 hover:underline">Delete</a>
             </td>
           </tr>
         {% empty %}

@@ -6,6 +6,7 @@ from django.views.generic import ListView, CreateView, UpdateView, DeleteView
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db.models import Q
 import csv
+from config.permissions import get_user_accessible_schemes
 from settings_app.models import SchemeDocument, Underwriter
 from schemes.models import Scheme
 from settings_app.forms import SchemeForm, SchemeDocumentForm
@@ -21,7 +22,7 @@ class SchemeListView(LoginRequiredMixin, ListView):
     paginate_by = 10
 
     def get_queryset(self):
-        qs = super().get_queryset().order_by('-id')
+        qs = get_user_accessible_schemes(self.request.user).order_by('-id')
         q = self.request.GET.get('q', '').strip()
         if q:
             qs = qs.filter(
@@ -30,9 +31,6 @@ class SchemeListView(LoginRequiredMixin, ListView):
                 Q(prefix__icontains=q) |
                 Q(registration_no__icontains=q)
             )
-        if not self.request.user.is_superuser:
-            branch = getattr(self.request.user, 'branchuser', None)
-            qs = qs.filter(branch=branch.branch) if branch else Scheme.objects.none()
         return qs
 
     def get_context_data(self, **kwargs):

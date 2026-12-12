@@ -624,3 +624,75 @@ class PlanCatalogAndParlourRetailPricingTests(TestCase):
         # Underpriced row & Include=NO row were NOT created
         self.assertFalse(Plan.objects.filter(scheme=self.parlour_scheme, template_code='CNTSM1864R5K').exists())
         self.assertFalse(Plan.objects.filter(scheme=self.parlour_scheme, template_code='CNTSM1864R10K').exists())
+
+    def test_branch_owner_scheme_create_edit_and_list_never_show_no_schemes_found(self):
+        self.client.force_login(self.branch_user)
+
+        # 1. Legacy /settings/scheme-setup/ displays branch schemes instead of 'No schemes found'
+        legacy_list = self.client.get(reverse('settings:scheme'))
+        self.assertEqual(legacy_list.status_code, 200)
+        self.assertContains(legacy_list, 'Ubuntu Funeral Parlour')
+        self.assertNotContains(legacy_list, 'No schemes found')
+
+        # 2. Creating via schemes:scheme_create saves, redirects to schemes:scheme_list, and renders new scheme
+        create_res = self.client.post(
+            reverse('schemes:scheme_create'),
+            {
+                'branch': self.branch.pk,
+                'name': 'New KZN Society',
+                'prefix': 'NKS',
+                'registration_no': 'REG-NKS',
+                'fsp_number': 'FSP-NKS',
+                'email': 'nks@example.com',
+                'phone': '0310002222',
+                'account_no': '620009999',
+                'account_type': 'Current',
+                'active': 'on',
+            },
+            follow=True,
+        )
+        self.assertRedirects(create_res, reverse('schemes:scheme_list'))
+        self.assertContains(create_res, 'New KZN Society')
+        self.assertNotContains(create_res, 'No schemes found')
+
+        created_scheme = Scheme.objects.get(name='New KZN Society')
+
+        # 3. Editing via schemes:scheme_edit saves and redirects to schemes:scheme_list showing updated name
+        edit_res = self.client.post(
+            reverse('schemes:scheme_edit', args=[created_scheme.pk]),
+            {
+                'branch': self.branch.pk,
+                'name': 'New KZN Society Edited',
+                'prefix': 'NKS',
+                'registration_no': 'REG-NKS',
+                'fsp_number': 'FSP-NKS',
+                'email': 'nks@example.com',
+                'phone': '0310002222',
+                'account_no': '620009999',
+                'account_type': 'Current',
+                'active': 'on',
+            },
+            follow=True,
+        )
+        self.assertRedirects(edit_res, reverse('schemes:scheme_list'))
+        self.assertContains(edit_res, 'New KZN Society Edited')
+
+        # 4. Creating via legacy settings:scheme_create also redirects cleanly to schemes:scheme_list
+        legacy_create = self.client.post(
+            reverse('settings:scheme_create'),
+            {
+                'branch': self.branch.pk,
+                'name': 'Second KZN Parlour',
+                'prefix': 'SKP',
+                'registration_no': 'REG-SKP',
+                'fsp_number': 'FSP-SKP',
+                'email': 'skp@example.com',
+                'phone': '0310003333',
+                'account_no': '620008888',
+                'account_type': 'Savings',
+                'active': 'on',
+            },
+            follow=True,
+        )
+        self.assertRedirects(legacy_create, reverse('schemes:scheme_list'))
+        self.assertContains(legacy_create, 'Second KZN Parlour')

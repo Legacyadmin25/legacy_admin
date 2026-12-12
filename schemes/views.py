@@ -9,7 +9,7 @@ from django.core.exceptions import PermissionDenied
 
 from schemes.models import Scheme
 from schemes.forms import SchemeForm
-from config.permissions import can_view_scheme, get_user_accessible_schemes
+from config.permissions import can_view_scheme, get_user_accessible_schemes, get_user_branches
 
 # ─── Authentication Wrapper ───────────────────────────────────────────
 decorators = [login_required]
@@ -65,6 +65,11 @@ class SchemeCreateView(CreateView):
             kwargs['data'] = data
         return kwargs
 
+    def get_form(self, form_class=None):
+        form = super().get_form(form_class)
+        form.fields['branch'].queryset = get_user_branches(self.request.user).order_by('name')
+        return form
+
     def get_initial(self):
         initial = super().get_initial()
         if not self.request.user.is_superuser:
@@ -84,6 +89,7 @@ class SchemeCreateView(CreateView):
                 'branch_code': bank.branch_code
             } for bank in Bank.objects.all().order_by('name')
         ]
+        context['schemes'] = get_user_accessible_schemes(self.request.user).order_by('-id')
         return context
 
     def form_valid(self, form):
@@ -108,6 +114,11 @@ class SchemeUpdateView(UpdateView):
         if not can_view_scheme(self.request.user, obj):
             raise PermissionDenied("You do not have permission to edit this scheme.")
         return obj
+
+    def get_form(self, form_class=None):
+        form = super().get_form(form_class)
+        form.fields['branch'].queryset = get_user_branches(self.request.user).order_by('name')
+        return form
     
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
@@ -126,15 +137,6 @@ class SchemeUpdateView(UpdateView):
             data['active'] = data.get('active', 'off')
             kwargs['data'] = data
         return kwargs
-        
-    def form_valid(self, form):
-        # Explicitly save the active status
-        self.object = form.save(commit=False)
-        self.object.active = 'active' in form.data  # Check if active was in the form data
-        self.object.save()
-        form.save_m2m()  # Save many-to-many data if any
-        messages.success(self.request, "Scheme updated successfully.")
-        return super().form_valid(form)
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -147,17 +149,21 @@ class SchemeUpdateView(UpdateView):
                 'branch_code': bank.branch_code
             } for bank in Bank.objects.all().order_by('name')
         ]
+        context['schemes'] = get_user_accessible_schemes(self.request.user).order_by('-id')
         # Set the initial branch code if bank is selected
         if self.object and self.object.bank:
             context['form'].fields['branch_code'].initial = self.object.bank.branch_code
         return context
 
     def form_valid(self, form):
-        # Update branch code if bank is changed
-        if 'bank' in form.changed_data and form.cleaned_data.get('bank'):
-            form.instance.branch_code = form.cleaned_data['bank'].branch_code
+        self.object = form.save(commit=False)
+        self.object.active = 'active' in form.data
+        if form.cleaned_data.get('bank'):
+            self.object.branch_code = form.cleaned_data['bank'].branch_code
+        self.object.save()
+        form.save_m2m()
         messages.success(self.request, 'Scheme updated successfully.')
-        return super().form_valid(form)
+        return super(UpdateView, self).form_valid(form)
 
 @method_decorator(decorators, name='dispatch')
 class SchemeDeleteView(DeleteView):
