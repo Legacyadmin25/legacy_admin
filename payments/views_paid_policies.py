@@ -137,6 +137,7 @@ def _match_policy(raw_number, scoped_policies_qs):
         | Q(unique_policy_number__iexact=cleaned)
         | Q(underwriter_policy_number__iexact=cleaned)
         | Q(uw_membership_number__iexact=cleaned)
+        | Q(easypay_number__iexact=cleaned)
     ).first()
     if not policy and base_no:
         policy = scoped_policies_qs.filter(

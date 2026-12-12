@@ -874,3 +874,104 @@ class Stage2PolicyServicingAndEnrollmentTests(TestCase):
         self.assertIn('01 June 2026', rendered)
         self.assertIn('01 December 2026', rendered)
         self.assertIn('620001111', rendered)
+
+    # ── 15. EasyPay Luhn Generation, Auto-Repair, Certificate & Reconciliation
+    def test_easypay_luhn_generation_repair_certificate_and_reconciliation(self):
+        from unittest.mock import MagicMock
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from members.utils.pdf_generator import generate_policy_document
+        from payments.models import Payment, PaymentAllocation
+        from payments.views_paid_policies import _match_policy
+        from utils.easypay import (
+            ensure_valid_easypay_number,
+            format_easypay_display,
+            generate_easypay_number,
+            verify_easypay_luhn,
+        )
+
+        # 1. Standard Luhn verification & receiver resolution
+        ep_default = generate_easypay_number('6730', receiver_id='5047')
+        self.assertEqual(len(ep_default), 18)
+        self.assertTrue(ep_default.startswith('95047'))
+        self.assertTrue(verify_easypay_luhn(ep_default))
+        # The old buggy Luhn digit ('2') is rejected by verify_easypay_luhn
+        self.assertFalse(verify_easypay_luhn('950470000000067302'))
+
+        # Per-scheme easypay_biller_code takes precedence over default settings
+        self.scheme_a.easypay_biller_code = '6123'
+        self.scheme_a.save(update_fields=['easypay_biller_code'])
+
+        # 2. Existing policy with broken Luhn EasyPay number is auto-repaired on certificate generation
+        Policy.objects.filter(pk=self.policy.pk).update(
+            payment_method='EFT',
+            easypay_number='950470000000067302',  # invalid Luhn + old receiver
+        )
+        self.policy.refresh_from_db()
+        self.assertFalse(verify_easypay_luhn(self.policy.easypay_number))
+
+        captured_html = {}
+        fake_html = MagicMock()
+        def _capture_html(*args, **kwargs):
+            captured_html['html'] = kwargs.get('string', '')
+            return fake_html
+        fake_html.write_pdf.side_effect = lambda buf, **kw: buf.write(b'%PDF-1.4\n/FontFile2\n%%EOF')
+
+        with patch('members.utils.pdf_generator._get_weasyprint', return_value=(_capture_html, MagicMock())):
+            generate_policy_document(self.policy)
+
+        self.policy.refresh_from_db()
+        self.assertTrue(self.policy.easypay_number.startswith('96123'))
+        self.assertTrue(verify_easypay_luhn(self.policy.easypay_number))
+
+        # 3. EFT Certificate displays BOTH full EFT Banking Details AND EasyPay Reference
+        rendered = captured_html.get('html', '')
+        self.assertIn('EFT Banking Details', rendered)
+        self.assertIn('Shepstone Funeral Scheme', rendered)
+        self.assertIn('620001111', rendered)
+        self.assertIn('EasyPay Pay-Point Reference', rendered)
+        self.assertIn(format_easypay_display(self.policy.easypay_number), rendered)
+
+        # 4. Find Policy exact match & Paid Policies Input match by EasyPay number
+        self.client.force_login(self.superuser)
+        resp_find = self.client.get(reverse('members:find_policy'), {'q': self.policy.easypay_number})
+        self.assertEqual(resp_find.status_code, 302)
+        self.assertIn(reverse('members:policy_detail', args=[self.policy.pk]), resp_find['Location'])
+
+        matched, _ = _match_policy(self.policy.easypay_number, Policy.objects.all())
+        self.assertIsNotNone(matched)
+        self.assertEqual(matched.pk, self.policy.pk)
+
+        # Payment tab always displays the EasyPay Pay-Point Reference even for EFT policies
+        resp_pay_tab = self.client.get(f"{reverse('members:policy_detail', args=[self.policy.pk])}?tab=payment")
+        self.assertEqual(resp_pay_tab.status_code, 200)
+        self.assertContains(resp_pay_tab, format_easypay_display(self.policy.easypay_number))
+        self.assertContains(resp_pay_tab, '620001111')
+
+        # 5. Unified EasyPay CSV Import reconciles by EasyPay number into Payment + PaymentAllocation (deduped)
+        csv_body = (
+            'reference,amount,date\n'
+            f'{self.policy.easypay_number},195.00,2026-06-02\n'
+        ).encode('utf-8')
+        upload = SimpleUploadedFile('easypay_june.csv', csv_body, content_type='text/csv')
+        resp_import = self.client.post(
+            reverse('payments:import_payments'),
+            {'import_type': 'EASYPAY', 'file': upload},
+            follow=True,
+        )
+        self.assertEqual(resp_import.status_code, 200)
+        ep_payments = Payment.objects.filter(policy=self.policy, payment_method='EASYPAY', status='COMPLETED')
+        self.assertEqual(ep_payments.count(), 1)
+        self.assertEqual(ep_payments.first().amount, Decimal('195.00'))
+        self.assertTrue(PaymentAllocation.objects.filter(payment=ep_payments.first(), policy=self.policy).exists())
+
+        # Re-uploading the exact same EasyPay file skips duplicates
+        upload2 = SimpleUploadedFile('easypay_june.csv', csv_body, content_type='text/csv')
+        self.client.post(
+            reverse('payments:import_payments'),
+            {'import_type': 'EASYPAY', 'file': upload2},
+            follow=True,
+        )
+        self.assertEqual(
+            Payment.objects.filter(policy=self.policy, payment_method='EASYPAY', status='COMPLETED').count(),
+            1,
+        )

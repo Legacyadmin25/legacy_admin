@@ -17,7 +17,7 @@ from branches.models import Bank
 from config.permissions import get_user_schemes, user_has_role
 from schemes.models import Plan, Scheme
 from settings_app.models import Agent
-from utils.easypay import generate_easypay_number
+from utils.easypay import ensure_valid_easypay_number
 
 from .communications.sms_sender import send_otp_sms
 from .forms import (
@@ -610,19 +610,17 @@ def step5_beneficiaries(request, policy):
 def step6_payment_options(request, policy):
     """Step 6: Select EasyPay, Debit Order, or EFT with final itemized pricing."""
     pricing = recalculate_policy_pricing(policy, save=True)
-    if not policy.easypay_number and policy.pk:
-        policy.easypay_number = generate_easypay_number(str(policy.pk))
-        policy.save(update_fields=['easypay_number', 'updated_at'])
+    if policy.pk:
+        ensure_valid_easypay_number(policy, save=True)
 
     if request.method == 'POST':
         form = PaymentOptionsForm(request.POST, instance=policy)
         if form.is_valid():
             policy = form.save(commit=False)
-            if not policy.easypay_number:
-                policy.easypay_number = generate_easypay_number(str(policy.pk))
             if policy.payment_method == 'DEBIT_ORDER' and policy.bank_id and not policy.branch_code:
                 policy.branch_code = policy.bank.branch_code
             policy.save()
+            ensure_valid_easypay_number(policy, save=True)
             return redirect('members:step7_otp_verification', pk=policy.pk)
     else:
         form = PaymentOptionsForm(instance=policy)

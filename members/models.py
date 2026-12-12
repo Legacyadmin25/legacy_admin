@@ -241,18 +241,11 @@ class Policy(models.Model):
             kwargs['force_update'] = True
             super().save(*args, **kwargs)
 
-        # Auto-generate EasyPay number when EASYPAY_INTEGRATION flag is on and
-        # the linked scheme has a biller code assigned.
-        if not self.easypay_number:
-            from django.conf import settings as _settings
-            if _settings.FEATURE_FLAGS.get('EASYPAY_INTEGRATION', False):
-                biller = getattr(self.scheme, 'easypay_biller_code', None) if self.scheme else None
-                if biller:
-                    from members.utils.easypay import generate_easypay_number
-                    self.easypay_number = generate_easypay_number(self.pk, receiver_id=biller)
-                    kwargs['force_insert'] = False
-                    kwargs['force_update'] = True
-                    super().save(*args, **kwargs)
+        # Auto-generate valid EasyPay number on every policy (uses scheme biller code or EASY_PAY_RECEIVER_ID).
+        if not self.easypay_number and self.pk:
+            from utils.easypay import generate_easypay_number_for_policy
+            self.easypay_number = generate_easypay_number_for_policy(self)
+            Policy.objects.filter(pk=self.pk).update(easypay_number=self.easypay_number)
     
     def __str__(self):
         return f"Policy #{self.policy_number or self.pk} for {self.member}"

@@ -27,6 +27,7 @@ from payments.models import Payment, calculate_agent_commission
 from schemes.models import Plan, Scheme
 from settings_app.models import Agent
 from sms_templates.models import SMSTemplate
+from utils.easypay import ensure_valid_easypay_number, format_easypay_display
 
 from .forms import (
     AddressEditForm,
@@ -533,7 +534,29 @@ def policy_detail(request, policy_id):
     notes = policy.policy_notes.select_related('created_by').all()
 
     payment_stats = None
+    easypay_display = ''
+    scheme_bank_details = None
     if active_tab == 'payment':
+        easypay_number = ensure_valid_easypay_number(policy, save=True)
+        easypay_display = format_easypay_display(easypay_number)
+        scheme = getattr(policy, 'scheme', None)
+        if scheme and (getattr(scheme, 'account_no', '') or '').strip():
+            scheme_bank_details = {
+                'account_holder': scheme.name,
+                'bank_name': scheme.bank.name if getattr(scheme, 'bank_id', None) else 'Nominated Scheme Account',
+                'branch_code': (scheme.branch_code or (scheme.bank.branch_code if getattr(scheme, 'bank_id', None) else '') or '—'),
+                'account_no': scheme.account_no.strip(),
+                'account_type': scheme.account_type or 'Account',
+            }
+        elif scheme and getattr(scheme, 'branch_id', None) and (getattr(scheme.branch, 'account_no', '') or '').strip():
+            branch = scheme.branch
+            scheme_bank_details = {
+                'account_holder': branch.name,
+                'bank_name': branch.bank.name if getattr(branch, 'bank_id', None) else 'Nominated Branch Account',
+                'branch_code': (branch.bank.branch_code if getattr(branch, 'bank_id', None) else '') or '—',
+                'account_no': branch.account_no.strip(),
+                'account_type': 'Account',
+            }
         payment_stats = calculate_payment_statistics(policy)
         policy.check_lapse_risk()
 
@@ -593,6 +616,8 @@ def policy_detail(request, policy_id):
         'comms_logs': comms_logs,
         'sms_templates': rendered_sms_templates,
         'payment_stats': payment_stats,
+        'easypay_display': easypay_display,
+        'scheme_bank_details': scheme_bank_details,
         'dependents': dependents,
         'beneficiaries': beneficiaries,
         'can_edit_policy': can_edit,

@@ -69,27 +69,49 @@
           <div class="font-semibold text-gray-900">{{ policy.debit_instruction_day|default:"—" }}</div>
         </div>
       </div>
-      {% elif policy.payment_method == 'EASYPAY' %}
-      <div class="rounded-lg border border-emerald-200 bg-emerald-50/40 p-4 flex flex-wrap items-center justify-between gap-3 text-sm">
-        <div>
-          <div class="text-xs text-gray-500">EasyPay Reference Number</div>
-          <div class="font-mono text-base font-bold text-emerald-700">{{ policy.easypay_number|default:"Pending generation" }}</div>
-        </div>
-        <div class="text-xs text-gray-500">Member can pay monthly at Pick n Pay, Checkers, Shoprite, Boxers &amp; EasyPay outlets.</div>
-      </div>
       {% elif policy.payment_method == 'EFT' %}
-      <div class="rounded-lg border border-indigo-200 bg-indigo-50/40 p-4 flex flex-wrap items-center justify-between gap-3 text-sm">
-        <div>
-          <div class="text-xs text-gray-500">EFT Reference</div>
-          <div class="font-mono text-base font-bold text-indigo-700">{{ policy.membership_number|default:policy.policy_number }}</div>
+      <div class="rounded-lg border border-indigo-200 bg-indigo-50/40 p-4 space-y-3 text-sm">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div class="text-xs text-gray-500">EFT Payment Reference</div>
+            <div class="font-mono text-base font-bold text-indigo-700">{{ policy.membership_number|default:policy.policy_number }}</div>
+          </div>
+          <div>
+            <span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold {% if policy.eft_agreed %}bg-emerald-100 text-emerald-800{% else %}bg-amber-100 text-amber-800{% endif %}">
+              {% if policy.eft_agreed %}EFT Mandate Agreed{% else %}EFT Agreement Pending{% endif %}
+            </span>
+          </div>
         </div>
-        <div>
-          <span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold {% if policy.eft_agreed %}bg-emerald-100 text-emerald-800{% else %}bg-amber-100 text-amber-800{% endif %}">
-            {% if policy.eft_agreed %}EFT Mandate Agreed{% else %}EFT Agreement Pending{% endif %}
-          </span>
+        {% if scheme_bank_details %}
+        <div class="pt-2 border-t border-indigo-200/70 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          <div>
+            <div class="text-gray-500">Account Holder</div>
+            <div class="font-semibold text-gray-900">{{ scheme_bank_details.account_holder }}</div>
+          </div>
+          <div>
+            <div class="text-gray-500">Bank</div>
+            <div class="font-semibold text-gray-900">{{ scheme_bank_details.bank_name }}</div>
+          </div>
+          <div>
+            <div class="text-gray-500">Account Number</div>
+            <div class="font-mono font-semibold text-gray-900">{{ scheme_bank_details.account_no }} ({{ scheme_bank_details.account_type }})</div>
+          </div>
+          <div>
+            <div class="text-gray-500">Branch Code</div>
+            <div class="font-mono font-semibold text-gray-900">{{ scheme_bank_details.branch_code }}</div>
+          </div>
         </div>
+        {% endif %}
       </div>
       {% endif %}
+
+      <div class="rounded-lg border border-emerald-200 bg-emerald-50/40 p-4 flex flex-wrap items-center justify-between gap-3 text-sm">
+        <div>
+          <div class="text-xs text-gray-500">EasyPay Pay-Point Reference (Always Active)</div>
+          <div class="font-mono text-base font-bold text-emerald-700">{{ easypay_display|default:policy.easypay_number|default:"Pending generation" }}</div>
+        </div>
+        <div class="text-xs text-gray-500">Pay at Pick n Pay, Checkers, Shoprite, Boxer, Woolworths &amp; any EasyPay outlet.</div>
+      </div>
     </div>
 
     {% if can_edit_policy %}

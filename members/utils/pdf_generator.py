@@ -9,6 +9,7 @@ from django.template.loader import get_template
 from django.utils import timezone
 
 from members.services_policy_pricing import recalculate_policy_pricing
+from utils.easypay import ensure_valid_easypay_number, format_easypay_display
 
 logger = logging.getLogger(__name__)
 
@@ -128,6 +129,8 @@ def generate_policy_document(policy):
     spouse_present = bool((member.spouse_first_name or '').strip())
     pricing = recalculate_policy_pricing(policy, save=False)
     dates = _compute_certificate_dates(policy)
+    easypay_number = ensure_valid_easypay_number(policy, save=True)
+    easypay_display = format_easypay_display(easypay_number)
 
     scheme_logo_uri = None
     if scheme:
@@ -175,10 +178,20 @@ def generate_policy_document(policy):
     scheme_bank_details = None
     if scheme and (getattr(scheme, 'account_no', '') or '').strip():
         scheme_bank_details = {
+            'account_holder': scheme.name,
             'bank_name': scheme.bank.name if getattr(scheme, 'bank_id', None) else 'Nominated Scheme Account',
-            'branch_code': scheme.branch_code or (scheme.bank.branch_code if getattr(scheme, 'bank_id', None) else '—'),
-            'account_no': scheme.account_no,
+            'branch_code': (scheme.branch_code or (scheme.bank.branch_code if getattr(scheme, 'bank_id', None) else '') or '—'),
+            'account_no': scheme.account_no.strip(),
             'account_type': scheme.account_type or 'Account',
+        }
+    elif scheme and getattr(scheme, 'branch_id', None) and (getattr(scheme.branch, 'account_no', '') or '').strip():
+        branch = scheme.branch
+        scheme_bank_details = {
+            'account_holder': branch.name,
+            'bank_name': branch.bank.name if getattr(branch, 'bank_id', None) else 'Nominated Branch Account',
+            'branch_code': (branch.bank.branch_code if getattr(branch, 'bank_id', None) else '') or '—',
+            'account_no': branch.account_no.strip(),
+            'account_type': 'Account',
         }
 
     context = {
@@ -198,6 +211,8 @@ def generate_policy_document(policy):
         'cover_date': dates['cover_date'],
         'waiting_months': dates['waiting_months'],
         'lapse_months': dates['lapse_months'],
+        'easypay_number': easypay_number,
+        'easypay_display': easypay_display,
         'scheme_logo_uri': scheme_logo_uri,
         'scheme_initials': _build_initials(scheme.name if scheme else getattr(settings, 'BRAND_NAME', 'Legacy Core')),
         'scheme_address': scheme_address,

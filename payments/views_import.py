@@ -170,48 +170,62 @@ def process_easypay_import(request, import_id):
                     raw_data=json.dumps(row)
                 )
                 
-                # Try to match with a member
-                member = None
-                
-                # First try to match by EasyPay number
-                members = Member.objects.filter(
-                    Q(easypay_number=reference) | 
-                    Q(id_number=reference) |
-                    Q(policies__policy_number=reference)
+                # Match Policy directly by EasyPay number (exact or digits-only), policy/membership number, or member ID
+                digits_ref = ''.join(ch for ch in reference if ch.isdigit())
+                policy_q = (
+                    Q(easypay_number__iexact=reference)
+                    | Q(membership_number__iexact=reference)
+                    | Q(policy_number__iexact=reference)
+                    | Q(underwriter_policy_number__iexact=reference)
+                    | Q(member__id_number__iexact=reference)
                 )
-                
-                if members.exists():
-                    member = members.first()
-                    policy = member.policies.first() if hasattr(member, 'policies') else None
-                    
-                    # Create payment
-                    payment = Payment.objects.create(
-                        member=member,
+                if digits_ref and digits_ref != reference:
+                    policy_q |= Q(easypay_number__iexact=digits_ref)
+
+                policy = Policy.objects.select_related('member', 'plan', 'scheme').filter(policy_q).first()
+                member = policy.member if policy else None
+
+                if policy and member:
+                    duplicate = Payment.objects.filter(
                         policy=policy,
                         amount=amount,
                         date=payment_date,
                         payment_method='EASYPAY',
                         status='COMPLETED',
-                        reference_number=reference,
-                        notes=f"Imported from EasyPay file on {timezone.now().date()}",
-                        created_by=request.user
-                    )
-                    
-                    # Update import record
-                    import_record.payment = payment
-                    import_record.status = 'PROCESSED'
-                    import_record.processed_at = timezone.now()
-                    import_record.save()
-                    
-                    # Update policy status
-                    if policy:
+                    ).first()
+                    if duplicate:
+                        import_record.payment = duplicate
+                        import_record.status = 'PROCESSED'
+                        import_record.processed_at = timezone.now()
+                        import_record.save()
+                        matched_count += 1
+                    else:
+                        payment = Payment.objects.create(
+                            member=member,
+                            policy=policy,
+                            amount=amount,
+                            date=payment_date,
+                            payment_method='EASYPAY',
+                            status='COMPLETED',
+                            reference_number=reference,
+                            notes=f"Imported from EasyPay file on {timezone.now().date()}",
+                            created_by=request.user,
+                        )
+                        payment.create_default_allocation(created_by=request.user)
+
+                        # Update import record
+                        import_record.payment = payment
+                        import_record.status = 'PROCESSED'
+                        import_record.processed_at = timezone.now()
+                        import_record.save()
+
+                        # Update policy status
                         update_policy_status(policy)
-                    
-                    matched_count += 1
+                        matched_count += 1
                 else:
                     # No match found
                     import_record.status = 'UNMATCHED'
-                    import_record.error_message = "No matching member found for this reference."
+                    import_record.error_message = "No matching policy found for this EasyPay / policy reference."
                     import_record.save()
                     unmatched_count += 1
             else:

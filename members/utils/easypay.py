@@ -8,35 +8,23 @@ from barcode.writer import ImageWriter
 from django.core.files.base import ContentFile
 from django.conf import settings
 
-# Default global receiver ID — used when no per-scheme biller code is set.
-# In production, set EASYPAY_RECEIVER_ID in .env or use scheme.easypay_biller_code.
-DEFAULT_RECEIVER_ID = getattr(settings, 'EASYPAY_RECEIVER_ID', '5047')
+from utils.easypay import (
+    calculate_luhn as calculate_luhn_check_digit,
+    generate_easypay_number as _shared_generate_easypay_number,
+    resolve_easypay_receiver_id,
+)
 
-def calculate_luhn_check_digit(number_str):
-    """
-    Calculate the Luhn check digit for a number string.
-    """
-    digits = [int(d) for d in number_str]
-    odd_sum = sum(digits[-1::-2])
-    even_sum = sum([sum(divmod(2 * d, 10)) for d in digits[-2::-2]])
-    return str((10 - (odd_sum + even_sum) % 10) % 10)
+# Default global receiver ID — used when no per-scheme biller code is set.
+# Reads EASY_PAY_RECEIVER_ID from settings/.env (falling back to '5047').
+DEFAULT_RECEIVER_ID = resolve_easypay_receiver_id()
+
 
 def generate_easypay_number(policy_id: int, receiver_id: str = None) -> str:
     """
-    Generate a valid EasyPay number using:
-    - Prefix 9 + receiver_id (falls back to DEFAULT_RECEIVER_ID)
-    - 12-digit zero-padded account_ref
-    - 1-digit Luhn check digit
-
-    Format: 9{RECEIVER_ID}{ACCOUNT_REF}{LUHN}
-
-    Pass the scheme's easypay_biller_code as receiver_id for per-scheme references.
+    Delegate to utils.easypay.generate_easypay_number so check digits and
+    receiver ID resolution use a single Luhn-verified implementation.
     """
-    rid = (receiver_id or DEFAULT_RECEIVER_ID).strip()
-    account_ref = str(policy_id).zfill(12)
-    base_number = f"9{rid}{account_ref}"
-    check_digit = calculate_luhn_check_digit(base_number)
-    return f"{base_number}{check_digit}"
+    return _shared_generate_easypay_number(str(policy_id), receiver_id=receiver_id)
 
 def generate_qr_code_image(easypay_number: str) -> ContentFile:
     """

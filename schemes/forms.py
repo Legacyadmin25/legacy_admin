@@ -7,7 +7,7 @@ class SchemeForm(forms.ModelForm):
         model = Scheme
         fields = [
             'branch', 'name', 'prefix', 'registration_no', 'fsp_number', 'logo', 'terms',
-            'bank', 'branch_code', 'account_no', 'account_type',
+            'bank', 'branch_code', 'account_no', 'account_type', 'easypay_biller_code',
             'address', 'city', 'province', 'postal_code',
             'allow_auto_policy_number', 'bypass_otp', 'allow_direct_retail_pricing', 'active',
             'phone', 'email',

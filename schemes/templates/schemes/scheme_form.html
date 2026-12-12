@@ -85,6 +85,17 @@
             <p class="text-sm text-red-600 mt-1">{{ form.account_type.errors.0 }}</p>
           {% endif %}
         </div>
+
+        <!-- EasyPay Biller Code -->
+        <div>
+          <label for="{{ form.easypay_biller_code.id_for_label }}" class="block font-medium mb-1">
+            EasyPay Receiver / Biller Code
+          </label>
+          {% render_field form.easypay_biller_code class="w-full px-3 py-2 border rounded focus:ring" placeholder="Optional scheme biller code (defaults to system 5047)" %}
+          {% if form.easypay_biller_code.errors %}
+            <p class="text-sm text-red-600 mt-1">{{ form.easypay_biller_code.errors.0 }}</p>
+          {% endif %}
+        </div>
       </div>
     </div>
     

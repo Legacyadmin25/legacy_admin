@@ -669,51 +669,56 @@
                         <div class="info-value">1st of each month (from {{ inception_date|date:"d F Y" }})</div>
                     </td>
                 </tr>
-                {% if policy.payment_method == 'EFT' %}
-                <tr>
-                    <td>
-                        <div class="info-label">EFT Payment Reference</div>
-                        <div class="info-value">{{ policy.membership_number|default:policy.policy_number }}</div>
-                    </td>
-                    <td>
-                        <div class="info-label">Scheme Banking Details</div>
-                        <div class="info-value">
-                            {% if scheme_bank_details %}
-                                {{ scheme_bank_details.bank_name }} &middot; Acc {{ scheme_bank_details.account_no }} ({{ scheme_bank_details.account_type }}) &middot; Branch {{ scheme_bank_details.branch_code }}
-                            {% else %}
-                                Contact {{ scheme.name|default:"scheme office" }} for EFT account details
-                            {% endif %}
-                        </div>
-                    </td>
-                </tr>
-                {% endif %}
             </table>
 
-            {% if policy.payment_method == 'EASYPAY' %}
-            <table class="info-table" style="margin-top: 6px;">
-                <tr>
-                    <td colspan="2">
-                        <div class="info-label">EasyPay Reference Number</div>
-                        <div class="info-value">{{ policy.easypay_number|default:"Pending generation" }}</div>
-                    </td>
-                </tr>
-                {% if barcode_uri or qr_code_uri %}
-                <tr>
-                    <td style="text-align: center;">
-                        {% if barcode_uri %}
-                        <div class="info-label">Barcode</div>
-                        <img src="{{ barcode_uri }}" alt="EasyPay Barcode" class="code-image">
-                        {% endif %}
-                    </td>
-                    <td style="text-align: center;">
-                        {% if qr_code_uri %}
-                        <div class="info-label">QR Code</div>
-                        <img src="{{ qr_code_uri }}" alt="EasyPay QR Code" class="code-image">
-                        {% endif %}
-                    </td>
-                </tr>
+            {% if policy.payment_method == 'EFT' %}
+            <div style="margin-top: 8px; padding-top: 6px; border-top: 1px solid #CBD5E1;">
+                <div class="payment-header" style="margin-bottom: 4px;">EFT Banking Details</div>
+                {% if scheme_bank_details %}
+                <table class="info-table">
+                    <tr>
+                        <td>
+                            <div class="info-label">Account Holder</div>
+                            <div class="info-value">{{ scheme_bank_details.account_holder }}</div>
+                        </td>
+                        <td>
+                            <div class="info-label">Bank Name</div>
+                            <div class="info-value">{{ scheme_bank_details.bank_name }}</div>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td>
+                            <div class="info-label">Account Number</div>
+                            <div class="info-value">{{ scheme_bank_details.account_no }}</div>
+                        </td>
+                        <td>
+                            <div class="info-label">Account Type &amp; Branch Code</div>
+                            <div class="info-value">{{ scheme_bank_details.account_type }} &middot; Branch {{ scheme_bank_details.branch_code }}</div>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td colspan="2">
+                            <div class="info-label">Mandatory EFT Payment Reference</div>
+                            <div class="info-value">{{ policy.membership_number|default:policy.policy_number }}</div>
+                            <div class="info-sub">Always quote this exact reference when making an EFT payment so your premium is allocated automatically.</div>
+                        </td>
+                    </tr>
+                </table>
+                {% else %}
+                <table class="info-table">
+                    <tr>
+                        <td>
+                            <div class="info-label">EFT Payment Reference</div>
+                            <div class="info-value">{{ policy.membership_number|default:policy.policy_number }}</div>
+                        </td>
+                        <td>
+                            <div class="info-label">Scheme Banking Details</div>
+                            <div class="info-value">Contact {{ scheme.name|default:"your scheme office" }} for nominated EFT bank details</div>
+                        </td>
+                    </tr>
+                </table>
                 {% endif %}
-            </table>
+            </div>
             {% endif %}
 
             {% if policy.payment_method == 'DEBIT_ORDER' %}
@@ -740,6 +745,40 @@
                 </tr>
             </table>
             {% endif %}
+
+            <!-- EasyPay Pay-Point Reference (Always displayed on every Policy Certificate) -->
+            <div style="margin-top: 8px; padding-top: 6px; border-top: 1px solid #CBD5E1;">
+                <div class="payment-header" style="margin-bottom: 4px;">EasyPay Pay-Point Reference</div>
+                <table class="info-table">
+                    <tr>
+                        <td colspan="2">
+                            <div class="info-label">EasyPay Reference Number</div>
+                            <div class="info-value" style="font-size: 10pt; letter-spacing: 0.6px; color: #0B1F3A;">
+                                {{ easypay_display|default:easypay_number|default:policy.easypay_number|default:"Pending generation" }}
+                            </div>
+                            <div class="info-sub">
+                                Present this reference at Pick n Pay, Checkers, Shoprite, Boxer, Woolworths, or any EasyPay outlet to pay your monthly premium in cash or by card.
+                            </div>
+                        </td>
+                    </tr>
+                    {% if barcode_uri or qr_code_uri %}
+                    <tr>
+                        <td style="text-align: center;">
+                            {% if barcode_uri %}
+                            <div class="info-label">Barcode</div>
+                            <img src="{{ barcode_uri }}" alt="EasyPay Barcode" class="code-image">
+                            {% endif %}
+                        </td>
+                        <td style="text-align: center;">
+                            {% if qr_code_uri %}
+                            <div class="info-label">QR Code</div>
+                            <img src="{{ qr_code_uri }}" alt="EasyPay QR Code" class="code-image">
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endif %}
+                </table>
+            </div>
         </div>
     </div>
 

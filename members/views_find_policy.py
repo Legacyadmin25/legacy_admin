@@ -48,6 +48,7 @@ def find_policy(request):
             | Q(membership_number__iexact=q)
             | Q(uw_membership_number__iexact=q)
             | Q(underwriter_policy_number__iexact=q)
+            | Q(easypay_number__iexact=q)
         ).first()
         if exact_policy:
             return redirect(reverse('members:policy_detail', kwargs={'policy_id': exact_policy.id}))
