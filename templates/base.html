@@ -202,13 +202,6 @@
                 <i class="fa-solid fa-hourglass-half mr-2"></i> Incomplete Applications
               </a>
             </li>
-            {% if is_admin %}
-            <li>
-              <a href="{% url 'app_admin:applications_list' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="Public Applications">
-                <i class="fa-solid fa-inbox mr-2"></i> Public Applications
-              </a>
-            </li>
-            {% endif %}
           </ul>
         </li>
         {% endif %}

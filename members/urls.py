@@ -14,7 +14,7 @@ from .views_multi_step import (
     step4_children_info, step5_beneficiaries, step6_payment_options,
     step7_otp_verification, step8_policy_summary, step9_policy_confirmation,
     resend_policy_otp,
-    IncompleteApplicationsList,
+    IncompleteApplicationsList, delete_incomplete_application,
 )
 from .api_views import search_suggestions
 from .export_views import export_search_results
@@ -52,6 +52,7 @@ urlpatterns = [
     
     # Incomplete applications
     path('applications/incomplete/',                            IncompleteApplicationsList.as_view(), name='incomplete_applications'),
+    path('applications/incomplete/<int:pk>/delete/',            delete_incomplete_application,         name='delete_incomplete_application'),
 
     # Find policy functionality
     path('find/',                                               find_policy,               name='find_policy'),

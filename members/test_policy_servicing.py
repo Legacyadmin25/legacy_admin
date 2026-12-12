@@ -1138,3 +1138,75 @@ class Stage2PolicyServicingAndEnrollmentTests(TestCase):
         self.assertEqual(resp_branch_nl.status_code, 200)
         branch_filters = resp_branch_nl.json()['filters']
         self.assertNotIn('scheme', branch_filters)
+
+    # ── 18. Incomplete Applications Queue (Scoping, Resume, Discard, Sidebar)
+    def test_incomplete_applications_scoping_resume_delete_and_hidden_public_menu(self):
+        inc_url = reverse('members:incomplete_applications')
+
+        # 1. Anonymous user is redirected to login
+        anon_res = self.client.get(inc_url)
+        self.assertEqual(anon_res.status_code, 302)
+
+        draft_member = Member.objects.create(
+            first_name='Lindiwe',
+            last_name='Mkhize',
+            id_number='9105050007083',
+            gender='Female',
+            date_of_birth=date(1991, 5, 5),
+            phone_number='0835554444',
+        )
+        agent = Agent.objects.create(full_name='Edwin', surname='Agent', scheme=self.scheme_a)
+        draft_policy = Policy.objects.create(
+            member=draft_member,
+            scheme=self.scheme_a,
+            plan=self.plan_a,
+            underwritten_by=agent,
+            is_complete=False,
+        )
+        Beneficiary.objects.create(
+            policy=draft_policy,
+            relationship_to_main_member='Spouse',
+            first_name='Bongani',
+            last_name='Mkhize',
+            share=100,
+        )
+
+        # 2. Superuser sees member full name, scheme, agent, Step 6 resume link, search by ID, & NO Public Applications sidebar item
+        self.client.force_login(self.superuser)
+        res = self.client.get(inc_url)
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, 'Lindiwe Mkhize')
+        self.assertContains(res, 'Shepstone Funeral Scheme')
+        self.assertContains(res, 'Edwin Agent')
+        self.assertContains(res, 'Step 6: Payment')
+        self.assertContains(res, reverse('members:step6_payment_options', args=[draft_policy.pk]))
+        self.assertNotContains(res, 'No member assigned')
+        self.assertNotContains(res, 'aria-label="Public Applications"')
+
+        # Search by encrypted ID works
+        res_search = self.client.get(inc_url, {'q': '9105050007083'})
+        self.assertEqual(res_search.status_code, 200)
+        self.assertContains(res_search, 'Lindiwe Mkhize')
+
+        # 3. Cross-tenant isolation: Cape branch owner cannot see or delete KZN branch's draft
+        self.client.force_login(self.other_branch_owner)
+        res_other = self.client.get(inc_url)
+        self.assertEqual(res_other.status_code, 200)
+        self.assertNotContains(res_other, 'Lindiwe Mkhize')
+
+        del_other = self.client.post(reverse('members:delete_incomplete_application', args=[draft_policy.pk]))
+        self.assertEqual(del_other.status_code, 404)
+        self.assertTrue(Policy.objects.filter(pk=draft_policy.pk).exists())
+
+        # 4. Authorized delete removes draft, while completed policy (is_complete=True) returns 404
+        self.policy.is_complete = True
+        self.policy.save(update_fields=['is_complete'])
+        self.client.force_login(self.superuser)
+
+        del_completed = self.client.post(reverse('members:delete_incomplete_application', args=[self.policy.pk]))
+        self.assertEqual(del_completed.status_code, 404)
+        self.assertTrue(Policy.objects.filter(pk=self.policy.pk).exists())
+
+        del_draft = self.client.post(reverse('members:delete_incomplete_application', args=[draft_policy.pk]))
+        self.assertRedirects(del_draft, inc_url)
+        self.assertFalse(Policy.objects.filter(pk=draft_policy.pk).exists())

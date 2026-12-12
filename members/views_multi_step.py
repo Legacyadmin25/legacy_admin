@@ -2,24 +2,30 @@ import json
 import logging
 from datetime import timedelta
 from dateutil.relativedelta import relativedelta
+from urllib.parse import quote
 
 from django.conf import settings
 from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.contrib.auth.mixins import LoginRequiredMixin
+from django.core.exceptions import PermissionDenied
 from django.core.mail import send_mail
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import strip_tags
+from django.views.decorators.http import require_POST
 from django.views.generic import ListView
 
 from branches.models import Bank
-from config.permissions import get_user_schemes, user_has_role
+from config.permissions import filter_by_user_scope, get_user_schemes, is_read_only_user, user_has_role
 from schemes.models import Plan, Scheme
 from settings_app.models import Agent
 from utils.easypay import ensure_valid_easypay_number
 
-from .communications.sms_sender import send_otp_sms
+from .communications.sms_sender import normalize_phone_number, send_otp_sms
 from .forms import (
     BeneficiaryForm,
     DependentForm,
@@ -40,6 +46,7 @@ from .services_policy_pricing import (
     recalculate_policy_pricing,
     resolve_dependent_tier,
 )
+from .services_policy_search import search_policies
 from .utils.pdf_generator import generate_and_save_policy_document
 
 logger = logging.getLogger(__name__)
@@ -834,20 +841,114 @@ def send_policy_confirmation_email(policy, pricing=None):
 
 # ─── Incomplete Applications List ──────────────────────────────────────────
 
-class IncompleteApplicationsList(ListView):
-    """View for listing incomplete policy applications."""
+
+def _resolve_resume_step(policy):
+    """Determine the next unfinished step (num, label, url) for an incomplete draft Policy."""
+    if policy.otp_confirmed:
+        return (8, 'Step 8: Summary', reverse('members:step8_policy_summary', args=[policy.pk]))
+
+    payment_captured = (
+        (policy.payment_method == 'EFT' and bool(policy.eft_agreed))
+        or (policy.payment_method == 'DEBIT_ORDER' and bool((policy.account_number or '').strip()))
+        or (policy.payment_method == 'EASYPAY' and bool((policy.easypay_number or '').strip()) and policy.beneficiaries.exists())
+    )
+    if payment_captured:
+        return (7, 'Step 7: OTP', reverse('members:step7_otp_verification', args=[policy.pk]))
+
+    if policy.beneficiaries.exists():
+        return (6, 'Step 6: Payment', reverse('members:step6_payment_options', args=[policy.pk]))
+
+    if policy.dependents.exists():
+        return (5, 'Step 5: Beneficiaries', reverse('members:step5_beneficiaries', args=[policy.pk]))
+
+    if policy.plan_id:
+        spouses_allowed = getattr(policy.plan, 'spouses_allowed', 0) or 0
+        spouse_present = bool((getattr(policy.member, 'spouse_first_name', '') or '').strip())
+        if spouses_allowed == 0 or spouse_present:
+            return (4, 'Step 4: Dependents', reverse('members:step4_children_info', args=[policy.pk]))
+        return (3, 'Step 3: Spouse', reverse('members:step3_spouse_info', args=[policy.pk]))
+
+    return (2, 'Step 2: Plan', reverse('members:step2_policy_details', args=[policy.pk]))
+
+
+class IncompleteApplicationsList(LoginRequiredMixin, ListView):
+    """Tenant-scoped drop-off & incomplete draft applications queue for staff follow-up."""
     model = Policy
     template_name = 'members/incomplete_applications.html'
     context_object_name = 'policies'
+    paginate_by = 25
 
     def get_queryset(self):
-        """Return only incomplete policies, ordered by most recently updated."""
-        return Policy.objects.filter(
-            is_complete=False,
-            member__isnull=False,
-        ).select_related('member').order_by('-updated_at')
+        base_qs = filter_by_user_scope(
+            Policy.objects.filter(
+                is_complete=False,
+                member__isnull=False,
+            )
+            .select_related('member', 'scheme', 'scheme__branch', 'plan', 'underwritten_by')
+            .prefetch_related('dependents', 'beneficiaries'),
+            self.request.user,
+            Policy,
+        )
+        q = (self.request.GET.get('q') or '').strip()
+        if q:
+            base_qs, _ = search_policies(base_qs, q)
+        return base_qs.order_by('-updated_at', '-id')
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
+        user = self.request.user
+        q = (self.request.GET.get('q') or '').strip()
+        drafts = list(context.get('policies') or [])
+
+        for pol in drafts:
+            step_num, step_label, resume_url = _resolve_resume_step(pol)
+            pol.resume_step_num = step_num
+            pol.resume_step_label = step_label
+            pol.resume_url = resume_url
+
+            raw_phone = (pol.member.whatsapp_number or pol.member.phone_number or '').strip()
+            norm = normalize_phone_number(raw_phone) if raw_phone else ''
+            digits = norm.lstrip('+') if norm else ''
+            if digits:
+                scheme_label = pol.scheme.name if pol.scheme_id else 'us'
+                msg = quote(
+                    f"Hi {pol.member.first_name}, we noticed you started your funeral policy "
+                    f"application ({pol.policy_number}) with {scheme_label}. Let us know if you need help completing it."
+                )
+                pol.whatsapp_url = f"https://wa.me/{digits}?text={msg}"
+            else:
+                pol.whatsapp_url = ''
+
+        can_delete = user.is_superuser or (
+            not is_read_only_user(user)
+            and user_has_role(user, 'Administrator', 'Branch Owner', 'Scheme Manager', 'Internal Admin')
+        )
         context['title'] = 'Incomplete Applications'
+        context['q'] = q
+        context['total_incomplete'] = context['paginator'].count if context.get('paginator') else len(drafts)
+        context['can_delete_drafts'] = can_delete
         return context
+
+
+@login_required
+@require_POST
+def delete_incomplete_application(request, pk):
+    """Delete an incomplete draft policy inside the user's tenant scope (never deletes completed policies)."""
+    user = request.user
+    can_delete = user.is_superuser or (
+        not is_read_only_user(user)
+        and user_has_role(user, 'Administrator', 'Branch Owner', 'Scheme Manager', 'Internal Admin')
+    )
+    if not can_delete:
+        raise PermissionDenied('You do not have permission to discard incomplete applications.')
+
+    scoped_drafts = filter_by_user_scope(
+        Policy.objects.filter(pk=pk, is_complete=False),
+        user,
+        Policy,
+    )
+    draft = get_object_or_404(scoped_drafts, pk=pk)
+    ref = draft.policy_number or f"Draft #{draft.pk}"
+    draft.delete()
+    messages.success(request, f"Incomplete application {ref} has been discarded.")
+    return redirect('members:incomplete_applications')
