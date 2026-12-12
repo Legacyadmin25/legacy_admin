@@ -125,10 +125,10 @@ def convert_application_to_policy(application, reviewed_by=None, underwriter_pol
             else:
                 member = Member.objects.create(**member_defaults)
 
-            # Compute lifecycle dates & waiting-period status
+            # Compute lifecycle dates & waiting-period status (all new policies start 1st of next month)
             today = timezone.localdate()
             start_date = application.submitted_at.date() if getattr(application, 'submitted_at', None) else today
-            inception_date = today if today.day == 1 else (today.replace(day=1) + relativedelta(months=1))
+            inception_date = start_date.replace(day=1) + relativedelta(months=1)
             waiting_months = int(getattr(application.plan, 'waiting_period', 0) or 0) if application.plan else 0
             cover_date = inception_date + relativedelta(months=waiting_months)
             initial_status = 'waiting' if waiting_months > 0 else 'active'

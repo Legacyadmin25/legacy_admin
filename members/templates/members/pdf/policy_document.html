@@ -2,196 +2,461 @@
 <html>
 <head>
     <meta charset="utf-8">
-    <title>Policy Document - {{ policy.policy_number }}</title>
+    <title>Policy Certificate - {{ policy.membership_number|default:policy.policy_number }}</title>
     <style>
         @page {
             size: A4;
-            margin: 2cm;
+            margin: 1.4cm 1.5cm 1.6cm 1.5cm;
             @top-center {
-                content: "Legacy Policy Document";
-                font-size: 9pt;
-                color: #666;
+                content: "{% if scheme %}{{ scheme.name|escapejs }}{% else %}{{ company_name|default:'Legacy Core'|escapejs }}{% endif %} — Policy Certificate";
+                font-family: 'LegacyPDF', 'Droid Sans Fallback', sans-serif;
+                font-size: 7.5pt;
+                color: #64748B;
             }
-            @bottom-center {
+            @bottom-left {
+                content: "Policy {{ policy.membership_number|default:policy.policy_number|escapejs }}{% if scheme and scheme.fsp_number %}  |  FSP {{ scheme.fsp_number|escapejs }}{% endif %}";
+                font-family: 'LegacyPDF', 'Droid Sans Fallback', sans-serif;
+                font-size: 7.5pt;
+                color: #64748B;
+            }
+            @bottom-right {
                 content: "Page " counter(page) " of " counter(pages);
-                font-size: 9pt;
-                color: #666;
+                font-family: 'LegacyPDF', 'Droid Sans Fallback', sans-serif;
+                font-size: 7.5pt;
+                color: #64748B;
             }
+        }
+        @page :first {
+            @top-center {
+                content: "";
+            }
+        }
+        * {
+            box-sizing: border-box;
         }
         body {
             font-family: 'LegacyPDF', 'Droid Sans Fallback', sans-serif;
-            font-size: 10.5pt;
-            line-height: 1.45;
-            color: #1f2937;
+            font-size: 9pt;
+            line-height: 1.38;
+            color: #1E293B;
+            margin: 0;
+            padding: 0;
         }
-        .header-table {
+
+        /* Executive Navy & Gold Masthead */
+        .masthead {
+            background-color: #0B1F3A;
+            color: #FFFFFF;
+            padding: 14px 16px;
+            border-bottom: 3px solid #C8A24A;
+            margin-bottom: 12px;
+        }
+        .masthead-table {
             width: 100%;
             border-collapse: collapse;
-            margin-bottom: 16px;
-            border-bottom: 1px solid #d1d5db;
+            margin: 0;
         }
-        .header-table td {
+        .masthead-table td {
             border: none;
-            padding: 0 0 10px 0;
+            padding: 0;
             vertical-align: middle;
         }
-        .logo {
-            max-height: 55px;
-            max-width: 180px;
+        .logo-slot {
+            width: 74px;
+            padding-right: 12px;
         }
-        .document-title {
+        .logo-box {
+            width: 68px;
+            height: 68px;
+            background-color: #FFFFFF;
+            border: 1.5px solid #C8A24A;
             text-align: center;
-            font-size: 20pt;
+            vertical-align: middle;
+            padding: 4px;
+        }
+        .logo-box img {
+            max-width: 58px;
+            max-height: 58px;
+        }
+        .logo-monogram {
+            width: 68px;
+            height: 68px;
+            background-color: #132F54;
+            border: 1.5px solid #C8A24A;
+            color: #C8A24A;
+            font-size: 18pt;
             font-weight: bold;
-            margin: 12px 0 18px 0;
-            color: #1a56db;
+            text-align: center;
+            line-height: 64px;
+            letter-spacing: 1px;
         }
-        .section {
-            margin-bottom: 18px;
-        }
-        .section-title {
-            font-size: 13pt;
+        .scheme-name {
+            font-size: 13.5pt;
             font-weight: bold;
-            margin-bottom: 8px;
-            color: #1a56db;
-            border-bottom: 1px solid #d1d5db;
-            padding-bottom: 4px;
+            color: #FFFFFF;
+            margin: 0 0 2px 0;
         }
-        table {
-            width: 100%;
-            border-collapse: collapse;
-            margin-bottom: 8px;
+        .scheme-meta {
+            font-size: 7.8pt;
+            color: #CBD5E1;
+            line-height: 1.35;
         }
-        th, td {
-            border: 1px solid #d1d5db;
-            padding: 6px 8px;
-            text-align: left;
+        .cert-badge-col {
+            text-align: right;
             vertical-align: top;
         }
-        th {
-            background-color: #f8fafc;
+        .cert-eyebrow {
+            font-size: 7.5pt;
             font-weight: bold;
+            letter-spacing: 1.2px;
+            text-transform: uppercase;
+            color: #C8A24A;
+            margin-bottom: 2px;
+        }
+        .cert-title {
+            font-size: 16pt;
+            font-weight: bold;
+            color: #FFFFFF;
+            margin: 0 0 4px 0;
+        }
+        .policy-pill {
+            display: inline-block;
+            background-color: #132F54;
+            border: 1px solid #C8A24A;
+            color: #FFFFFF;
+            padding: 3px 8px;
+            font-size: 8.5pt;
+            font-weight: bold;
+        }
+        .status-line {
+            margin-top: 4px;
+            font-size: 7.8pt;
+            color: #E2E8F0;
+        }
+
+        /* Executive 4-Card Summary Strip */
+        .highlight-strip {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 12px;
+            break-inside: avoid;
+            page-break-inside: avoid;
+        }
+        .highlight-strip td {
+            width: 25%;
+            background-color: #F8FAFC;
+            border: 1px solid #CBD5E1;
+            border-top: 2.5px solid #0B1F3A;
+            padding: 7px 9px;
+            vertical-align: top;
+        }
+        .hl-label {
+            font-size: 7pt;
+            font-weight: bold;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            color: #64748B;
+        }
+        .hl-value {
+            font-size: 11pt;
+            font-weight: bold;
+            color: #0B1F3A;
+            margin-top: 2px;
+        }
+        .hl-sub {
+            font-size: 7pt;
+            color: #64748B;
+            margin-top: 1px;
+        }
+
+        /* Sections & Tables */
+        .section {
+            margin-bottom: 11px;
+            break-inside: avoid;
+            page-break-inside: avoid;
+        }
+        .section-title {
+            font-size: 9.5pt;
+            font-weight: bold;
+            text-transform: uppercase;
+            letter-spacing: 0.6px;
+            color: #0B1F3A;
+            border-bottom: 1.5px solid #C8A24A;
+            padding-bottom: 3px;
+            margin-bottom: 6px;
+        }
+        table.data-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 0;
+        }
+        table.data-table th,
+        table.data-table td {
+            border: 1px solid #CBD5E1;
+            padding: 5px 7px;
+            text-align: left;
+            vertical-align: top;
+            font-size: 8.5pt;
+        }
+        table.data-table th {
+            background-color: #F1F5F9;
+            color: #0B1F3A;
+            font-weight: bold;
+            font-size: 7.8pt;
+            text-transform: uppercase;
+            letter-spacing: 0.3px;
+        }
+        table.info-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 0;
         }
         table.info-table td {
             width: 50%;
-            border: 1px solid #e5e7eb;
-            background-color: #ffffff;
+            border: 1px solid #E2E8F0;
+            background-color: #FFFFFF;
+            padding: 5px 8px;
+            vertical-align: top;
         }
         .info-label {
             font-weight: bold;
-            color: #6b7280;
-            font-size: 8.5pt;
+            color: #64748B;
+            font-size: 7pt;
             text-transform: uppercase;
+            letter-spacing: 0.4px;
         }
         .info-value {
-            font-size: 10.5pt;
-            color: #111827;
-            margin-top: 2px;
-        }
-        .payment-box {
-            border: 1px solid #d1d5db;
-            padding: 12px;
-            background-color: #f8fafc;
-            margin-bottom: 14px;
-        }
-        .payment-title {
+            font-size: 8.8pt;
+            color: #0F172A;
             font-weight: bold;
-            margin: 8px 0 6px 0;
-            color: #1e3a8a;
+            margin-top: 1px;
+        }
+        .info-sub {
+            font-size: 7.2pt;
+            color: #64748B;
+            margin-top: 1px;
+        }
+        .total-row td {
+            font-weight: bold;
+            background-color: #EFF6FF;
+            color: #0B1F3A;
+        }
+        .num {
+            text-align: right;
+        }
+
+        /* Payment Box */
+        .payment-box {
+            border: 1px solid #CBD5E1;
+            border-left: 3px solid #0B1F3A;
+            background-color: #F8FAFC;
+            padding: 8px 10px;
+            break-inside: avoid;
+            page-break-inside: avoid;
+        }
+        .payment-header {
+            font-size: 9pt;
+            font-weight: bold;
+            color: #0B1F3A;
+            margin-bottom: 6px;
         }
         .code-image {
-            max-width: 160px;
+            max-width: 130px;
+            max-height: 75px;
             height: auto;
         }
-        .terms {
-            font-size: 9pt;
-            color: #4b5563;
-            margin-top: 10px;
-            padding-top: 8px;
-            border-top: 1px solid #d1d5db;
-        }
-        .total-row {
-            font-weight: bold;
-            background-color: #eff6ff;
-        }
+
+        /* Terms & Conditions Page */
         .page-break {
             page-break-before: always;
+        }
+        .terms {
+            font-size: 8pt;
+            line-height: 1.32;
+            color: #334155;
+        }
+        .terms h3 {
+            font-size: 8.6pt;
+            color: #0B1F3A;
+            margin: 7px 0 3px 0;
+            text-transform: uppercase;
+            letter-spacing: 0.3px;
+        }
+        .terms p {
+            margin: 0 0 3px 0;
+        }
+        .declaration-box {
+            margin-top: 10px;
+            border: 1px solid #CBD5E1;
+            border-top: 2.5px solid #C8A24A;
+            background-color: #F8FAFC;
+            padding: 9px 11px;
+            break-inside: avoid;
+            page-break-inside: avoid;
+        }
+        .declaration-title {
+            font-size: 9pt;
+            font-weight: bold;
+            color: #0B1F3A;
+            text-transform: uppercase;
+            margin-bottom: 4px;
+        }
+        .declaration-text {
+            font-size: 8pt;
+            color: #334155;
+            margin: 0 0 8px 0;
+        }
+        .stamp-table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+        .stamp-table td {
+            border: none;
+            padding: 2px 0;
+            font-size: 8pt;
+            color: #0F172A;
+            vertical-align: bottom;
+        }
+        .sig-line {
+            border-top: 1px solid #64748B;
+            padding-top: 3px;
+            font-size: 7.3pt;
+            color: #64748B;
+            width: 210px;
+            text-align: center;
         }
     </style>
 </head>
 <body>
-    {% if company_logo or policy.scheme and policy.scheme.logo %}
-    <table class="header-table">
-        <tr>
-            <td>
-                {% if company_logo %}
-                <img src="{{ company_logo }}" alt="{{ company_name }} Logo" class="logo">
-                {% endif %}
-            </td>
-            <td style="text-align: right;">
-                {% if policy.scheme and policy.scheme.logo %}
-                <img src="{{ policy.scheme.logo.url }}" alt="{{ policy.scheme.name }} Logo" class="logo">
-                {% endif %}
-            </td>
-        </tr>
-    </table>
-    {% endif %}
-
-    <div class="document-title">Policy Certificate</div>
-
-    <div class="section">
-        <div class="section-title">Policy Information</div>
-        <table class="info-table">
+    <!-- Executive Scheme & Certificate Masthead -->
+    <div class="masthead">
+        <table class="masthead-table">
             <tr>
-                <td>
-                    <div class="info-label">Policy Number</div>
-                    <div class="info-value">{{ policy.policy_number }}</div>
+                <td class="logo-slot">
+                    {% if scheme_logo_uri %}
+                        <div class="logo-box">
+                            <img src="{{ scheme_logo_uri }}" alt="{{ scheme.name|default:'Scheme' }} Logo">
+                        </div>
+                    {% else %}
+                        <div class="logo-monogram">{{ scheme_initials }}</div>
+                    {% endif %}
                 </td>
                 <td>
-                    <div class="info-label">Scheme / Parlour</div>
-                    <div class="info-value">{{ policy.scheme.name|default:"—" }}</div>
+                    <div class="scheme-name">{{ scheme.name|default:company_name|default:"Legacy Core Funeral Scheme" }}</div>
+                    <div class="scheme-meta">
+                        {% if scheme %}
+                            {% if scheme.fsp_number %}FSP No: {{ scheme.fsp_number }}{% endif %}
+                            {% if scheme.fsp_number and scheme.registration_no %} &nbsp;|&nbsp; {% endif %}
+                            {% if scheme.registration_no %}Reg No: {{ scheme.registration_no }}{% endif %}<br>
+                            {% if scheme.phone %}Tel: {{ scheme.phone }}{% endif %}
+                            {% if scheme.phone and scheme.email %} &nbsp;|&nbsp; {% endif %}
+                            {% if scheme.email %}{{ scheme.email }}{% endif %}
+                            {% if scheme_address %}<br>{{ scheme_address }}{% endif %}
+                        {% else %}
+                            Administered via {{ company_name|default:"Legacy Core" }}
+                        {% endif %}
+                    </div>
                 </td>
-            </tr>
-            <tr>
-                <td>
-                    <div class="info-label">Plan</div>
-                    <div class="info-value">{{ policy.plan.name|default:"—" }}</div>
-                </td>
-                <td>
-                    <div class="info-label">Underwriter</div>
-                    <div class="info-value">{{ policy.plan.underwriter|default:"—" }}</div>
-                </td>
-            </tr>
-            <tr>
-                <td>
-                    <div class="info-label">Start Date</div>
-                    <div class="info-value">{{ policy.start_date|date:"F j, Y"|default:"Today" }}</div>
-                </td>
-                <td>
-                    <div class="info-label">Waiting Period</div>
-                    <div class="info-value">{{ policy.plan.waiting_period|default:6 }} months</div>
-                </td>
-            </tr>
-            <tr>
-                <td>
-                    <div class="info-label">Issue Date</div>
-                    <div class="info-value">{{ policy.created_at|date:"F j, Y" }}</div>
-                </td>
-                <td>
-                    <div class="info-label">Status</div>
-                    <div class="info-value">{{ policy.get_status_display|default:"Active" }}</div>
+                <td class="cert-badge-col">
+                    <div class="cert-eyebrow">Official Funeral Cover Schedule</div>
+                    <div class="cert-title">Policy Certificate</div>
+                    <div class="policy-pill">{{ policy.membership_number|default:policy.policy_number }}</div>
+                    <div class="status-line">
+                        Status: <strong>{{ policy.get_status_display|default:"Active" }}</strong>
+                        {% if policy.underwriter_policy_number %}
+                            &nbsp;|&nbsp; UW Ref: {{ policy.underwriter_policy_number }}
+                        {% endif %}
+                    </div>
                 </td>
             </tr>
         </table>
     </div>
 
+    <!-- 4-Column Executive Highlight Strip -->
+    <table class="highlight-strip">
+        <tr>
+            <td>
+                <div class="hl-label">Main / Family Cover</div>
+                <div class="hl-value">R {{ pricing.total_cover|floatformat:2 }}</div>
+                <div class="hl-sub">Main Cover: R {{ pricing.main_cover|floatformat:2 }}</div>
+            </td>
+            <td>
+                <div class="hl-label">Monthly Premium</div>
+                <div class="hl-value">R {{ pricing.total_premium|floatformat:2 }}</div>
+                <div class="hl-sub">{{ policy.get_payment_method_display }}</div>
+            </td>
+            <td>
+                <div class="hl-label">Inception Date</div>
+                <div class="hl-value">{{ inception_date|date:"d M Y" }}</div>
+                <div class="hl-sub">1st of following month</div>
+            </td>
+            <td>
+                <div class="hl-label">Cover Effective Date</div>
+                <div class="hl-value">{{ cover_date|date:"d M Y" }}</div>
+                <div class="hl-sub">{{ waiting_months }}-month waiting period</div>
+            </td>
+        </tr>
+    </table>
+
+    <!-- Policy Information -->
     <div class="section">
-        <div class="section-title">Policyholder Information</div>
+        <div class="section-title">Policy Schedule Details</div>
+        <table class="info-table">
+            <tr>
+                <td>
+                    <div class="info-label">Policy / Membership Number</div>
+                    <div class="info-value">{{ policy.membership_number|default:policy.policy_number }}</div>
+                </td>
+                <td>
+                    <div class="info-label">Scheme / Parlour</div>
+                    <div class="info-value">{{ scheme.name|default:"—" }}</div>
+                </td>
+            </tr>
+            <tr>
+                <td>
+                    <div class="info-label">Selected Plan</div>
+                    <div class="info-value">{{ plan.name|default:"—" }}</div>
+                </td>
+                <td>
+                    <div class="info-label">Underwriter</div>
+                    <div class="info-value">
+                        {{ plan.underwriter|default:"—" }}{% if underwriter_fsp %} (FSP {{ underwriter_fsp }}){% endif %}
+                    </div>
+                </td>
+            </tr>
+            <tr>
+                <td>
+                    <div class="info-label">Issue / Application Date</div>
+                    <div class="info-value">{{ issue_date|date:"d F Y" }}</div>
+                    <div class="info-sub">Date application was recorded</div>
+                </td>
+                <td>
+                    <div class="info-label">Inception Date (Commencement)</div>
+                    <div class="info-value">{{ inception_date|date:"d F Y" }}</div>
+                    <div class="info-sub">Cover commences 1st of the following month</div>
+                </td>
+            </tr>
+            <tr>
+                <td>
+                    <div class="info-label">Cover Effective Date (Post Waiting)</div>
+                    <div class="info-value">{{ cover_date|date:"d F Y" }}</div>
+                </td>
+                <td>
+                    <div class="info-label">Waiting &amp; Grace / Lapse Terms</div>
+                    <div class="info-value">{{ waiting_months }} Months Waiting &middot; {{ lapse_months }} Months Lapse</div>
+                </td>
+            </tr>
+        </table>
+    </div>
+
+    <!-- Main Member Information -->
+    <div class="section">
+        <div class="section-title">Main Member Information</div>
         <table class="info-table">
             <tr>
                 <td>
                     <div class="info-label">Full Name</div>
-                    <div class="info-value">{{ member.full_name }}</div>
+                    <div class="info-value">{% if member.title %}{{ member.get_title_display|default:member.title }} {% endif %}{{ member.full_name }}</div>
                 </td>
                 <td>
                     <div class="info-label">ID / Passport Number</div>
@@ -201,31 +466,27 @@
             <tr>
                 <td>
                     <div class="info-label">Date of Birth</div>
-                    <div class="info-value">{{ member.date_of_birth|date:"F j, Y" }}</div>
+                    <div class="info-value">{{ member.date_of_birth|date:"d F Y" }}</div>
                 </td>
                 <td>
                     <div class="info-label">Gender</div>
-                    <div class="info-value">{{ member.gender }}</div>
+                    <div class="info-value">{{ member.get_gender_display|default:member.gender }}</div>
                 </td>
             </tr>
             <tr>
                 <td>
-                    <div class="info-label">Phone Number</div>
+                    <div class="info-label">Contact Number</div>
                     <div class="info-value">{{ member.phone_number }}</div>
                 </td>
                 <td>
-                    <div class="info-label">Email</div>
+                    <div class="info-label">Email Address</div>
                     <div class="info-value">{{ member.email|default:"—" }}</div>
                 </td>
             </tr>
             <tr>
                 <td colspan="2">
                     <div class="info-label">Physical Address</div>
-                    <div class="info-value">
-                        {{ member.physical_address_line_1 }}{% if member.physical_address_line_2 %}, {{ member.physical_address_line_2 }}{% endif %}
-                        {% if member.physical_address_city %}, {{ member.physical_address_city }}{% endif %}
-                        {% if member.physical_address_postal_code %} {{ member.physical_address_postal_code }}{% endif %}
-                    </div>
+                    <div class="info-value">{{ member_address }}</div>
                 </td>
             </tr>
         </table>
@@ -247,22 +508,12 @@
             </tr>
             <tr>
                 <td>
-                    <div class="info-label">Date of Birth</div>
-                    <div class="info-value">{{ member.spouse_date_of_birth|date:"F j, Y"|default:"—" }}</div>
+                    <div class="info-label">Date of Birth &amp; Gender</div>
+                    <div class="info-value">{{ member.spouse_date_of_birth|date:"d F Y"|default:"—" }}{% if member.spouse_gender %} &middot; {{ member.spouse_gender }}{% endif %}</div>
                 </td>
                 <td>
-                    <div class="info-label">Gender</div>
-                    <div class="info-value">{{ member.spouse_gender|default:"—" }}</div>
-                </td>
-            </tr>
-            <tr>
-                <td>
-                    <div class="info-label">Cover Amount</div>
-                    <div class="info-value">R {{ pricing.spouse_cover|floatformat:2 }}</div>
-                </td>
-                <td>
-                    <div class="info-label">Monthly Cost</div>
-                    <div class="info-value">{% if pricing.spouse_extra_premium > 0 %}+R {{ pricing.spouse_extra_premium|floatformat:2 }}{% else %}Included (R0.00){% endif %}</div>
+                    <div class="info-label">Cover &amp; Monthly Cost</div>
+                    <div class="info-value">R {{ pricing.spouse_cover|floatformat:2 }} ({% if pricing.spouse_extra_premium > 0 %}+R {{ pricing.spouse_extra_premium|floatformat:2 }}/mo{% else %}Included{% endif %})</div>
                 </td>
             </tr>
         </table>
@@ -271,16 +522,16 @@
 
     {% if children %}
     <div class="section">
-        <div class="section-title">Children</div>
-        <table>
+        <div class="section-title">Covered Children</div>
+        <table class="data-table">
             <thead>
                 <tr>
                     <th>Name</th>
                     <th>ID Number</th>
                     <th>Date of Birth</th>
                     <th>Gender</th>
-                    <th>Cover Amount</th>
-                    <th>Monthly Cost</th>
+                    <th class="num">Cover Amount</th>
+                    <th class="num">Monthly Cost</th>
                 </tr>
             </thead>
             <tbody>
@@ -288,10 +539,10 @@
                 <tr>
                     <td>{{ child.first_name }} {{ child.last_name }}</td>
                     <td>{{ child.id_number|default:"—" }}</td>
-                    <td>{{ child.date_of_birth|date:"F j, Y" }}</td>
-                    <td>{{ child.gender }}</td>
-                    <td>R {{ child.cover_amount|floatformat:2 }}</td>
-                    <td>{% if child.premium_amount > 0 %}+R {{ child.premium_amount|floatformat:2 }}{% else %}Included (R0.00){% endif %}</td>
+                    <td>{{ child.date_of_birth|date:"d M Y"|default:"—" }}</td>
+                    <td>{{ child.gender|default:"—" }}</td>
+                    <td class="num">R {{ child.cover_amount|floatformat:2 }}</td>
+                    <td class="num">{% if child.premium_amount > 0 %}+R {{ child.premium_amount|floatformat:2 }}{% else %}Included{% endif %}</td>
                 </tr>
                 {% endfor %}
             </tbody>
@@ -301,16 +552,16 @@
 
     {% if extended_family %}
     <div class="section">
-        <div class="section-title">Extended Family</div>
-        <table>
+        <div class="section-title">Extended Family Members</div>
+        <table class="data-table">
             <thead>
                 <tr>
                     <th>Name</th>
                     <th>ID Number</th>
                     <th>Date of Birth</th>
                     <th>Gender</th>
-                    <th>Cover Amount</th>
-                    <th>Extra Premium</th>
+                    <th class="num">Cover Amount</th>
+                    <th class="num">Extra Premium</th>
                 </tr>
             </thead>
             <tbody>
@@ -318,10 +569,10 @@
                 <tr>
                     <td>{{ dep.first_name }} {{ dep.last_name }}</td>
                     <td>{{ dep.id_number|default:"—" }}</td>
-                    <td>{{ dep.date_of_birth|date:"F j, Y" }}</td>
-                    <td>{{ dep.gender }}</td>
-                    <td>R {{ dep.cover_amount|floatformat:2 }}</td>
-                    <td>{% if dep.premium_amount > 0 %}+R {{ dep.premium_amount|floatformat:2 }}{% else %}Included (R0.00){% endif %}</td>
+                    <td>{{ dep.date_of_birth|date:"d M Y"|default:"—" }}</td>
+                    <td>{{ dep.gender|default:"—" }}</td>
+                    <td class="num">R {{ dep.cover_amount|floatformat:2 }}</td>
+                    <td class="num">{% if dep.premium_amount > 0 %}+R {{ dep.premium_amount|floatformat:2 }}{% else %}Included{% endif %}</td>
                 </tr>
                 {% endfor %}
             </tbody>
@@ -331,14 +582,14 @@
 
     {% if beneficiaries %}
     <div class="section">
-        <div class="section-title">Beneficiaries</div>
-        <table>
+        <div class="section-title">Nominated Beneficiaries</div>
+        <table class="data-table">
             <thead>
                 <tr>
                     <th>Name</th>
                     <th>ID Number</th>
                     <th>Relationship</th>
-                    <th>Share %</th>
+                    <th class="num">Share %</th>
                 </tr>
             </thead>
             <tbody>
@@ -346,8 +597,8 @@
                 <tr>
                     <td>{{ beneficiary.first_name }} {{ beneficiary.last_name }}</td>
                     <td>{{ beneficiary.id_number|default:"—" }}</td>
-                    <td>{{ beneficiary.relationship_to_main_member }}</td>
-                    <td>{{ beneficiary.share }}%</td>
+                    <td>{{ beneficiary.relationship_to_main_member|capfirst }}</td>
+                    <td class="num">{{ beneficiary.share }}%</td>
                 </tr>
                 {% endfor %}
             </tbody>
@@ -355,56 +606,58 @@
     </div>
     {% endif %}
 
+    <!-- Coverage & Premium Summary -->
     <div class="section">
         <div class="section-title">Coverage &amp; Premium Summary</div>
-        <table>
+        <table class="data-table">
             <thead>
                 <tr>
-                    <th>Member / Category</th>
-                    <th>Cover Amount</th>
-                    <th>Monthly Premium</th>
+                    <th>Covered Life / Category</th>
+                    <th class="num">Cover Amount</th>
+                    <th class="num">Monthly Premium</th>
                 </tr>
             </thead>
             <tbody>
                 <tr>
                     <td>{{ member.full_name }} (Main Member Base Plan)</td>
-                    <td>R {{ pricing.main_cover|floatformat:2 }}</td>
-                    <td>R {{ pricing.base_premium|floatformat:2 }}</td>
+                    <td class="num">R {{ pricing.main_cover|floatformat:2 }}</td>
+                    <td class="num">R {{ pricing.base_premium|floatformat:2 }}</td>
                 </tr>
                 {% if spouse_present %}
                 <tr>
                     <td>{{ member.spouse_first_name }} {{ member.spouse_last_name }} (Spouse)</td>
-                    <td>R {{ pricing.spouse_cover|floatformat:2 }}</td>
-                    <td>{% if pricing.spouse_extra_premium > 0 %}+R {{ pricing.spouse_extra_premium|floatformat:2 }}{% else %}Included (R0.00){% endif %}</td>
+                    <td class="num">R {{ pricing.spouse_cover|floatformat:2 }}</td>
+                    <td class="num">{% if pricing.spouse_extra_premium > 0 %}+R {{ pricing.spouse_extra_premium|floatformat:2 }}{% else %}Included (R0.00){% endif %}</td>
                 </tr>
                 {% endif %}
                 {% for child in children %}
                 <tr>
                     <td>{{ child.first_name }} {{ child.last_name }} (Child)</td>
-                    <td>R {{ child.cover_amount|floatformat:2 }}</td>
-                    <td>{% if child.premium_amount > 0 %}+R {{ child.premium_amount|floatformat:2 }}{% else %}Included (R0.00){% endif %}</td>
+                    <td class="num">R {{ child.cover_amount|floatformat:2 }}</td>
+                    <td class="num">{% if child.premium_amount > 0 %}+R {{ child.premium_amount|floatformat:2 }}{% else %}Included (R0.00){% endif %}</td>
                 </tr>
                 {% endfor %}
                 {% for dep in extended_family %}
                 <tr>
                     <td>{{ dep.first_name }} {{ dep.last_name }} (Extended Family)</td>
-                    <td>R {{ dep.cover_amount|floatformat:2 }}</td>
-                    <td>{% if dep.premium_amount > 0 %}+R {{ dep.premium_amount|floatformat:2 }}{% else %}Included (R0.00){% endif %}</td>
+                    <td class="num">R {{ dep.cover_amount|floatformat:2 }}</td>
+                    <td class="num">{% if dep.premium_amount > 0 %}+R {{ dep.premium_amount|floatformat:2 }}{% else %}Included (R0.00){% endif %}</td>
                 </tr>
                 {% endfor %}
                 <tr class="total-row">
-                    <td>Total</td>
-                    <td>R {{ pricing.total_cover|floatformat:2 }}</td>
-                    <td>R {{ pricing.total_premium|floatformat:2 }}</td>
+                    <td>Total Monthly Policy Schedule</td>
+                    <td class="num">R {{ pricing.total_cover|floatformat:2 }}</td>
+                    <td class="num">R {{ pricing.total_premium|floatformat:2 }}</td>
                 </tr>
             </tbody>
         </table>
     </div>
 
+    <!-- Payment Information -->
     <div class="section">
-        <div class="section-title">Payment Information</div>
+        <div class="section-title">Payment &amp; Billing Instructions</div>
         <div class="payment-box">
-            <div class="payment-title">Payment Method: {{ policy.get_payment_method_display }}</div>
+            <div class="payment-header">Payment Method: {{ policy.get_payment_method_display }}</div>
             <table class="info-table">
                 <tr>
                     <td>
@@ -413,32 +666,49 @@
                     </td>
                     <td>
                         <div class="info-label">Due Date</div>
-                        <div class="info-value">1st of each month</div>
+                        <div class="info-value">1st of each month (from {{ inception_date|date:"d F Y" }})</div>
                     </td>
                 </tr>
+                {% if policy.payment_method == 'EFT' %}
+                <tr>
+                    <td>
+                        <div class="info-label">EFT Payment Reference</div>
+                        <div class="info-value">{{ policy.membership_number|default:policy.policy_number }}</div>
+                    </td>
+                    <td>
+                        <div class="info-label">Scheme Banking Details</div>
+                        <div class="info-value">
+                            {% if scheme_bank_details %}
+                                {{ scheme_bank_details.bank_name }} &middot; Acc {{ scheme_bank_details.account_no }} ({{ scheme_bank_details.account_type }}) &middot; Branch {{ scheme_bank_details.branch_code }}
+                            {% else %}
+                                Contact {{ scheme.name|default:"scheme office" }} for EFT account details
+                            {% endif %}
+                        </div>
+                    </td>
+                </tr>
+                {% endif %}
             </table>
 
             {% if policy.payment_method == 'EASYPAY' %}
-            <div class="payment-title">Easypay Payment Details</div>
-            <table class="info-table">
+            <table class="info-table" style="margin-top: 6px;">
                 <tr>
                     <td colspan="2">
-                        <div class="info-label">Easypay Number</div>
-                        <div class="info-value">{{ policy.easypay_number }}</div>
+                        <div class="info-label">EasyPay Reference Number</div>
+                        <div class="info-value">{{ policy.easypay_number|default:"Pending generation" }}</div>
                     </td>
                 </tr>
-                {% if policy.barcode or policy.qr_code %}
+                {% if barcode_uri or qr_code_uri %}
                 <tr>
                     <td style="text-align: center;">
-                        {% if policy.barcode %}
+                        {% if barcode_uri %}
                         <div class="info-label">Barcode</div>
-                        <img src="{{ policy.barcode.url }}" alt="Easypay Barcode" class="code-image">
+                        <img src="{{ barcode_uri }}" alt="EasyPay Barcode" class="code-image">
                         {% endif %}
                     </td>
                     <td style="text-align: center;">
-                        {% if policy.qr_code %}
+                        {% if qr_code_uri %}
                         <div class="info-label">QR Code</div>
-                        <img src="{{ policy.qr_code.url }}" alt="Easypay QR Code" class="code-image">
+                        <img src="{{ qr_code_uri }}" alt="EasyPay QR Code" class="code-image">
                         {% endif %}
                     </td>
                 </tr>
@@ -447,31 +717,24 @@
             {% endif %}
 
             {% if policy.payment_method == 'DEBIT_ORDER' %}
-            <div class="payment-title">Debit Order Details</div>
-            <table class="info-table">
+            <table class="info-table" style="margin-top: 6px;">
                 <tr>
                     <td>
-                        <div class="info-label">Bank</div>
-                        <div class="info-value">{% if policy.bank %}{{ policy.bank.name }}{% else %}—{% endif %}</div>
+                        <div class="info-label">Bank &amp; Branch Code</div>
+                        <div class="info-value">{% if policy.bank %}{{ policy.bank.name }}{% else %}—{% endif %} ({{ policy.branch_code|default:"—" }})</div>
                     </td>
-                    <td>
-                        <div class="info-label">Branch Code</div>
-                        <div class="info-value">{{ policy.branch_code|default:"—" }}</div>
-                    </td>
-                </tr>
-                <tr>
                     <td>
                         <div class="info-label">Account Holder</div>
                         <div class="info-value">{{ policy.account_holder_name|default:"—" }}</div>
                     </td>
+                </tr>
+                <tr>
                     <td>
                         <div class="info-label">Account Number</div>
                         <div class="info-value">{{ policy.account_number|default:"—" }}</div>
                     </td>
-                </tr>
-                <tr>
-                    <td colspan="2">
-                        <div class="info-label">Debit Day</div>
+                    <td>
+                        <div class="info-label">Debit Instruction Day</div>
                         <div class="info-value">{{ policy.debit_instruction_day|default:"—" }}</div>
                     </td>
                 </tr>
@@ -480,73 +743,60 @@
         </div>
     </div>
 
+    <!-- Terms, Conditions & Declaration -->
     <div class="page-break"></div>
 
     <div class="section">
-        <div class="section-title">Terms and Conditions</div>
+        <div class="section-title">Terms &amp; Conditions</div>
         <div class="terms">
-            <h3>1. DEFINITIONS</h3>
-            <p>In this Policy, unless the context indicates a contrary intention, the following words and expressions bear the meanings assigned to them and cognate expressions bear corresponding meanings:</p>
-            
-            <p><strong>1.1. "Accident"</strong> means an unforeseen event, which could not reasonably have been expected to occur and was not planned, and which results in bodily injury caused by accidental, violent, external and visible means requiring immediate medical treatment by a qualified medical practitioner;</p>
-            
-            <p><strong>1.2. "Administrator"</strong> means the company appointed by the Insurer to administer the Policy;</p>
-            
-            <p><strong>1.3. "Beneficiary"</strong> means the person nominated by the Policyholder to receive the Policy Benefits in the event of the death of the Insured Life;</p>
-            
-            <p><strong>1.4. "Child"</strong> means the biological child, a stepchild, or legally adopted child of the Policyholder and/or Spouse, who is:</p>
-            <p>1.4.1. unmarried, and</p>
-            <p>1.4.2. under the age of 21 years, or</p>
-            <p>1.4.3. under the age of 25 years and a full-time student at a registered educational institution, or</p>
-            <p>1.4.4. mentally or physically disabled and totally dependent on the Policyholder, irrespective of age.</p>
-            
-            <p><strong>1.5. "Commencement Date"</strong> means the date on which the Policy commences, as specified in the Policy Schedule;</p>
-            
-            <p><strong>1.6. "Extended Family Member"</strong> means the parent, parent-in-law, grandparent, brother, sister, uncle, aunt, nephew or niece of the Policyholder or Spouse, who is financially dependent on the Policyholder;</p>
-            
-            <h3>2. WAITING PERIODS</h3>
-            <p>2.1. A waiting period of 6 (six) months applies to all natural causes of death from the Commencement Date or the date of addition of an Insured Life.</p>
-            <p>2.2. No waiting period applies to accidental death.</p>
-            <p>2.3. If the Policy lapses and is reinstated, the waiting period will start again from the date of reinstatement.</p>
-            
-            <h3>3. EXCLUSIONS</h3>
-            <p>The Insurer shall not be liable to pay any benefit under this Policy if the death of the Insured Life is directly or indirectly caused by or attributable to:</p>
-            <p>3.1. Suicide or attempted suicide within the first 24 (twenty-four) months from the Commencement Date;</p>
-            <p>3.2. The abuse of alcohol, drugs or narcotics;</p>
-            <p>3.3. Active participation in war, invasion, acts of foreign enemies, hostilities, warlike operations (whether war be declared or not), civil war, insurrection, rebellion revolution, civil commotion or uprisings, military power;</p>
-            <p>3.4. The use of nuclear, biological or chemical weapons, or any radioactive contamination;</p>
-            <p>3.5. Participation in criminal activity;</p>
-            <p>3.6. Participation in hazardous activities such as mountain climbing, bungee jumping, or speed racing;</p>
-            <p>3.7. Any pre-existing condition that the Insured Life was aware of within the 12 (twelve) months prior to the Commencement Date and that resulted in death within the first 24 (twenty-four) months of the Commencement Date.</p>
-            
-            <h3>4. PREMIUM PAYMENTS</h3>
-            <p>4.1. The premium is due monthly in advance on the agreed debit date.</p>
-            <p>4.2. If the premium is not paid on the due date, a grace period of 30 (thirty) days will be allowed for payment. If the premium is still not paid after the grace period, the Policy will lapse.</p>
-            <p>4.3. The Insurer reserves the right to increase the premium by giving 30 (thirty) days written notice to the Policyholder.</p>
-            
-            <h3>5. CLAIMS PROCEDURE</h3>
-            <p>5.1. The Insurer must be notified of a claim within 6 (six) months of the death of the Insured Life.</p>
-            <p>5.2. The following documents must be submitted to the Insurer when making a claim:</p>
-            <p>5.2.1. Completed claim form;</p>
-            <p>5.2.2. Certified copy of the death certificate;</p>
-            <p>5.2.3. Certified copy of the Insured Life's identity document;</p>
-            <p>5.2.4. Certified copy of the Beneficiary's identity document;</p>
-            <p>5.2.5. Proof of bank details of the Beneficiary;</p>
-            <p>5.2.6. Medical report or death report (BI-1663) if the cause of death is not reflected on the death certificate.</p>
-            
-            <h3>6. GENERAL</h3>
-            <p>6.1. This Policy is issued on the basis that the statements and information made and provided by the Policyholder are true and complete.</p>
-            <p>6.2. The Policyholder has 30 (thirty) days from the Commencement Date to cancel the Policy in writing and receive a full refund of premiums paid, provided no claim has been submitted.</p>
-            <p>6.3. The Insurer is not bound by any representations or undertakings made by any person other than those contained in this Policy.</p>
-            <p>6.4. The Policyholder must inform the Insurer of any changes to the information provided at application stage.</p>
+            <h3>1. Definitions</h3>
+            <p>In this Policy, unless the context indicates a contrary intention, the following words and expressions bear the meanings assigned to them:</p>
+            <p><strong>1.1. "Accident"</strong> means a sudden, unforeseen external event causing bodily injury requiring immediate medical treatment by a registered medical practitioner.</p>
+            <p><strong>1.2. "Administrator"</strong> means the entity appointed by the Scheme / Insurer to administer this Policy.</p>
+            <p><strong>1.3. "Beneficiary"</strong> means the person nominated by the Main Member to receive Policy Benefits on the death of an Insured Life.</p>
+            <p><strong>1.4. "Child"</strong> means the biological, step-, or legally adopted child of the Main Member and/or Spouse who is unmarried and under age 21 (or under age 25 if a full-time student, or permanently dependent due to disability).</p>
+            <p><strong>1.5. "Inception Date"</strong> means the 1st day of the month following the Application / Issue Date, on which Policy cover commences as shown in the Policy Schedule.</p>
+            <p><strong>1.6. "Extended Family Member"</strong> means an eligible parent, parent-in-law, grandparent, sibling, uncle, aunt, nephew, or niece nominated and accepted on the Policy Schedule.</p>
+
+            <h3>2. Waiting Periods &amp; Inception</h3>
+            <p><strong>2.1.</strong> All policies applied for between the 1st and last day of a calendar month incept on the <strong>1st of the following month</strong>. A <strong>{{ waiting_months }}-month</strong> waiting period applies to death from natural causes from the Inception Date or from the date an additional Insured Life is added.</p>
+            <p><strong>2.2.</strong> No waiting period applies to accidental death once the first monthly premium has been received and the policy has incepted.</p>
+            <p><strong>2.3.</strong> If this Policy lapses and is subsequently reinstated, a new waiting period applies from the date of reinstatement.</p>
+
+            <h3>3. Exclusions</h3>
+            <p>No benefit is payable if death is directly or indirectly caused by: (a) suicide or self-inflicted injury within 24 months of Inception Date; (b) abuse of alcohol, drugs, or narcotics; (c) active participation in war, civil commotion, or criminal acts; (d) nuclear or chemical contamination; or (e) undisclosed pre-existing conditions arising within 12 months prior to inception resulting in death within 24 months.</p>
+
+            <h3>4. Premium Payments</h3>
+            <p><strong>4.1.</strong> Monthly premiums are payable in advance on the 1st of each month (or elected debit day). A 30-day grace period applies for late payments; non-payment beyond {{ lapse_months }} month(s) causes the Policy to lapse.</p>
+            <p><strong>4.2.</strong> The Administrator / Insurer reserves the right to review premiums by giving 30 days' written notice to the Main Member.</p>
+
+            <h3>5. Claims Procedure</h3>
+            <p><strong>5.1.</strong> Claims must be submitted within 6 months of death accompanied by: completed claim form, certified death certificate, certified IDs of the deceased and Beneficiary, Beneficiary bank confirmation, and medical/BI-1663 report where applicable.</p>
+
+            <h3>6. General</h3>
+            <p><strong>6.1.</strong> This Policy is issued on the accuracy of information furnished by the Main Member. The Main Member has a 30-day cooling-off period from Inception Date to cancel in writing if no claim has been submitted, and must notify the Scheme office promptly of any changes to insured lives or contact details.</p>
         </div>
     </div>
 
-    <div class="section">
-        <div class="section-title">Declaration</div>
-        <p>This policy document is a legal contract between the policyholder and the insurer. The policyholder confirms that they have read and understood the terms and conditions of this policy and agrees to be bound by them.</p>
-        <p>Issued by Legacy Guard on behalf of {{ policy.scheme.name }}.</p>
-        <p>Date of Issue: {{ policy.created_at|date:"F j, Y" }}</p>
+    <div class="declaration-box">
+        <div class="declaration-title">Declaration &amp; Official Issue Stamp</div>
+        <p class="declaration-text">
+            This Policy Certificate is a binding contract between the <strong>Main Member</strong> ({{ member.full_name }}) and {{ scheme.name|default:"the Scheme" }}{% if plan and plan.underwriter %}, underwritten by {{ plan.underwriter }}{% endif %}. By accepting this certificate, the Main Member confirms that all details recorded in this schedule are true and correct and agrees to the terms and conditions above.
+        </p>
+        <table class="stamp-table">
+            <tr>
+                <td>
+                    <strong>Issued On:</strong> {{ issue_date|date:"d F Y" }}<br>
+                    <strong>Inception Date:</strong> {{ inception_date|date:"d F Y" }}<br>
+                    <strong>Issued By:</strong> Legacy Guard Administration on behalf of {{ scheme.name|default:company_name }}
+                </td>
+                <td style="text-align: right;">
+                    <div class="sig-line" style="margin-left: auto;">
+                        Authorized Scheme Administrator{% if scheme and scheme.fsp_number %} &middot; FSP {{ scheme.fsp_number }}{% endif %}
+                    </div>
+                </td>
+            </tr>
+        </table>
     </div>
 </body>
 </html>

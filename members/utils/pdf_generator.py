@@ -1,9 +1,12 @@
 import logging
 from io import BytesIO
+from pathlib import Path
 
+from dateutil.relativedelta import relativedelta
 from django.conf import settings
 from django.core.files.base import ContentFile
 from django.template.loader import get_template
+from django.utils import timezone
 
 from members.services_policy_pricing import recalculate_policy_pricing
 
@@ -20,12 +23,63 @@ def _get_weasyprint():
     return HTML, CSS
 
 
+def _resolve_file_uri(file_field):
+    """Safely convert an existing Django FileField/ImageField to a file:// URI for WeasyPrint."""
+    if not file_field:
+        return None
+    try:
+        name = getattr(file_field, 'name', '')
+        if not name:
+            return None
+        file_path = Path(file_field.path)
+        if file_path.is_file() and file_path.stat().st_size > 0:
+            return file_path.as_uri()
+    except (ValueError, NotImplementedError, OSError):
+        return None
+    return None
+
+
+def _compute_certificate_dates(policy):
+    """Return consistent issue, 1st-of-following-month inception, and cover-effective dates."""
+    plan = getattr(policy, 'plan', None)
+    waiting_months = int(getattr(plan, 'waiting_period', 6) or 0) if plan else 6
+    lapse_months = int(getattr(plan, 'lapse_period', 2) or 2) if plan else 2
+
+    created_date = policy.created_at.date() if getattr(policy, 'created_at', None) else timezone.localdate()
+    issue_date = policy.start_date or created_date
+    expected_inception = issue_date.replace(day=1) + relativedelta(months=1)
+    inception_date = policy.inception_date or expected_inception
+    cover_date = policy.cover_date or (inception_date + relativedelta(months=waiting_months))
+
+    return {
+        'issue_date': issue_date,
+        'inception_date': inception_date,
+        'cover_date': cover_date,
+        'waiting_months': waiting_months,
+        'lapse_months': lapse_months,
+    }
+
+
+def _build_initials(name, default='LC'):
+    words = [w for w in (name or '').strip().split() if w]
+    if not words:
+        return default
+    if len(words) == 1:
+        return words[0][:2].upper()
+    return (words[0][0] + words[1][0]).upper()
+
+
 def _fallback_pdf_bytes(policy, pricing):
     """Build a valid fallback PDF when WeasyPrint native libraries are unavailable."""
+    dates = _compute_certificate_dates(policy)
     lines = [
-        f'Policy Certificate: {policy.policy_number}',
-        f'Policyholder: {policy.member.full_name}',
+        f'Policy Certificate: {policy.membership_number or policy.policy_number}',
+        f'Main Member: {policy.member.full_name}',
+        f'Scheme: {policy.scheme.name if policy.scheme else "N/A"}',
         f'Plan: {policy.plan.name if policy.plan else "N/A"}',
+        f'Issue Date: {dates["issue_date"].strftime("%d %B %Y")}',
+        f'Inception Date: {dates["inception_date"].strftime("%d %B %Y")}',
+        f'Cover Effective Date: {dates["cover_date"].strftime("%d %B %Y")}',
         f'Base Retail Premium: R {pricing["base_premium"]:.2f}',
         f'Extended / Additional Premium: R {pricing["dependents_extra_premium"]:.2f}',
         f'Total Monthly Premium: R {pricing["total_premium"]:.2f}',
@@ -66,15 +120,72 @@ def _fallback_pdf_bytes(policy, pricing):
 def generate_policy_document(policy):
     """Generate a PDF policy document for a Policy instance and return ContentFile."""
     member = policy.member
+    scheme = getattr(policy, 'scheme', None)
+    plan = getattr(policy, 'plan', None)
     children = policy.dependents.filter(relationship='Child').order_by('first_name', 'last_name')
     extended_family = policy.dependents.filter(relationship='Extended Family').order_by('first_name', 'last_name')
     beneficiaries = policy.beneficiaries.all().order_by('id')
     spouse_present = bool((member.spouse_first_name or '').strip())
     pricing = recalculate_policy_pricing(policy, save=False)
+    dates = _compute_certificate_dates(policy)
+
+    scheme_logo_uri = None
+    if scheme:
+        scheme_logo_uri = _resolve_file_uri(getattr(scheme, 'logo', None))
+        if not scheme_logo_uri and getattr(scheme, 'branch_id', None):
+            scheme_logo_uri = _resolve_file_uri(getattr(scheme.branch, 'logo', None))
+
+    underwriter_obj = None
+    underwriter_logo_uri = None
+    underwriter_fsp = ''
+    uw_name = getattr(plan, 'underwriter', '') if plan else ''
+    if uw_name:
+        try:
+            from settings_app.models import Underwriter
+            underwriter_obj = Underwriter.objects.filter(name__iexact=uw_name.strip()).first()
+            if underwriter_obj:
+                underwriter_logo_uri = _resolve_file_uri(getattr(underwriter_obj, 'logo', None))
+                underwriter_fsp = underwriter_obj.fsp_number or ''
+        except Exception:
+            pass
+
+    member_addr_parts = [
+        p for p in (
+            getattr(member, 'physical_address_line_1', ''),
+            getattr(member, 'physical_address_line_2', ''),
+            getattr(member, 'physical_address_city', ''),
+            getattr(member, 'physical_address_postal_code', ''),
+            getattr(member, 'country_of_residence', ''),
+        )
+        if (p or '').strip()
+    ]
+    member_address = ', '.join(member_addr_parts) if member_addr_parts else '—'
+
+    scheme_addr_parts = [
+        p for p in (
+            getattr(scheme, 'address', '') if scheme else '',
+            getattr(scheme, 'city', '') if scheme else '',
+            getattr(scheme, 'province', '') if scheme else '',
+            getattr(scheme, 'postal_code', '') if scheme else '',
+        )
+        if (p or '').strip()
+    ]
+    scheme_address = ', '.join(scheme_addr_parts)
+
+    scheme_bank_details = None
+    if scheme and (getattr(scheme, 'account_no', '') or '').strip():
+        scheme_bank_details = {
+            'bank_name': scheme.bank.name if getattr(scheme, 'bank_id', None) else 'Nominated Scheme Account',
+            'branch_code': scheme.branch_code or (scheme.bank.branch_code if getattr(scheme, 'bank_id', None) else '—'),
+            'account_no': scheme.account_no,
+            'account_type': scheme.account_type or 'Account',
+        }
 
     context = {
         'policy': policy,
         'member': member,
+        'scheme': scheme,
+        'plan': plan,
         'spouse_present': spouse_present,
         'children': children,
         'extended_family': extended_family,
@@ -82,6 +193,22 @@ def generate_policy_document(policy):
         'pricing': pricing,
         'total_cover': pricing['total_cover'],
         'total_premium': pricing['total_premium'],
+        'issue_date': dates['issue_date'],
+        'inception_date': dates['inception_date'],
+        'cover_date': dates['cover_date'],
+        'waiting_months': dates['waiting_months'],
+        'lapse_months': dates['lapse_months'],
+        'scheme_logo_uri': scheme_logo_uri,
+        'scheme_initials': _build_initials(scheme.name if scheme else getattr(settings, 'BRAND_NAME', 'Legacy Core')),
+        'scheme_address': scheme_address,
+        'scheme_bank_details': scheme_bank_details,
+        'underwriter_obj': underwriter_obj,
+        'underwriter_logo_uri': underwriter_logo_uri,
+        'underwriter_fsp': underwriter_fsp,
+        'member_address': member_address,
+        'barcode_uri': _resolve_file_uri(getattr(policy, 'barcode', None)),
+        'qr_code_uri': _resolve_file_uri(getattr(policy, 'qr_code', None)),
+        'company_name': getattr(settings, 'COMPANY_NAME', 'Legacy Guard'),
         'MEDIA_URL': settings.MEDIA_URL,
     }
 
@@ -95,7 +222,7 @@ def generate_policy_document(policy):
         font_config, font_css = get_weasyprint_font_config_and_css()
 
         stylesheets = [
-            CSS(string='@page { size: A4; margin: 2cm; }', font_config=font_config),
+            CSS(string='@page { size: A4; margin: 1.4cm 1.5cm 1.6cm 1.5cm; }', font_config=font_config),
             CSS(string=font_css, font_config=font_config),
         ]
         pdf_file = BytesIO()

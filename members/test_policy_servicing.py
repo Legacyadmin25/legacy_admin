@@ -806,3 +806,71 @@ class Stage2PolicyServicingAndEnrollmentTests(TestCase):
             self.assertEqual(resp.status_code, 200)
             self.assertTrue(mock_write.called)
             self.assertTrue(mock_write.call_args.kwargs.get('full_fonts'))
+
+    # ── 14. Executive Policy Certificate Content & 1st-of-Next-Month Inception
+    def test_executive_certificate_uses_main_member_scheme_branding_and_next_month_inception(self):
+        from unittest.mock import MagicMock
+        from members.utils.pdf_generator import _compute_certificate_dates, generate_policy_document
+
+        # Policy applied on the 1st of a month still incepts on the 1st of the NEXT month
+        may1_policy = Policy.objects.create(
+            member=self.member,
+            scheme=self.scheme_a,
+            plan=self.plan_a,
+            policy_number='SFS00888',
+            membership_number='SFS00888',
+            status='waiting',
+            start_date=date(2026, 5, 1),
+            payment_method='EFT',
+            cover_amount=Decimal('30000.00'),
+            premium_amount=Decimal('195.00'),
+        )
+        dates = _compute_certificate_dates(may1_policy)
+        self.assertEqual(dates['issue_date'], date(2026, 5, 1))
+        self.assertEqual(dates['inception_date'], date(2026, 6, 1))
+        self.assertEqual(dates['cover_date'], date(2026, 12, 1))
+
+        # convert_application_to_policy also strictly sets inception to 1st of next month
+        link = EnrollmentLink.objects.create(scheme=self.scheme_a, branch=self.branch_a, created_by=self.superuser)
+        app_may1 = PublicApplication.objects.create(
+            enrollment_link=link,
+            scheme=self.scheme_a,
+            plan=self.plan_a,
+            first_name='Nolwazi',
+            last_name='Zulu',
+            email='nolwazi@example.com',
+            phone_number='0831112233',
+            id_number='9404040009081',
+            date_of_birth=date(1994, 4, 4),
+            gender='Female',
+            marital_status='Single',
+            payment_method='EFT',
+            status='approved',
+            submitted_at=timezone.make_aware(timezone.datetime(2026, 5, 1, 9, 0)),
+        )
+        ok, converted = convert_application_to_policy(app_may1, reviewed_by=self.superuser)
+        self.assertTrue(ok, msg=str(converted))
+        self.assertEqual(converted.start_date, date(2026, 5, 1))
+        self.assertEqual(converted.inception_date, date(2026, 6, 1))
+
+        # Rendered PDF HTML says "Main Member" (never "Policyholder"), shows scheme FSP + monogram + EFT bank info
+        captured_html = {}
+        fake_html = MagicMock()
+        def _capture_html(*args, **kwargs):
+            captured_html['html'] = kwargs.get('string', '')
+            return fake_html
+        fake_html.write_pdf.side_effect = lambda buf, **kw: buf.write(b'%PDF-1.4\n/FontFile2\n%%EOF')
+
+        with patch('members.utils.pdf_generator._get_weasyprint', return_value=(_capture_html, MagicMock())):
+            generate_policy_document(may1_policy)
+
+        rendered = captured_html.get('html', '')
+        self.assertIn('Main Member Information', rendered)
+        self.assertNotIn('Policyholder', rendered)
+        self.assertIn('Shepstone Funeral Scheme', rendered)
+        self.assertIn('FSP No: FSP-SFS', rendered)
+        self.assertIn('Issue / Application Date', rendered)
+        self.assertIn('01 May 2026', rendered)
+        self.assertIn('01 June 2026', rendered)
+        self.assertIn('01 December 2026', rendered)
+        self.assertIn('620001111', rendered)
