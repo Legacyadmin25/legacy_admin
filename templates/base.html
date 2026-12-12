@@ -162,7 +162,7 @@
       </div>
 
       <nav class="flex-1 overflow-y-auto p-4 space-y-2">
-      <ul class="space-y-2" x-data="{ open: {} }">
+      <ul class="space-y-2" x-data="sidebarMenu()">
 
         <!-- Role Dashboard Home -->
         {% if is_agent and not is_admin and not is_branch_owner and not is_scheme_manager %}
@@ -182,7 +182,7 @@
         <!-- Members Menu -->
         {% if can_manage_policies %}
         <li>
-          <a href="#" class="flex items-center rounded-xl px-3 py-3 text-sm font-medium text-slate-200 transition hover:bg-brand-secondary/20 hover:text-white" @click.prevent="open['members'] = !open['members']" aria-label="Toggle Members Menu">
+          <a href="#" class="flex items-center rounded-xl px-3 py-3 text-sm font-medium text-slate-200 transition hover:bg-brand-secondary/20 hover:text-white" @click.prevent="toggle('members')" aria-label="Toggle Members Menu">
             <i class="fa-solid fa-users mr-2"></i> Members
             <i class="fa-solid fa-chevron-down ml-auto text-xs" :class="{'transform rotate-180': open['members']}"></i>
           </a>
@@ -216,7 +216,7 @@
         <!-- Payments -->
         {% if can_manage_payments %}
         <li>
-          <a href="#" class="flex items-center rounded-xl px-3 py-3 text-sm font-medium text-slate-200 transition hover:bg-brand-secondary/20 hover:text-white" @click.prevent="open['payments'] = !open['payments']" aria-label="Toggle Payments Menu">
+          <a href="#" class="flex items-center rounded-xl px-3 py-3 text-sm font-medium text-slate-200 transition hover:bg-brand-secondary/20 hover:text-white" @click.prevent="toggle('payments')" aria-label="Toggle Payments Menu">
             <i class="fa-solid fa-money-bill mr-2"></i> Payments
             <i class="fa-solid fa-chevron-down ml-auto text-xs" :class="{'transform rotate-180': open['payments']}"></i>
           </a>
@@ -257,7 +257,7 @@
         <!-- Claims -->
         {% if can_manage_claims %}
         <li>
-          <a href="#" class="flex items-center rounded-xl px-3 py-3 text-sm font-medium text-slate-200 transition hover:bg-brand-secondary/20 hover:text-white" @click.prevent="open['claims'] = !open['claims']" aria-label="Toggle Claims Menu">
+          <a href="#" class="flex items-center rounded-xl px-3 py-3 text-sm font-medium text-slate-200 transition hover:bg-brand-secondary/20 hover:text-white" @click.prevent="toggle('claims')" aria-label="Toggle Claims Menu">
             <i class="fa-solid fa-exclamation-triangle mr-2"></i> Claims
             <i class="fa-solid fa-chevron-down ml-auto text-xs" :class="{'transform rotate-180': open['claims']}"></i>
           </a>
@@ -293,7 +293,7 @@
         <!-- Imports -->
         {% if can_use_ai_branch_import %}
         <li>
-          <a href="#" class="flex items-center rounded-xl px-3 py-3 text-sm font-medium text-slate-200 transition hover:bg-brand-secondary/20 hover:text-white" @click.prevent="open['imports'] = !open['imports']" aria-label="Toggle Imports Menu">
+          <a href="#" class="flex items-center rounded-xl px-3 py-3 text-sm font-medium text-slate-200 transition hover:bg-brand-secondary/20 hover:text-white" @click.prevent="toggle('imports')" aria-label="Toggle Imports Menu">
             <i class="fa-solid fa-cloud-upload-alt mr-2"></i> Imports
             <i class="fa-solid fa-chevron-down ml-auto text-xs" :class="{'transform rotate-180': open['imports']}"></i>
           </a>
@@ -345,7 +345,7 @@
         <!-- Settings -->
         {% if can_manage_settings or can_manage_schemes or can_manage_agents or can_manage_branches or can_manage_retail_pricing or can_view_plan_catalog %}
         <li>
-          <a href="#" class="flex items-center rounded-xl px-3 py-3 text-sm font-medium text-slate-200 transition hover:bg-brand-secondary/20 hover:text-white" @click.prevent="open['settings'] = !open['settings']" aria-label="Toggle Settings Menu">
+          <a href="#" class="flex items-center rounded-xl px-3 py-3 text-sm font-medium text-slate-200 transition hover:bg-brand-secondary/20 hover:text-white" @click.prevent="toggle('settings')" aria-label="Toggle Settings Menu">
             <i class="fa-solid fa-cog mr-2"></i> Settings
             <i class="fa-solid fa-chevron-down ml-auto text-xs" :class="{'transform rotate-180': open['settings']}"></i>
           </a>
@@ -480,6 +480,74 @@
     function sidebar() {
       return {
         open: window.innerWidth >= 768
+      };
+    }
+
+    function sidebarMenu() {
+      const storageKey = 'legacycore_sidebar_open';
+      return {
+        open: {},
+        init() {
+          let saved = {};
+          try {
+            const raw = sessionStorage.getItem(storageKey);
+            if (raw) {
+              const parsed = JSON.parse(raw);
+              if (parsed && typeof parsed === 'object') saved = parsed;
+            }
+          } catch (e) {}
+
+          const path = window.location.pathname || '/';
+          if (path.startsWith('/members/') || path.startsWith('/admin/applications/')) {
+            saved.members = true;
+          } else if (path.startsWith('/payments/')) {
+            saved.payments = true;
+          } else if (path.startsWith('/claims/')) {
+            saved.claims = true;
+          } else if (path.startsWith('/import_data/') || path.startsWith('/import-data/')) {
+            saved.imports = true;
+          } else if (
+            path.startsWith('/settings/') ||
+            path.startsWith('/schemes/') ||
+            path.startsWith('/branches/') ||
+            path.startsWith('/supplements/') ||
+            path.startsWith('/sms-templates/') ||
+            path.startsWith('/scheme-onboarding/')
+          ) {
+            saved.settings = true;
+          }
+
+          this.open = saved;
+          try {
+            sessionStorage.setItem(storageKey, JSON.stringify(this.open));
+          } catch (e) {}
+
+          this.$nextTick(() => {
+            this.$el.querySelectorAll('a[href]').forEach((link) => {
+              const href = link.getAttribute('href') || '';
+              if (!href || href === '#' || href.startsWith('http')) return;
+              try {
+                const linkPath = new URL(link.href, window.location.origin).pathname;
+                if (linkPath === path) {
+                  link.classList.add(
+                    'bg-brand-secondary/30',
+                    'text-white',
+                    'font-semibold',
+                    'ring-1',
+                    'ring-inset',
+                    'ring-brand-secondary/50'
+                  );
+                }
+              } catch (e) {}
+            });
+          });
+        },
+        toggle(key) {
+          this.open[key] = !this.open[key];
+          try {
+            sessionStorage.setItem(storageKey, JSON.stringify(this.open));
+          } catch (e) {}
+        }
       };
     }
   </script>

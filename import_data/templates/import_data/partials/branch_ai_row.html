@@ -5,20 +5,20 @@
   <td class="px-2 py-2 whitespace-nowrap text-gray-600">{{ row.sheet_name }} #{{ row.row_number }}</td>
   <td class="px-2 py-2">{{ row.scheme_name|default:'-' }}</td>
   <td class="px-2 py-2">
-    <input type="text" name="policy_number" form="row-form-{{ row.pk }}" value="{{ row.policy_number }}" class="!bg-white !text-gray-900 !border-gray-300 !py-1 !px-2 !text-xs !rounded min-w-[95px]">
+    <input type="text" name="policy_number" form="row-form-{{ row.pk }}" value="{{ row.policy_number }}" class="!py-1 !px-2 !text-xs !rounded min-w-[95px]">
   </td>
   <td class="px-2 py-2 whitespace-nowrap">{{ row.relationship_type }}</td>
   <td class="px-2 py-2">
-    <input type="text" name="first_name" form="row-form-{{ row.pk }}" value="{{ row.first_name }}" class="!bg-white !text-gray-900 !border-gray-300 !py-1 !px-2 !text-xs !rounded min-w-[100px]">
+    <input type="text" name="first_name" form="row-form-{{ row.pk }}" value="{{ row.first_name }}" class="!py-1 !px-2 !text-xs !rounded min-w-[100px]">
   </td>
   <td class="px-2 py-2">
-    <input type="text" name="last_name" form="row-form-{{ row.pk }}" value="{{ row.last_name }}" class="!bg-white !text-gray-900 !border-gray-300 !py-1 !px-2 !text-xs !rounded min-w-[100px]">
+    <input type="text" name="last_name" form="row-form-{{ row.pk }}" value="{{ row.last_name }}" class="!py-1 !px-2 !text-xs !rounded min-w-[100px]">
   </td>
   <td class="px-2 py-2">
-    <input type="text" name="id_number" form="row-form-{{ row.pk }}" value="{{ row.id_number }}" class="!bg-white !text-gray-900 !border-gray-300 !py-1 !px-2 !text-xs !rounded min-w-[115px]">
+    <input type="text" name="id_number" form="row-form-{{ row.pk }}" value="{{ row.id_number }}" class="!py-1 !px-2 !text-xs !rounded min-w-[115px]">
   </td>
   <td class="px-2 py-2">
-    <select name="matched_plan" form="row-form-{{ row.pk }}" class="!bg-white !text-gray-900 !border-gray-300 !py-1 !px-2 !text-xs !rounded min-w-[140px]">
+    <select name="matched_plan" form="row-form-{{ row.pk }}" class="!py-1 !px-2 !text-xs !rounded min-w-[140px]">
       <option value="">{{ row.plan_name|default:'-- Unmatched --' }}</option>
       {% for p in branch_plans %}
         <option value="{{ p.pk }}" {% if row.matched_plan_id == p.pk %}selected{% endif %}>{{ p.name }}</option>

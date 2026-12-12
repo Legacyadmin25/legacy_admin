@@ -81,7 +81,7 @@
             <span class="block text-xs font-normal text-gray-400">({{ req.requested_margin_pct }}%)</span>
           </td>
           <td class="px-3 py-3 text-xs text-gray-700 max-w-xs">
-            <div class="font-medium text-gray-900">{{ req.requested_by.get_full_name|default:req.requested_by.username|default:'System' }}</div>
+            <div class="font-medium text-gray-900">{% if req.requested_by %}{{ req.requested_by.get_full_name|default:req.requested_by.username }}{% else %}System{% endif %}</div>
             <div class="text-gray-400">{{ req.created_at|date:"Y-m-d H:i" }}</div>
             {% if req.reason %}
               <p class="mt-1 text-gray-600 italic">"{{ req.reason }}"</p>
@@ -107,7 +107,7 @@
             {% if req.status == 'pending' %}
               <form method="post" action="{% url 'schemes:review_retail_markup_request' req.pk %}" class="space-y-2 min-w-[200px]">
                 {% csrf_token %}
-                <input type="text" name="review_notes" placeholder="Optional note..." class="!mt-0 !bg-white !text-gray-900 !border-gray-300 !py-1.5 !px-2.5 !text-xs !rounded-lg">
+                <input type="text" name="review_notes" placeholder="Optional note..." class="!mt-0 !py-1.5 !px-2.5 !text-xs !rounded-lg">
                 <div class="flex justify-end gap-1.5">
                   <button type="submit" name="action" value="approve" class="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700">
                     Approve

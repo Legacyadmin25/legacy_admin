@@ -258,7 +258,7 @@
     <div class="w-full max-w-md rounded-2xl border border-gray-200 bg-white p-6 text-gray-900 shadow-2xl" @click.away="markupModalOpen = false">
       <div class="flex items-start justify-between border-b border-gray-100 pb-3">
         <div>
-          <h3 class="!mb-0 text-base font-bold !text-gray-900">Request Retail Price Change</h3>
+          <h3 class="!mb-0 text-base font-bold">Request Retail Price Change</h3>
           <p class="mt-0.5 text-xs text-gray-500" x-text="planName"></p>
         </div>
         <button type="button" @click="markupModalOpen = false" class="text-gray-400 hover:text-gray-600">
@@ -279,16 +279,16 @@
         </div>
 
         <div>
-          <label class="!text-gray-700">New Retail Selling Price (R)</label>
-          <input type="number" step="0.01" :min="wholesaleRate.toFixed(2)" name="requested_retail_rate" x-model="requestedRetail" required class="!bg-white !text-gray-900 !border-gray-300">
+          <label>New Retail Selling Price (R)</label>
+          <input type="number" step="0.01" :min="wholesaleRate.toFixed(2)" name="requested_retail_rate" x-model="requestedRetail" required>
           <p class="mt-1 text-xs" :class="parseFloat(projectedMarkup) < 0 ? 'text-rose-600 font-semibold' : 'text-emerald-700'">
             Projected Scheme Markup: <strong>R<span x-text="projectedMarkup"></span></strong> (<span x-text="projectedMarginPct"></span>%)
           </p>
         </div>
 
         <div>
-          <label class="!text-gray-700">Reason for Adjustment</label>
-          <textarea name="reason" rows="2" placeholder="e.g. Aligning parlour selling price with local market" class="!bg-white !text-gray-900 !border-gray-300 text-sm"></textarea>
+          <label>Reason for Adjustment</label>
+          <textarea name="reason" rows="2" placeholder="e.g. Aligning parlour selling price with local market" class="text-sm"></textarea>
         </div>
 
         <div class="flex justify-end gap-2 pt-2">

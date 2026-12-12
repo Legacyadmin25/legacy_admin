@@ -99,7 +99,7 @@
                         {{ import.created_at|date:"Y-m-d H:i" }}
                     </td>
                     <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                        {{ import.imported_by.get_full_name|default:import.imported_by.username }}
+                        {% if import.imported_by %}{{ import.imported_by.get_full_name|default:import.imported_by.username }}{% else %}System{% endif %}
                     </td>
                     <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
                         <span class="text-green-600">{{ import.successful_records }}</span> / 
