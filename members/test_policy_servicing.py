@@ -975,3 +975,106 @@ class Stage2PolicyServicingAndEnrollmentTests(TestCase):
             Payment.objects.filter(policy=self.policy, payment_method='EASYPAY', status='COMPLETED').count(),
             1,
         )
+
+    # ── 16. Universal Find Policy Lookup (Encrypted IDs, Names, Phones, Linked Lives, Suggestions & Export)
+    def test_find_policy_all_lookup_ways_including_encrypted_ids_and_suggestions(self):
+        from utils.easypay import ensure_valid_easypay_number, format_easypay_display
+
+        self.member.passport_number = 'ZA99887766'
+        self.member.whatsapp_number = '+27712223344'
+        self.member.spouse_first_name = 'Nomvula'
+        self.member.spouse_last_name = 'Dlamini'
+        self.member.spouse_id_number = '9202020008084'
+        self.member.save()
+
+        agent = Agent.objects.create(
+            full_name='Edwin',
+            surname='Surendorff',
+            scheme=self.scheme_a,
+        )
+        self.policy.underwritten_by = agent
+        self.policy.save(update_fields=['underwritten_by'])
+        ep = ensure_valid_easypay_number(self.policy, save=True)
+
+        Dependent.objects.create(
+            policy=self.policy,
+            relationship='Child',
+            first_name='Thabo',
+            last_name='Dlamini',
+            id_number='1503035001082',
+            gender='Male',
+            date_of_birth=date(2015, 3, 3),
+        )
+        Beneficiary.objects.create(
+            policy=self.policy,
+            relationship_to_main_member='Spouse',
+            first_name='Gugu',
+            last_name='Ndlovu',
+            id_number='8805050004089',
+            share=100,
+        )
+
+        self.client.force_login(self.superuser)
+        find_url = reverse('members:find_policy')
+
+        # A. Search queries that should list SFS00001 cleanly (including encrypted IDs & phones)
+        queries_expected_reason = [
+            ('9001015009087', 'Main Member ID'),
+            ('900101 5009 087', 'Main Member ID'),
+            ('900101', 'Main Member ID'),
+            ('ZA99887766', 'Main Member Passport'),
+            ('Sipho Dlamini', 'Main Member'),
+            ('+27821234567', 'Phone / WhatsApp'),
+            ('0712223344', 'Phone / WhatsApp'),
+            ('1990-01-01', 'Profile Match'),
+            ('Nomvula Dlamini', 'Spouse'),
+            ('9202020008084', 'Spouse ID'),
+            ('Thabo Dlamini', 'Dependent (Thabo Dlamini)'),
+            ('1503035001082', 'Dependent ID (Thabo Dlamini)'),
+            ('Gugu Ndlovu', 'Beneficiary (Gugu Ndlovu)'),
+            ('8805050004089', 'Beneficiary ID (Gugu Ndlovu)'),
+            ('Edwin Surendorff', 'Referring Agent'),
+            ('Clientele', 'Plan / Underwriter'),
+        ]
+        for query_val, expected_reason in queries_expected_reason:
+            resp = self.client.get(find_url, {'q': query_val})
+            self.assertEqual(resp.status_code, 200, msg=f"Failed HTTP 200 for query={query_val!r}")
+            self.assertContains(resp, 'SFS00001', msg_prefix=f"Expected SFS00001 for query={query_val!r}")
+            self.assertContains(
+                resp,
+                f"Matched: {expected_reason}",
+                msg_prefix=f"Expected match reason badge for query={query_val!r}",
+            )
+
+        # B. Exact EasyPay (formatted with spaces) and UW Policy Number jump directly to Policy Detail
+        for direct_q in (format_easypay_display(ep), ep, 'CL-2026-99881', 'SFS00001'):
+            resp_direct = self.client.get(find_url, {'q': direct_q})
+            self.assertEqual(resp_direct.status_code, 302, msg=f"Expected direct redirect for {direct_q!r}")
+            self.assertIn(reverse('members:policy_detail', args=[self.policy.pk]), resp_direct['Location'])
+
+        # C. Live autocomplete suggestions API supports encrypted ID numbers & is tenant-scoped
+        sugg_url = reverse('members:search_suggestions')
+        resp_sugg = self.client.get(sugg_url, {'q': '9001015009087'})
+        self.assertEqual(resp_sugg.status_code, 200)
+        sugg_data = resp_sugg.json()
+        self.assertEqual(len(sugg_data['suggestions']), 1)
+        self.assertEqual(sugg_data['suggestions'][0]['text'], 'Sipho Dlamini')
+        self.assertIn('Main Member ID', sugg_data['suggestions'][0]['extra'])
+
+        # Cross-tenant isolation: Cape branch owner gets 0 results & 0 suggestions for KZN member ID
+        self.client.force_login(self.other_branch_owner)
+        resp_cross = self.client.get(find_url, {'q': '9001015009087'})
+        self.assertEqual(resp_cross.status_code, 200)
+        self.assertNotContains(resp_cross, 'SFS00001')
+
+        resp_cross_sugg = self.client.get(sugg_url, {'q': '9001015009087'})
+        self.assertEqual(resp_cross_sugg.status_code, 200)
+        self.assertEqual(resp_cross_sugg.json()['suggestions'], [])
+
+        # D. CSV export respects universal search (including encrypted ID number)
+        self.client.force_login(self.superuser)
+        resp_csv = self.client.get(reverse('members:export_search_results'), {'q': '9001015009087', 'format': 'csv'})
+        self.assertEqual(resp_csv.status_code, 200)
+        csv_text = resp_csv.content.decode('utf-8')
+        self.assertIn('SFS00001', csv_text)
+        self.assertIn('9001015009087', csv_text)

@@ -1,10 +1,8 @@
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import EmptyPage, PageNotAnInteger, Paginator
-from django.db.models import Q
 from django.shortcuts import redirect, render
 from django.urls import reverse
 
-from branches.models import Branch
 from config.permissions import (
     filter_by_user_scope,
     get_primary_group,
@@ -13,7 +11,11 @@ from config.permissions import (
     user_has_role,
 )
 from members.models import Policy
-from schemes.models import Scheme
+from members.services_policy_search import (
+    annotate_match_reasons,
+    find_exact_policy_redirect,
+    search_policies,
+)
 from settings_app.models import Agent
 
 
@@ -27,6 +29,7 @@ def find_policy(request):
     branch_id = (request.GET.get('branch') or '').strip()
     scheme_id = (request.GET.get('scheme') or '').strip()
     agent_id = (request.GET.get('agent') or '').strip()
+    underwriter = (request.GET.get('underwriter') or '').strip()
     date_from = (request.GET.get('date_from') or '').strip()
     date_to = (request.GET.get('date_to') or '').strip()
     cover_min = (request.GET.get('cover_min') or '').strip()
@@ -40,34 +43,20 @@ def find_policy(request):
         user,
         Policy,
     )
+    total_in_scope = base_qs.count()
 
-    # Exact policy / membership / underwriter policy number auto-redirect (within user's scope!)
-    if q and len(q) >= 4:
-        exact_policy = base_qs.filter(
-            Q(policy_number__iexact=q)
-            | Q(membership_number__iexact=q)
-            | Q(uw_membership_number__iexact=q)
-            | Q(underwriter_policy_number__iexact=q)
-            | Q(easypay_number__iexact=q)
-        ).first()
+    # Exact policy / membership / underwriter policy / EasyPay number auto-redirect (within scope)
+    if q and not any([status, branch_id, scheme_id, agent_id, underwriter, date_from, date_to, cover_min, cover_max, payment_method]):
+        exact_policy = find_exact_policy_redirect(base_qs, q)
         if exact_policy:
             return redirect(reverse('members:policy_detail', kwargs={'policy_id': exact_policy.id}))
 
     policies = base_qs
+    encrypted_reasons = {}
 
-    # Text search across member details + all policy identifiers (incl. Underwriter Policy Number)
+    # Multi-field universal search (including encrypted ID / passport numbers)
     if q:
-        policies = policies.filter(
-            Q(member__first_name__icontains=q)
-            | Q(member__last_name__icontains=q)
-            | Q(member__phone_number__icontains=q)
-            | Q(member__email__icontains=q)
-            | Q(policy_number__icontains=q)
-            | Q(membership_number__icontains=q)
-            | Q(uw_membership_number__icontains=q)
-            | Q(underwriter_policy_number__icontains=q)
-            | Q(easypay_number__icontains=q)
-        )
+        policies, encrypted_reasons = search_policies(base_qs, q, include_reasons=True)
 
     # Status filter using real Policy.status choices
     valid_statuses = {code for code, _ in Policy.STATUS_CHOICES}
@@ -85,6 +74,9 @@ def find_policy(request):
 
     if agent_id.isdigit():
         policies = policies.filter(underwritten_by_id=int(agent_id))
+
+    if underwriter:
+        policies = policies.filter(plan__underwriter__iexact=underwriter)
 
     if date_from:
         try:
@@ -118,16 +110,29 @@ def find_policy(request):
     except EmptyPage:
         paginated_policies = paginator.page(paginator.num_pages)
 
-    agents = Agent.objects.filter(scheme__in=accessible_schemes).order_by('full_name')
+    if q:
+        annotate_match_reasons(paginated_policies.object_list, q, encrypted_reasons)
+
+    agents = Agent.objects.filter(scheme__in=accessible_schemes).order_by('full_name', 'surname')
+    underwriters = sorted({
+        u.strip()
+        for u in base_qs.exclude(plan__underwriter__isnull=True).exclude(plan__underwriter='').values_list('plan__underwriter', flat=True)
+        if u and u.strip()
+    })
     can_use_ai_search = user.is_superuser or user_has_role(
         user, 'Administrator', 'Branch Owner', 'Scheme Manager', 'Internal Admin'
     )
+    has_active_filters = any([
+        q, status, branch_id, scheme_id, agent_id, underwriter,
+        date_from, date_to, cover_min, cover_max, payment_method,
+    ])
 
     context = {
         'policies': paginated_policies,
         'branches': accessible_branches,
         'schemes': accessible_schemes,
         'agents': agents,
+        'underwriters': underwriters,
         'status_choices': Policy.STATUS_CHOICES,
         'payment_methods': Policy.PAYMENT_METHODS,
         'q': q,
@@ -135,6 +140,7 @@ def find_policy(request):
         'selected_branch': branch_id,
         'selected_scheme': scheme_id,
         'selected_agent': agent_id,
+        'selected_underwriter': underwriter,
         'date_from': date_from,
         'date_to': date_to,
         'cover_min': cover_min,
@@ -144,6 +150,8 @@ def find_policy(request):
         'user_role': get_primary_group(user),
         'can_use_ai_search': can_use_ai_search,
         'total_results': paginator.count,
+        'total_in_scope': total_in_scope,
+        'has_active_filters': has_active_filters,
         'is_paginated': paginator.num_pages > 1,
         'page_obj': paginated_policies,
     }
