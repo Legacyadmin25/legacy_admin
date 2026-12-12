@@ -1,3 +1,4 @@
+from decimal import Decimal
 from django.conf import settings
 from django.db import models
 from django.utils import timezone
@@ -448,6 +449,25 @@ class Dependent(models.Model):
     last_name = models.CharField(max_length=255, verbose_name=_('Last Name'))
     gender = models.CharField(max_length=6, choices=GENDER_CHOICES, verbose_name=_('Gender'))
     date_of_birth = models.DateField(verbose_name=_('Date of Birth'))
+    cover_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    premium_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+
+    @property
+    def full_name(self):
+        return f"{self.first_name} {self.last_name}".strip()
+
+    @property
+    def age(self):
+        if not self.date_of_birth:
+            return None
+        today = timezone.now().date()
+        return today.year - self.date_of_birth.year - (
+            (today.month, today.day) < (self.date_of_birth.month, self.date_of_birth.day)
+        )
+
+    @property
+    def is_included_free(self):
+        return Decimal(self.premium_amount or 0) == Decimal('0')
 
     def __str__(self):
         return f"{self.first_name} {self.last_name} ({self.relationship})"

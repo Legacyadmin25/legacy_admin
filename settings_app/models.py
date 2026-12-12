@@ -113,7 +113,8 @@ class Agent(models.Model):
         return f"{self.full_name} ({self.scheme.name if self.scheme else 'No Scheme'})"
 
     def generate_diy_token(self):
-        signer = signing.TimestampSigner()
+        import secrets
+        signer = signing.TimestampSigner(salt=secrets.token_hex(4))
         token = signer.sign(self.pk)
         self.diy_token = token
         self.diy_token_created = timezone.now()
@@ -130,11 +131,14 @@ class Agent(models.Model):
             return "#"
         return reverse('members:diy_signup_start', args=[self.diy_token])
 
-    def get_full_diy_link(self):
+    def get_full_diy_link(self, request=None):
         if not self.diy_token:
             return None
-        domain = getattr(settings, "SITE_URL", "https://yourdomain.com")
-        return domain + self.get_diy_url()
+        diy_path = self.get_diy_url()
+        if request:
+            return request.build_absolute_uri(diy_path)
+        domain = getattr(settings, "SITE_URL", "https://legacyadmin.co.za").rstrip('/')
+        return f"{domain}{diy_path}"
 
     def get_short_diy_link(self, request=None):
         if not self.pk:
@@ -142,7 +146,7 @@ class Agent(models.Model):
         short_path = reverse('members:diy_short', args=[self.pk])
         if request:
             return request.build_absolute_uri(short_path)
-        domain = getattr(settings, "SITE_URL", "https://yourdomain.com").rstrip('/')
+        domain = getattr(settings, "SITE_URL", "https://legacyadmin.co.za").rstrip('/')
         return f"{domain}{short_path}"
 
     def save(self, *args, **kwargs):

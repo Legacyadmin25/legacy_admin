@@ -108,15 +108,17 @@ def can_manage_agents(user):
 def can_manage_agent_signup_links(user, agent=None):
     if user.is_superuser or user_has_role(user, "Administrator"):
         return True
+    if user_has_role(user, "Branch Owner"):
+        if agent is None:
+            return True
+        return bool(user.branch_id) and bool(agent.scheme_id) and agent.scheme.branch_id == user.branch_id
+    if user_has_role(user, "Scheme Manager"):
+        if agent is None:
+            return True
+        return bool(agent.scheme_id) and user.assigned_schemes.filter(id=agent.scheme_id).exists()
     if user_has_role(user, "Agent"):
         linked_agent = get_linked_agent(user)
         return bool(linked_agent) and (agent is None or linked_agent == agent)
-    if agent is None:
-        return user_has_role(user, "Branch Owner", "Scheme Manager")
-    if user_has_role(user, "Branch Owner"):
-        return bool(user.branch_id) and bool(agent.scheme_id) and agent.scheme.branch_id == user.branch_id
-    if user_has_role(user, "Scheme Manager"):
-        return user.assigned_schemes.filter(id=agent.scheme_id).exists()
     return False
 
 

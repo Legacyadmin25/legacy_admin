@@ -1,0 +1,707 @@
+import datetime
+import json
+from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from branches.models import Bank, Branch
+from members.models import Beneficiary, Dependent, Member, OtpVerification, Policy
+from members.models_public_enrollment import EnrollmentLink
+from schemes.models import Plan, Scheme
+from settings_app.models import Agent, PlanMemberTier
+
+
+def make_sa_id(birth_date, male=True):
+    """Build a valid 13-digit Luhn South African ID number for a given birth date."""
+    yy = f'{birth_date.year % 100:02d}'
+    mm = f'{birth_date.month:02d}'
+    dd = f'{birth_date.day:02d}'
+    ssss = '5100' if male else '1100'
+    first12 = f'{yy}{mm}{dd}{ssss}08'
+    digits = [int(d) for d in first12]
+    total = 0
+    for idx, d in enumerate(reversed(digits), start=1):
+        if idx % 2 == 1:
+            dbl = d * 2
+            total += dbl if dbl < 10 else dbl - 9
+        else:
+            total += d
+    check = (10 - (total % 10)) % 10
+    return f'{first12}{check}'
+
+
+@override_settings(ALLOWED_HOSTS=['*'], EMAIL_BACKEND='django.core.mail.backends.locmem.EmailBackend')
+class PolicyCreationWizardTests(TestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.superuser = User.objects.create_superuser('wizard_admin', 'admin@example.com', 'AdminPass123!')
+
+        self.bank = Bank.objects.create(name='Capitec Bank', branch_code='470010')
+        self.branch = Branch.objects.create(name='Main Branch', bank=self.bank, code='MB01')
+        self.scheme = Scheme.objects.create(
+            name='Legacy Parlour',
+            branch=self.branch,
+            bank=self.bank,
+            branch_code='470010',
+            account_no='1234567890',
+            active=True,
+        )
+        self.agent = Agent.objects.create(
+            scheme=self.scheme,
+            full_name='Thabo',
+            surname='Nkosi',
+            contact_number='0821234567',
+            email='agent@example.com',
+            address1='1 Main Road',
+            address2='Suite 2',
+            address3='Johannesburg',
+            code='AG001',
+        )
+
+        # Single-member plan (auto-skips Step 3)
+        self.single_plan = Plan.objects.create(
+            name='Single Starter',
+            scheme=self.scheme,
+            policy_type='cash',
+            premium=Decimal('120.00'),
+            main_premium=Decimal('0.00'),  # verify Plan.premium retail rate takes priority
+            main_cover=Decimal('15000.00'),
+            main_age_from=18,
+            main_age_to=64,
+            spouses_allowed=0,
+            children_allowed=0,
+            extended_allowed=0,
+            waiting_period=6,
+            is_active=True,
+            is_master_template=False,
+        )
+
+        # Family + Extended chargeable plan (RMA style)
+        self.family_plan = Plan.objects.create(
+            name='RMA Family + Extended',
+            scheme=self.scheme,
+            policy_type='cash',
+            premium=Decimal('200.00'),
+            main_premium=Decimal('0.00'),
+            main_cover=Decimal('20000.00'),
+            main_age_from=18,
+            main_age_to=64,
+            spouses_allowed=1,
+            children_allowed=4,
+            extended_allowed=4,
+            waiting_period=6,
+            is_active=True,
+            is_master_template=False,
+        )
+
+        # Plan tiers from Plan Creator (PlanMemberTier)
+        PlanMemberTier.objects.create(
+            plan=self.family_plan,
+            user_type='Spouse',
+            age_from=18,
+            age_to=64,
+            cover=Decimal('20000.00'),
+            premium=Decimal('0.00'),
+            underwriter_cover=Decimal('20000.00'),
+            underwriter_premium=Decimal('0.00'),
+        )
+        PlanMemberTier.objects.create(
+            plan=self.family_plan,
+            user_type='Child',
+            age_from=0,
+            age_to=21,
+            cover=Decimal('5000.00'),
+            premium=Decimal('0.00'),
+            underwriter_cover=Decimal('5000.00'),
+            underwriter_premium=Decimal('0.00'),
+        )
+        PlanMemberTier.objects.create(
+            plan=self.family_plan,
+            user_type='Extended',
+            age_from=18,
+            age_to=64,
+            cover=Decimal('10000.00'),
+            premium=Decimal('65.00'),
+            underwriter_cover=Decimal('10000.00'),
+            underwriter_premium=Decimal('50.00'),
+        )
+        PlanMemberTier.objects.create(
+            plan=self.family_plan,
+            user_type='Extended',
+            age_from=65,
+            age_to=84,
+            cover=Decimal('10000.00'),
+            premium=Decimal('110.00'),
+            underwriter_cover=Decimal('10000.00'),
+            underwriter_premium=Decimal('90.00'),
+        )
+
+        # Master template & senior plan (must be hidden for age 35)
+        self.master_plan = Plan.objects.create(
+            name='Central Master Hidden',
+            scheme=self.scheme,
+            policy_type='cash',
+            premium=Decimal('99.00'),
+            main_premium=Decimal('99.00'),
+            main_cover=Decimal('10000.00'),
+            main_age_from=18,
+            main_age_to=64,
+            is_active=True,
+            is_master_template=True,
+        )
+        self.senior_plan = Plan.objects.create(
+            name='Senior Only 65-75',
+            scheme=self.scheme,
+            policy_type='cash',
+            premium=Decimal('350.00'),
+            main_premium=Decimal('350.00'),
+            main_cover=Decimal('15000.00'),
+            main_age_from=65,
+            main_age_to=75,
+            is_active=True,
+            is_master_template=False,
+        )
+
+    def _create_member_step1(self, age_years=35):
+        today = timezone.now().date()
+        dob = today.replace(year=today.year - age_years, month=3, day=15)
+        sa_id = make_sa_id(dob, male=True)
+        resp = self.client.post(
+            reverse('members:step1_personal'),
+            data={
+                'title': 'Mr',
+                'first_name': 'Sipho',
+                'last_name': 'Dlamini',
+                'id_number': sa_id,
+                'gender': 'Male',
+                'date_of_birth': dob.isoformat(),
+                'phone_number': '0829998888',
+                'email': 'sipho@example.com',
+                'marital_status': 'Married',
+                'physical_address_line_1': '12 Nelson Mandela Ave',
+                'physical_address_city': 'Johannesburg',
+                'physical_address_postal_code': '2001',
+            },
+            follow=False,
+        )
+        self.assertEqual(resp.status_code, 302)
+        return Policy.objects.latest('id')
+
+    def test_enrollment_link_and_agent_short_link_feed_into_step1(self):
+        # 1. Public EnrollmentLink (/apply/<token>/)
+        link = EnrollmentLink.objects.create(
+            scheme=self.scheme,
+            branch=self.branch,
+            agent=self.agent,
+            is_active=True,
+        )
+        start_url = reverse('public_enrollment:start', args=[link.token])
+        res = self.client.post(start_url)
+        self.assertRedirects(res, reverse('members:step1_personal'))
+        self.assertEqual(self.client.session['enrollment_scheme_id'], self.scheme.pk)
+        self.assertEqual(self.client.session['enrollment_agent_id'], self.agent.pk)
+
+        policy = self._create_member_step1(age_years=35)
+        self.assertEqual(policy.scheme_id, self.scheme.pk)
+        self.assertEqual(policy.underwritten_by_id, self.agent.pk)
+
+        # 2. Agent short link (/members/s/<agent_id>/) -> /members/signup/<token>/ -> Step 1
+        anon_client = self.client_class()
+        short_res = anon_client.get(reverse('members:diy_short', args=[self.agent.pk]))
+        self.assertEqual(short_res.status_code, 302)
+        signup_res = anon_client.get(short_res['Location'])
+        self.assertRedirects(signup_res, reverse('members:step1_personal'))
+        self.assertEqual(anon_client.session['enrollment_agent_id'], self.agent.pk)
+        self.assertEqual(anon_client.session['enrollment_scheme_id'], self.scheme.pk)
+
+        # 3. Invalid token renders 404 without TemplateDoesNotExist
+        bad_res = anon_client.get(reverse('members:diy_signup_start', args=['invalid-token-123']))
+        self.assertEqual(bad_res.status_code, 404)
+
+    def test_step2_age_filtering_master_exclusion_and_retail_rate(self):
+        self.client.force_login(self.superuser)
+        policy = self._create_member_step1(age_years=35)
+
+        res = self.client.get(reverse('members:step2_policy_details', args=[policy.pk]))
+        self.assertEqual(res.status_code, 200)
+        plan_ids = [p['id'] for p in res.context['plans_data']]
+        self.assertIn(self.single_plan.pk, plan_ids)
+        self.assertIn(self.family_plan.pk, plan_ids)
+        self.assertNotIn(self.master_plan.pk, plan_ids)
+        self.assertNotIn(self.senior_plan.pk, plan_ids)
+
+        family_item = next(p for p in res.context['plans_data'] if p['id'] == self.family_plan.pk)
+        self.assertEqual(family_item['premium'], 200.00)
+
+        # Selecting single plan (spouses_allowed=0) auto-skips Step 3 directly to Step 4
+        post_res = self.client.post(
+            reverse('members:step2_policy_details', args=[policy.pk]),
+            data={
+                'plan': self.single_plan.pk,
+                'start_date': timezone.now().date().isoformat(),
+            },
+        )
+        self.assertRedirects(post_res, reverse('members:step4_children_info', args=[policy.pk]))
+        policy.refresh_from_db()
+        self.assertEqual(policy.premium_amount, Decimal('120.00'))
+
+        # Direct GET on Step 3 when spouses_allowed=0 also redirects to Step 4
+        skip_get = self.client.get(reverse('members:step3_spouse_info', args=[policy.pk]))
+        self.assertRedirects(skip_get, reverse('members:step4_children_info', args=[policy.pk]))
+
+    def test_step4_extended_pricing_tiers_and_combined_spouse_cap(self):
+        self.client.force_login(self.superuser)
+        policy = self._create_member_step1(age_years=35)
+
+        # Select RMA family plan -> Step 3
+        post_step2 = self.client.post(
+            reverse('members:step2_policy_details', args=[policy.pk]),
+            data={'plan': self.family_plan.pk, 'start_date': timezone.now().date().isoformat()},
+        )
+        self.assertRedirects(post_step2, reverse('members:step3_spouse_info', args=[policy.pk]))
+
+        # Skip spouse -> Step 4
+        skip_res = self.client.post(
+            reverse('members:step3_spouse_info', args=[policy.pk]),
+            data={'skip_spouse': '1'},
+        )
+        self.assertRedirects(skip_res, reverse('members:step4_children_info', args=[policy.pk]))
+
+        today = timezone.now().date()
+        # Add free child (age 10 -> R0.00 extra)
+        child_dob = today.replace(year=today.year - 10, month=4, day=10)
+        res_child = self.client.post(
+            reverse('members:step4_children_info', args=[policy.pk]),
+            data={
+                'add_child': '1',
+                'first_name': 'Lindiwe',
+                'last_name': 'Dlamini',
+                'gender': 'Female',
+                'date_of_birth': child_dob.isoformat(),
+            },
+            follow=True,
+        )
+        self.assertEqual(res_child.status_code, 200)
+        child = Dependent.objects.get(policy=policy, relationship='Child')
+        self.assertEqual(child.premium_amount, Decimal('0.00'))
+        self.assertEqual(child.cover_amount, Decimal('5000.00'))
+        policy.refresh_from_db()
+        self.assertEqual(policy.premium_amount, Decimal('200.00'))
+
+        # Add Extended Adult age 40 (+R65.00/mo)
+        ext1_dob = today.replace(year=today.year - 40, month=5, day=20)
+        self.client.post(
+            reverse('members:step4_children_info', args=[policy.pk]),
+            data={
+                'add_extended': '1',
+                'first_name': 'Gogo',
+                'last_name': 'Dlamini',
+                'gender': 'Female',
+                'date_of_birth': ext1_dob.isoformat(),
+            },
+        )
+        policy.refresh_from_db()
+        self.assertEqual(policy.premium_amount, Decimal('265.00'))
+
+        # Add Extended Senior age 70 (+R110.00/mo)
+        ext2_dob = today.replace(year=today.year - 70, month=6, day=12)
+        res_ext2 = self.client.post(
+            reverse('members:step4_children_info', args=[policy.pk]),
+            data={
+                'add_extended': '1',
+                'first_name': 'Mkhulu',
+                'last_name': 'Dlamini',
+                'gender': 'Male',
+                'date_of_birth': ext2_dob.isoformat(),
+            },
+            follow=True,
+        )
+        self.assertContains(res_ext2, '375.00')
+        policy.refresh_from_db()
+        self.assertEqual(policy.premium_amount, Decimal('375.00'))
+
+        # Out-of-age-range extended (age 90 > max 84) is rejected
+        too_old_dob = today.replace(year=today.year - 90, month=1, day=5)
+        self.client.post(
+            reverse('members:step4_children_info', args=[policy.pk]),
+            data={
+                'add_extended': '1',
+                'first_name': 'TooOld',
+                'last_name': 'Relative',
+                'gender': 'Female',
+                'date_of_birth': too_old_dob.isoformat(),
+            },
+        )
+        self.assertEqual(policy.dependents.filter(relationship='Extended Family').count(), 2)
+
+        # Remove second extended -> premium drops back to 265.00
+        ext2 = policy.dependents.get(first_name='Mkhulu')
+        self.client.post(
+            reverse('members:step4_children_info', args=[policy.pk]),
+            data={'remove_dependent': ext2.pk},
+        )
+        policy.refresh_from_db()
+        self.assertEqual(policy.premium_amount, Decimal('265.00'))
+
+    def test_combined_spouse_and_extended_cap(self):
+        self.client.force_login(self.superuser)
+        combined_plan = Plan.objects.create(
+            name='Member + 6 Combined',
+            scheme=self.scheme,
+            policy_type='cash',
+            premium=Decimal('250.00'),
+            main_cover=Decimal('20000.00'),
+            main_age_from=18,
+            main_age_to=64,
+            spouses_allowed=1,
+            children_allowed=0,
+            extended_allowed=6,
+            spouse_counts_as_extended=True,
+            total_extended_and_spouse_allowed=6,
+            is_active=True,
+            is_master_template=False,
+        )
+        policy = self._create_member_step1(age_years=35)
+        self.client.post(
+            reverse('members:step2_policy_details', args=[policy.pk]),
+            data={'plan': combined_plan.pk, 'start_date': timezone.now().date().isoformat()},
+        )
+        spouse_dob = timezone.now().date().replace(year=timezone.now().date().year - 33, month=4, day=12)
+        spouse_id = make_sa_id(spouse_dob, male=False)
+        res = self.client.post(
+            reverse('members:step3_spouse_info', args=[policy.pk]),
+            data={
+                'spouse_first_name': 'Nomsa',
+                'spouse_last_name': 'Dlamini',
+                'spouse_id_number': spouse_id,
+                'spouse_date_of_birth': spouse_dob.isoformat(),
+                'spouse_gender': 'Female',
+            },
+        )
+        self.assertRedirects(res, reverse('members:step4_children_info', args=[policy.pk]))
+
+        step4_get = self.client.get(reverse('members:step4_children_info', args=[policy.pk]))
+        self.assertEqual(step4_get.context['extended_allowed'], 5)
+
+    @patch('members.views_multi_step.send_otp_sms')
+    def test_end_to_end_steps_5_to_9_and_pdf_download(self, mock_send_otp_sms):
+        mock_send_otp_sms.return_value = SimpleNamespace(status='TEST', detail='Mock SMS sent')
+        # Run as an anonymous applicant coming through an Agent referral link!
+        link = EnrollmentLink.objects.create(scheme=self.scheme, branch=self.branch, agent=self.agent)
+        self.client.post(reverse('public_enrollment:start', args=[link.token]))
+
+        policy = self._create_member_step1(age_years=35)
+        self.client.post(
+            reverse('members:step2_policy_details', args=[policy.pk]),
+            data={'plan': self.family_plan.pk, 'start_date': timezone.now().date().isoformat()},
+        )
+        self.client.post(
+            reverse('members:step3_spouse_info', args=[policy.pk]),
+            data={'skip_spouse': '1'},
+        )
+        ext_dob = timezone.now().date().replace(year=timezone.now().date().year - 40, month=2, day=14)
+        self.client.post(
+            reverse('members:step4_children_info', args=[policy.pk]),
+            data={
+                'add_extended': '1',
+                'first_name': 'Bheki',
+                'last_name': 'Dlamini',
+                'gender': 'Male',
+                'date_of_birth': ext_dob.isoformat(),
+            },
+        )
+        self.assertRedirects(
+            self.client.post(reverse('members:step4_children_info', args=[policy.pk]), data={'next_step': '1'}),
+            reverse('members:step5_beneficiaries', args=[policy.pk]),
+        )
+
+        # Step 5: add 60% beneficiary, verify cannot continue until 100%, then add 40%
+        ben1_dob = timezone.now().date().replace(year=timezone.now().date().year - 28, month=7, day=3)
+        ben2_dob = timezone.now().date().replace(year=timezone.now().date().year - 25, month=8, day=9)
+        self.client.post(
+            reverse('members:step5_beneficiaries', args=[policy.pk]),
+            data={
+                'id_number': make_sa_id(ben1_dob, male=False),
+                'first_name': 'Zanele',
+                'last_name': 'Dlamini',
+                'relationship_to_main_member': 'Sister',
+                'share': '60',
+            },
+        )
+        blocked_next = self.client.post(
+            reverse('members:step5_beneficiaries', args=[policy.pk]),
+            data={'next_step': '1'},
+        )
+        self.assertEqual(blocked_next.status_code, 200)  # stays on Step 5 until 100%
+
+        self.client.post(
+            reverse('members:step5_beneficiaries', args=[policy.pk]),
+            data={
+                'id_number': make_sa_id(ben2_dob, male=True),
+                'first_name': 'Kagiso',
+                'last_name': 'Dlamini',
+                'relationship_to_main_member': 'Brother',
+                'share': '40',
+            },
+        )
+        ok_next = self.client.post(
+            reverse('members:step5_beneficiaries', args=[policy.pk]),
+            data={'next_step': '1'},
+        )
+        self.assertRedirects(ok_next, reverse('members:step6_payment_options', args=[policy.pk]))
+
+        # Step 6: EFT requires agreement, then Debit Order succeeds and moves to Step 7
+        bad_eft = self.client.post(
+            reverse('members:step6_payment_options', args=[policy.pk]),
+            data={'payment_method': 'EFT'},
+        )
+        self.assertEqual(bad_eft.status_code, 200)
+
+        step6_ok = self.client.post(
+            reverse('members:step6_payment_options', args=[policy.pk]),
+            data={
+                'payment_method': 'DEBIT_ORDER',
+                'bank': self.bank.pk,
+                'account_holder_name': 'Sipho Dlamini',
+                'account_number': '1002003004',
+                'debit_instruction_day': '15',
+            },
+        )
+        self.assertRedirects(step6_ok, reverse('members:step7_otp_verification', args=[policy.pk]))
+
+        # Step 7: OTP created by GET above -> verify invalid OTP then valid OTP -> Step 8
+        otp_obj = OtpVerification.objects.get(policy=policy)
+
+        step7_bad = self.client.post(
+            reverse('members:step7_otp_verification', args=[policy.pk]),
+            data={'otp_code': '000000', 'agree_tnc': 'on'},
+        )
+        self.assertEqual(step7_bad.status_code, 200)
+
+        # Regenerate fresh code & verify right code
+        plain_otp = otp_obj.generate_new_code()
+        step7_ok = self.client.post(
+            reverse('members:step7_otp_verification', args=[policy.pk]),
+            data={'otp_code': plain_otp, 'agree_tnc': 'on'},
+        )
+        self.assertRedirects(step7_ok, reverse('members:step8_policy_summary', args=[policy.pk]))
+
+        # Step 8: Review Summary renders ZAR & itemized R200 + R65 = R265
+        summary_get = self.client.get(reverse('members:step8_policy_summary', args=[policy.pk]))
+        self.assertEqual(summary_get.status_code, 200)
+        self.assertContains(summary_get, '200.00')
+        self.assertContains(summary_get, '65.00')
+        self.assertContains(summary_get, '265.00')
+
+        step8_post = self.client.post(
+            reverse('members:step8_policy_summary', args=[policy.pk]),
+            data={'confirm_details': 'on'},
+        )
+        self.assertRedirects(step8_post, reverse('members:step9_policy_confirmation', args=[policy.pk]))
+
+        policy.refresh_from_db()
+        self.assertTrue(policy.is_complete)
+        self.assertEqual(policy.premium_amount, Decimal('265.00'))
+        self.assertTrue(bool(policy.document))
+
+        # Step 9 Confirmation renders cleanly
+        step9_get = self.client.get(reverse('members:step9_policy_confirmation', args=[policy.pk]))
+        self.assertEqual(step9_get.status_code, 200)
+        self.assertContains(step9_get, policy.policy_number)
+        self.assertContains(step9_get, '265.00')
+
+        # Anonymous referral-link applicant can download Policy PDF via session authorization
+        pdf_res = self.client.get(reverse('members:download_policy_document', args=[policy.pk]))
+        self.assertEqual(pdf_res.status_code, 200)
+        self.assertEqual(pdf_res['Content-Type'], 'application/pdf')
+        pdf_bytes = b''.join(pdf_res.streaming_content)
+        self.assertTrue(pdf_bytes.startswith(b'%PDF'))
+
+        # Authenticated superuser can also download Policy PDF
+        admin_client = self.client_class()
+        admin_client.force_login(self.superuser)
+        admin_pdf = admin_client.get(reverse('members:download_policy_document', args=[policy.pk]))
+        self.assertEqual(admin_pdf.status_code, 200)
+        self.assertEqual(admin_pdf['Content-Type'], 'application/pdf')
+
+
+@override_settings(ALLOWED_HOSTS=['*'])
+class AgentDiyLinksAndRolePermissionsTests(TestCase):
+    def setUp(self):
+        from django.contrib.auth.models import Group
+
+        User = get_user_model()
+        self.bank = Bank.objects.create(name='FNB', branch_code='250655')
+        self.branch_a = Branch.objects.create(name='Branch A', bank=self.bank, code='BRA')
+        self.branch_b = Branch.objects.create(name='Branch B', bank=self.bank, code='BRB')
+
+        self.scheme_a1 = Scheme.objects.create(name='Parlour A1', branch=self.branch_a, active=True)
+        self.scheme_a2 = Scheme.objects.create(name='Parlour A2', branch=self.branch_a, active=True)
+        self.scheme_b1 = Scheme.objects.create(name='Parlour B1', branch=self.branch_b, active=True)
+
+        bo_group, _ = Group.objects.get_or_create(name='Branch Owner')
+        sm_group, _ = Group.objects.get_or_create(name='Scheme Manager')
+
+        self.branch_owner = User.objects.create_user(
+            'branch_owner_a', 'bo@example.com', 'Pass123!', branch=self.branch_a
+        )
+        self.branch_owner.groups.add(bo_group)
+
+        self.scheme_manager = User.objects.create_user(
+            'scheme_mgr_a1', 'sm@example.com', 'Pass123!', branch=self.branch_a
+        )
+        self.scheme_manager.groups.add(sm_group)
+        self.scheme_manager.assigned_schemes.add(self.scheme_a1)
+
+        self.linked_agent_user = User.objects.create_user('agent_user_a1', 'aguser@example.com', 'Pass123!')
+        self.agent_a1 = Agent.objects.create(
+            user=self.linked_agent_user,
+            scheme=self.scheme_a1,
+            full_name='Alice',
+            surname='Agent',
+            contact_number='0821112222',
+            email='alice@example.com',
+            address1='1 Street',
+            address2='Suburb',
+            address3='City',
+            code='AG1',
+        )
+        self.agent_b1 = Agent.objects.create(
+            scheme=self.scheme_b1,
+            full_name='Bob',
+            surname='OtherBranch',
+            contact_number='0823334444',
+            email='bob@example.com',
+            address1='2 Street',
+            address2='Suburb',
+            address3='City',
+            code='AG2',
+        )
+
+    def test_live_host_links_render_without_localhost_and_edit_preserves_user_and_token(self):
+        self.client.force_login(self.branch_owner)
+        original_token = self.agent_a1.diy_token
+
+        edit_url = reverse('settings:agent_edit', args=[self.agent_a1.pk])
+        res = self.client.get(
+            edit_url,
+            HTTP_HOST='legacyadmin.co.za',
+            **{'wsgi.url_scheme': 'https'},
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertContains(res, f'https://legacyadmin.co.za/members/s/{self.agent_a1.pk}/')
+        self.assertContains(res, f'https://legacyadmin.co.za/members/signup/{original_token}/')
+        self.assertNotContains(res, 'localhost:8000')
+
+        # List view also renders live domain short link
+        list_res = self.client.get(
+            reverse('settings:agent'),
+            HTTP_HOST='legacyadmin.co.za',
+            **{'wsgi.url_scheme': 'https'},
+        )
+        self.assertEqual(list_res.status_code, 200)
+        self.assertContains(list_res, f'https://legacyadmin.co.za/members/s/{self.agent_a1.pk}/')
+        self.assertNotContains(list_res, 'localhost:8000')
+
+        # Editing agent does not wipe user link or diy_token
+        post_res = self.client.post(
+            edit_url,
+            data={
+                'scheme': self.scheme_a1.pk,
+                'full_name': 'Alice Updated',
+                'surname': 'Agent',
+                'contact_number': '0821112222',
+                'email': 'alice@example.com',
+                'address1': '1 Street',
+                'address2': 'Suburb',
+                'address3': 'City',
+                'code': 'AG1',
+            },
+            HTTP_HOST='legacyadmin.co.za',
+        )
+        self.assertEqual(post_res.status_code, 302)
+        self.agent_a1.refresh_from_db()
+        self.assertEqual(self.agent_a1.full_name, 'Alice Updated')
+        self.assertEqual(self.agent_a1.user_id, self.linked_agent_user.pk)
+        self.assertEqual(self.agent_a1.diy_token, original_token)
+
+    def test_branch_owner_and_scheme_manager_can_create_agents_and_regenerate_links_with_isolation(self):
+        # 1. Branch Owner can create an agent for a scheme in their branch and regenerate token
+        self.client.force_login(self.branch_owner)
+        create_res = self.client.post(
+            reverse('settings:agent_create'),
+            data={
+                'scheme': self.scheme_a2.pk,
+                'full_name': 'BranchCreated',
+                'surname': 'Seller',
+                'contact_number': '0825556666',
+                'email': 'bseller@example.com',
+                'address1': '10 Ave',
+                'address2': 'Park',
+                'address3': 'Pretoria',
+                'code': 'AGB1',
+            },
+            HTTP_HOST='legacyadmin.co.za',
+        )
+        self.assertRedirects(create_res, reverse('settings:agent'), fetch_redirect_response=False)
+        branch_agent = Agent.objects.get(code='AGB1')
+        self.assertTrue(bool(branch_agent.diy_token))
+
+        old_tok = branch_agent.diy_token
+        regen_res = self.client.get(reverse('settings:agent_regenerate_token', args=[branch_agent.pk]))
+        self.assertEqual(regen_res.status_code, 302)
+        branch_agent.refresh_from_db()
+        self.assertNotEqual(branch_agent.diy_token, old_tok)
+
+        # Branch Owner cannot edit or delete Agent from Branch B
+        self.assertEqual(self.client.get(reverse('settings:agent_edit', args=[self.agent_b1.pk])).status_code, 403)
+        self.assertEqual(self.client.get(reverse('settings:agent_delete', args=[self.agent_b1.pk])).status_code, 404)
+
+        # 2. Scheme Manager can create an agent in their assigned scheme and regenerate link
+        self.client.force_login(self.scheme_manager)
+        sm_create = self.client.post(
+            reverse('settings:agent_create'),
+            data={
+                'scheme': self.scheme_a1.pk,
+                'full_name': 'SchemeCreated',
+                'surname': 'Seller',
+                'contact_number': '0827778888',
+                'email': 'sseller@example.com',
+                'address1': '20 Ave',
+                'address2': 'Town',
+                'address3': 'Cape Town',
+                'code': 'AGS1',
+            },
+            HTTP_HOST='legacyadmin.co.za',
+        )
+        self.assertRedirects(sm_create, reverse('settings:agent'), fetch_redirect_response=False)
+        sm_agent = Agent.objects.get(code='AGS1')
+        self.assertTrue(bool(sm_agent.diy_token))
+
+        sm_regen = self.client.get(reverse('settings:agent_regenerate_token', args=[sm_agent.pk]))
+        self.assertEqual(sm_regen.status_code, 302)
+
+        # Scheme Manager cannot create or reassign an agent for scheme_a2 (unassigned) or edit Branch B agent
+        blocked_create = self.client.post(
+            reverse('settings:agent_create'),
+            data={
+                'scheme': self.scheme_a2.pk,
+                'full_name': 'Blocked',
+                'surname': 'Seller',
+                'contact_number': '0820001111',
+                'email': 'blocked@example.com',
+                'address1': '1',
+                'address2': '2',
+                'address3': '3',
+                'code': 'AGNO',
+            },
+        )
+        self.assertEqual(blocked_create.status_code, 200)
+        self.assertFalse(Agent.objects.filter(code='AGNO').exists())
+        self.assertEqual(self.client.get(reverse('settings:agent_edit', args=[branch_agent.pk])).status_code, 403)
+

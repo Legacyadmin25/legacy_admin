@@ -1070,32 +1070,47 @@ def policy_summary(request, member_id):
 
 # ─── Policy Document Download ───────────────────────────────────────
 
-@login_required
 def download_policy_document(request, pk):
     """
     Download the policy document PDF.
-    If the document doesn't exist, generate it first.
+    Accessible to authenticated staff/scheme users and session-authorized applicants.
     """
     policy = get_object_or_404(Policy, pk=pk)
-    
-    # Check if user has permission to access this policy
-    if request.user.is_staff or policy.member.user == request.user:
-        # Generate document if it doesn't exist
-        if not policy.document:
-            from members.utils.pdf_generator import generate_and_save_policy_document
-            success = generate_and_save_policy_document(policy)
-            if not success:
-                messages.error(request, "Failed to generate policy document. Please try again later.")
-                return redirect('members:step9_policy_confirmation', pk=policy.pk)
-        
-        # Serve the document
-        from django.http import FileResponse
-        response = FileResponse(policy.document, content_type='application/pdf')
-        response['Content-Disposition'] = f'attachment; filename="LegacyPolicy_{policy.policy_number}.pdf"'
-        return response
-    else:
+
+    session_authorized = (
+        request.session.get('completed_policy_id') == policy.pk
+        or request.session.get('policy_id') == policy.pk
+    )
+
+    user_authorized = False
+    if request.user.is_authenticated:
+        if request.user.is_superuser or request.user.is_staff:
+            user_authorized = True
+        else:
+            from config.permissions import get_user_schemes
+            user_authorized = (
+                policy.scheme_id
+                and get_user_schemes(request.user).filter(pk=policy.scheme_id).exists()
+            )
+
+    if not (user_authorized or session_authorized):
         messages.error(request, "You don't have permission to access this document.")
-        return redirect('members:dashboard')
+        if request.user.is_authenticated:
+            return redirect('dashboard:index')
+        return redirect('members:step1_personal')
+
+    if not policy.document:
+        from members.utils.pdf_generator import generate_and_save_policy_document
+        success = generate_and_save_policy_document(policy)
+        if not success:
+            messages.error(request, "Failed to generate policy document. Please try again later.")
+            return redirect('members:step9_policy_confirmation', pk=policy.pk)
+
+    from django.http import FileResponse
+    policy.document.open('rb')
+    response = FileResponse(policy.document, content_type='application/pdf')
+    response['Content-Disposition'] = f'attachment; filename="LegacyPolicy_{policy.policy_number}.pdf"'
+    return response
 
 
 # ─── Wizard Step 9: Policy Confirmation ─────────────────────────────────

@@ -154,16 +154,29 @@ class PolicyDetailsForm(forms.ModelForm):
             elif hasattr(self.user, 'agent'):
                 self.fields['scheme'].queryset = Scheme.objects.filter(agents=self.user.agent)
 
-        if self.initial.get('agent'):
-            self.fields['agent'].disabled = True
+        if self.initial.get('underwritten_by'):
+            self.fields['underwritten_by'].disabled = True
         if self.initial.get('scheme'):
             self.fields['scheme'].disabled = True
+
+        # Server calculates retail premium/cover in Step 2, so don't require them from client POST
+        for opt_field in ['premium_amount', 'cover_amount', 'scheme']:
+            if opt_field in self.fields:
+                self.fields[opt_field].required = False
 
         # Make fields read-only
         for field in ['underwritten_by', 'premium_amount', 'cover_amount', 'uw_membership_number', 'inception_date', 'cover_date']:
             if field in self.fields:
                 self.fields[field].widget.attrs['readonly'] = True
                 self.fields[field].widget.attrs['class'] = 'bg-gray-100'
+
+    def clean(self):
+        cleaned = super().clean()
+        if cleaned.get('premium_amount') is None:
+            cleaned['premium_amount'] = getattr(self.instance, 'premium_amount', 0) or 0
+        if cleaned.get('cover_amount') is None:
+            cleaned['cover_amount'] = getattr(self.instance, 'cover_amount', 0) or 0
+        return cleaned
 
     class Meta:
         model = Policy
@@ -324,7 +337,6 @@ class BeneficiaryForm(forms.ModelForm):
             }),
             'gender': forms.Select(attrs={
                 'class': 'form-select',
-                'disabled': 'disabled'
             }),
         }
         help_texts = {
@@ -333,6 +345,7 @@ class BeneficiaryForm(forms.ModelForm):
         }
 
     def __init__(self, *args, **kwargs):
+        self.policy = kwargs.pop('policy', None)
         super().__init__(*args, **kwargs)
         # Make date_of_birth and gender not required since they'll be auto-filled from ID
         self.fields['date_of_birth'].required = False
@@ -368,13 +381,14 @@ class BeneficiaryForm(forms.ModelForm):
         last_name = cleaned_data.get('last_name', '').strip()
         relationship = cleaned_data.get('relationship_to_main_member', '').strip()
         share = cleaned_data.get('share')
-        policy = self.initial.get('policy')
+        policy = self.policy or self.initial.get('policy')
         id_number = cleaned_data.get('id_number', '').strip()
         
         # If we have a valid ID, use the extracted data
         if hasattr(self, 'id_dob') and self.id_dob:
             cleaned_data['date_of_birth'] = self.id_dob
-            cleaned_data['gender'] = self.id_gender
+            normalized_gender = 'M' if str(self.id_gender or '').upper().startswith('M') else 'F'
+            cleaned_data['gender'] = normalized_gender
             
             # Update the form data to reflect the auto-filled values
             if 'date_of_birth' in self.data:
@@ -382,7 +396,7 @@ class BeneficiaryForm(forms.ModelForm):
                 self.data['date_of_birth'] = self.id_dob.strftime('%Y-%m-%d') if self.id_dob else ''
             if 'gender' in self.data:
                 self.data = self.data.copy()
-                self.data['gender'] = self.id_gender
+                self.data['gender'] = normalized_gender
         
         # Basic validation for required fields
         if not first_name:
@@ -430,6 +444,9 @@ class PaymentOptionsForm(forms.ModelForm):
     def clean(self):
         cleaned = super().clean()
         pm = cleaned.get('payment_method')
+        bank = cleaned.get('bank')
+        if bank and not (cleaned.get('branch_code') or '').strip():
+            cleaned['branch_code'] = bank.branch_code
 
         if pm == 'DEBIT_ORDER':
             # These fields are all required under Debit Order
@@ -609,16 +626,16 @@ class SpouseInfoForm(forms.ModelForm):
         # Make fields required conditionally
         self.fields['spouse_first_name'].required = True
         self.fields['spouse_last_name'].required = True
-        self.fields['spouse_phone_number'].required = True
+        self.fields['spouse_phone_number'].required = False
         self.fields['spouse_email'].required = False
     
     def clean(self):
         cleaned_data = super().clean()
-        is_foreigner = cleaned_data.get('is_foreigner', False)
+        is_foreigner = bool(cleaned_data.get('is_foreigner', False) or self.data.get('is_foreign'))
         
         if not is_foreigner:
             # Validate South African ID number
-            spouse_id = cleaned_data.get('spouse_id_number', '').strip()
+            spouse_id = (cleaned_data.get('spouse_id_number') or '').strip()
             if not spouse_id:
                 self.add_error('spouse_id_number', 'ID number is required for South African citizens')
             else:
@@ -636,7 +653,7 @@ class SpouseInfoForm(forms.ModelForm):
                         cleaned_data['spouse_date_of_birth'] = dob_from_id
                         
                     if 'spouse_gender' not in self.errors and not cleaned_data.get('spouse_gender') and gender_from_id:
-                        cleaned_data['spouse_gender'] = gender_from_id.upper()
+                        cleaned_data['spouse_gender'] = 'Male' if str(gender_from_id).lower().startswith('m') else 'Female'
                     
                     # Clear foreigner-specific fields
                     cleaned_data['spouse_passport_number'] = ''

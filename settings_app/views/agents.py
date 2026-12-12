@@ -110,9 +110,21 @@ class AgentDeleteView(LoginRequiredMixin, DeleteView):
             raise PermissionDenied("You do not have permission to delete agents.")
         return super().dispatch(request, *args, **kwargs)
 
+    def get_queryset(self):
+        return get_agents_based_on_permissions(self.request.user)
+
     def delete(self, request, *args, **kwargs):
         messages.success(self.request, "Agent deleted successfully.")
         return super().delete(request, *args, **kwargs)
+
+
+def _attach_live_diy_links(agents, request):
+    """Attach request-aware short and full DIY signup links to an iterable of Agent objects."""
+    agent_list = list(agents)
+    for ag in agent_list:
+        ag.live_short_diy_link = ag.get_short_diy_link(request)
+        ag.live_full_diy_link = ag.get_full_diy_link(request)
+    return agent_list
 
 
 # ─── Agent Setup View (Create/Edit/List) ───────────────────────────────────────
@@ -123,7 +135,7 @@ def agent_setup(request, pk=None):
         raise PermissionDenied("You do not have permission to manage agents.")
 
     instance = None
-    edit_mode = bool(pk)  # True if we're editing an existing agent
+    edit_mode = bool(pk)
     schemes = get_user_accessible_schemes(user)
     
     # Handle editing an existing agent
@@ -131,7 +143,7 @@ def agent_setup(request, pk=None):
         instance = get_object_or_404(Agent, pk=pk)
         
         # Check permissions
-        if not user.is_superuser and not can_manage_agent_signup_links(user, instance):
+        if not (user.is_superuser or user_has_role(user, 'Administrator')) and not can_manage_agent_signup_links(user, instance):
             raise PermissionDenied("You don't have permission to edit this agent.")
     
     # Handle form submission
@@ -139,30 +151,20 @@ def agent_setup(request, pk=None):
         form = AgentForm(request.POST, instance=instance, user=request.user)
         if form.is_valid():
             try:
-                # For new agents, save directly to avoid primary key issues
                 agent = form.save()
-                
-                # For existing agents, we don't need special handling
-                # The form.save() above will handle both new and existing agents correctly
-                
                 messages.success(request, f"Agent '{agent.full_name}' {'updated' if edit_mode else 'created'} successfully!")
                 return redirect('settings:agent')
             except Exception as e:
                 messages.error(request, f"Error saving agent: {str(e)}")
         else:
-            # Log form errors for debugging
             for field, errors in form.errors.items():
                 for error in errors:
                     messages.error(request, f"{field}: {error}")
     else:
-        # Create a form for the agent setup page
         form = AgentForm(instance=instance, user=user)
     
-    # Get agents for the list view
-    agents = get_agents_based_on_permissions(user)
-    
-    # Determine if we're on the edit/create page
-    # Force is_edit_page to True when we're on the create URL
+    # Get agents for the list view with live request-host DIY URLs
+    agents = _attach_live_diy_links(get_agents_based_on_permissions(user), request)
     is_edit_page = 'add' in request.path or pk is not None
     
     context = {
@@ -172,7 +174,9 @@ def agent_setup(request, pk=None):
         'can_manage_agent_links': can_manage_agent_signup_links(user),
         'form': form,
         'edit_mode': edit_mode,
-        'is_edit_page': is_edit_page
+        'is_edit_page': is_edit_page,
+        'edit_short_diy_link': instance.get_short_diy_link(request) if instance else None,
+        'edit_full_diy_link': instance.get_full_diy_link(request) if instance else None,
     }
     
     return render(request, 'settings_app/agent_setup.html', context)
@@ -263,8 +267,10 @@ def agent_edit(request, pk):
         'can_add_agent': can_manage_agents(user),
         'can_manage_agent_links': can_manage_agent_signup_links(user),
         'form': form,
-        'edit_mode': True,  # This is an edit page
-        'is_edit_page': True  # This is an edit page (as opposed to list view)
+        'edit_mode': True,
+        'is_edit_page': True,
+        'edit_short_diy_link': instance.get_short_diy_link(request),
+        'edit_full_diy_link': instance.get_full_diy_link(request),
     }
     
     return render(request, 'settings_app/agent_setup_new.html', context)
@@ -272,7 +278,7 @@ def agent_edit(request, pk):
 
 # ─── Helper function to handle agent permissions ─────────────────────────────
 def get_agents_based_on_permissions(user):
-    if user.is_superuser:
+    if user.is_superuser or user_has_role(user, 'Administrator'):
         return Agent.objects.select_related('scheme').all()
     accessible_schemes = get_user_accessible_schemes(user)
     if accessible_schemes.exists():
@@ -294,14 +300,15 @@ def bulk_agent_actions(request):
         messages.warning(request, "No agents selected.")
         return redirect("settings:agent")
 
-    agents = Agent.objects.filter(id__in=agent_ids)
+    agents = get_agents_based_on_permissions(request.user).filter(id__in=agent_ids)
 
     if action == "deactivate":
         agents.update(user=None)
         messages.success(request, f"{agents.count()} agent(s) deactivated.")
     elif action == "assign_scheme":
         if scheme_id:
-            scheme = get_object_or_404(Scheme, id=scheme_id)
+            accessible_schemes = get_user_accessible_schemes(request.user)
+            scheme = get_object_or_404(accessible_schemes, id=scheme_id)
             agents.update(scheme=scheme)
             messages.success(request, f"Assigned {agents.count()} agent(s) to scheme: {scheme.name}")
         else:

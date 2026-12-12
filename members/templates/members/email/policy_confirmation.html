@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Policy Confirmation - {{ policy.policy_number }}</title>
+</head>
+<body style="font-family: Arial, sans-serif; color: #1e293b; line-height: 1.6; max-width: 640px; margin: 0 auto; padding: 24px;">
+  <h2 style="color: #1d4ed8; margin-bottom: 8px;">Policy Application Confirmed</h2>
+  <p>Dear {{ member.first_name }} {{ member.last_name }},</p>
+  <p>Thank you for completing your policy application{% if policy.scheme %} with <strong>{{ policy.scheme.name }}</strong>{% endif %}.</p>
+
+  <table style="width: 100%; border-collapse: collapse; margin: 16px 0;">
+    <tr>
+      <td style="padding: 8px; border: 1px solid #cbd5e1; font-weight: bold;">Policy Number</td>
+      <td style="padding: 8px; border: 1px solid #cbd5e1;">{{ policy.policy_number }}</td>
+    </tr>
+    <tr>
+      <td style="padding: 8px; border: 1px solid #cbd5e1; font-weight: bold;">Plan</td>
+      <td style="padding: 8px; border: 1px solid #cbd5e1;">{{ policy.plan.name|default:"—" }}</td>
+    </tr>
+    <tr>
+      <td style="padding: 8px; border: 1px solid #cbd5e1; font-weight: bold;">Base Retail Premium</td>
+      <td style="padding: 8px; border: 1px solid #cbd5e1;">R {{ pricing.base_premium|floatformat:2 }}</td>
+    </tr>
+    {% if pricing.dependents_extra_premium > 0 %}
+    <tr>
+      <td style="padding: 8px; border: 1px solid #cbd5e1; font-weight: bold;">Additional / Extended Lives</td>
+      <td style="padding: 8px; border: 1px solid #cbd5e1;">+R {{ pricing.dependents_extra_premium|floatformat:2 }}</td>
+    </tr>
+    {% endif %}
+    <tr>
+      <td style="padding: 8px; border: 1px solid #cbd5e1; font-weight: bold;">Total Monthly Premium</td>
+      <td style="padding: 8px; border: 1px solid #cbd5e1;"><strong>R {{ pricing.total_premium|floatformat:2 }}</strong></td>
+    </tr>
+    <tr>
+      <td style="padding: 8px; border: 1px solid #cbd5e1; font-weight: bold;">Payment Method</td>
+      <td style="padding: 8px; border: 1px solid #cbd5e1;">{{ policy.get_payment_method_display }}</td>
+    </tr>
+    {% if policy.easypay_number %}
+    <tr>
+      <td style="padding: 8px; border: 1px solid #cbd5e1; font-weight: bold;">EasyPay Reference</td>
+      <td style="padding: 8px; border: 1px solid #cbd5e1;">{{ policy.easypay_number }}</td>
+    </tr>
+    {% endif %}
+  </table>
+
+  <p>You can download your policy certificate PDF anytime from your confirmation screen.</p>
+  <p style="color: #64748b; font-size: 12px; margin-top: 24px;">Legacy Core Administration</p>
+</body>
+</html>

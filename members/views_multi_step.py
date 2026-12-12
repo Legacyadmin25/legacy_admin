@@ -1,30 +1,48 @@
-from django.shortcuts import render, redirect, get_object_or_404
-from django.views.generic import ListView, DetailView
-from django.contrib import messages
-from django.utils import timezone
-from django.db import transaction
-from django.core.exceptions import ValidationError
-from django.http import JsonResponse
-from django.views.decorators.http import require_http_methods
-from .models import Policy, Member, Dependent, Beneficiary, OtpVerification
-from .forms import (
-    PersonalDetailsForm, PolicyDetailsForm, SpouseInfoForm,
-    DependentForm, BeneficiaryForm, PaymentOptionsForm,
-    OTPConfirmForm, PolicySummaryForm
-)
-from .multi_step_utils import (
-    get_or_create_policy, validate_policy_step, 
-    clear_policy_session, mark_policy_complete
-)
-from schemes.models import Scheme, Plan
-from .communications.sms_sender import send_otp_sms
-from utils.easypay import generate_easypay_number
 import json
-from datetime import timedelta, datetime
+import logging
+from datetime import timedelta
+from dateutil.relativedelta import relativedelta
+
 from django.conf import settings
+from django.contrib import messages
 from django.core.mail import send_mail
+from django.http import JsonResponse
+from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
+from django.utils import timezone
 from django.utils.html import strip_tags
+from django.views.generic import ListView
+
+from branches.models import Bank
+from config.permissions import get_user_schemes, user_has_role
+from schemes.models import Plan, Scheme
+from settings_app.models import Agent
+from utils.easypay import generate_easypay_number
+
+from .communications.sms_sender import send_otp_sms
+from .forms import (
+    BeneficiaryForm,
+    DependentForm,
+    OTPConfirmForm,
+    PaymentOptionsForm,
+    PersonalDetailsForm,
+    PolicyDetailsForm,
+    PolicySummaryForm,
+    SpouseInfoForm,
+)
+from .models import Beneficiary, Dependent, Member, OtpVerification, Policy
+from .multi_step_utils import get_or_create_policy, validate_policy_step
+from .services_policy_pricing import (
+    calculate_age,
+    get_plan_retail_base_premium,
+    get_plan_tiers,
+    get_remaining_allowances,
+    recalculate_policy_pricing,
+    resolve_dependent_tier,
+)
+from .utils.pdf_generator import generate_and_save_policy_document
+
+logger = logging.getLogger(__name__)
 
 
 def _get_public_enrollment_context(request):
@@ -75,7 +93,6 @@ def _send_policy_otp(policy, otp_verification):
     if sms_log.status.upper() in ('SENT', 'TEST'):
         return True, sms_log, otp_code
 
-    # SMS failed — try email fallback
     member = policy.member
     if member.email:
         try:
@@ -99,37 +116,74 @@ def _send_policy_otp(policy, otp_verification):
 
     return False, sms_log, otp_code
 
+
+def _base_wizard_context(request, policy, step):
+    public_ctx = _get_public_enrollment_context(request)
+    scheme_name = policy.scheme.name if policy and policy.scheme_id else ''
+    agent_name = policy.underwritten_by.full_name if policy and policy.underwritten_by_id else ''
+
+    if public_ctx['is_public_enrollment']:
+        if not scheme_name and public_ctx['scheme_id']:
+            scheme_obj = Scheme.objects.filter(pk=public_ctx['scheme_id']).first()
+            scheme_name = scheme_obj.name if scheme_obj else ''
+        if not agent_name and public_ctx['agent_id']:
+            agent_obj = Agent.objects.filter(pk=public_ctx['agent_id']).first()
+            agent_name = agent_obj.full_name if agent_obj else ''
+
+    pricing = recalculate_policy_pricing(policy, save=False)
+    allowances = get_remaining_allowances(policy) if policy and policy.plan_id else {
+        'spouses_allowed': 0,
+        'children_allowed': 0,
+        'extended_allowed': 0,
+        'spouse_present': False,
+        'children_count': 0,
+        'extended_count': 0,
+        'children_remaining': 0,
+        'extended_remaining': 0,
+        'spouse_counts_as_extended': False,
+    }
+
+    return {
+        'base_template': 'base.html',
+        'step': step,
+        'steps': range(1, 10),
+        'policy': policy,
+        'member': policy.member if policy else None,
+        'pricing': pricing,
+        'allowances': allowances,
+        'public_enrollment': {
+            'is_public': public_ctx['is_public_enrollment'],
+            'scheme_name': scheme_name,
+            'agent_name': agent_name,
+        },
+    }
+
+
 # ─── Step 1: Personal Details ─────────────────────────────────────────────────
 
 def step1_personal(request):
-    """Step 1: Collect personal details and create a new member."""
+    """Step 1: Collect personal details and create or update the draft member & policy."""
     policy = get_or_create_policy(request)
     public_context = _get_public_enrollment_context(request)
     member = policy.member if policy else None
-    
+
     if request.method == 'POST':
         form = PersonalDetailsForm(request.POST, instance=member)
         if form.is_valid():
             member = form.save(commit=False)
-            member.save()  # Save the member first
-            
-            # Create or update policy with the member
+            member.save()
+
             if not policy or not policy.member:
                 policy = get_or_create_policy(request, member.id)
             elif policy.member != member:
                 policy.member = member
 
-            if policy and _apply_public_link_context(policy, public_context):
+            if policy:
+                _apply_public_link_context(policy, public_context)
                 policy.save()
-            elif policy and policy.member_id == member.id and policy.pk:
-                policy.save()
-            
-            # Store the policy ID in the session
-            request.session['policy_id'] = policy.id
-            
-            return redirect('members:step2_policy_details', pk=policy.pk)
+                request.session['policy_id'] = policy.id
+                return redirect('members:step2_policy_details', pk=policy.pk)
     else:
-        # Initialize form with member data if available
         initial_data = {}
         if member:
             initial_data = {
@@ -153,32 +207,29 @@ def step1_personal(request):
                 'country_of_residence': member.country_of_residence,
             }
         form = PersonalDetailsForm(initial=initial_data, instance=member)
-    
-    return render(request, 'members/step1_personal_address.html', {
-        'form': form,
-        'step': 1,
-        'steps': range(1, 10),  # Total number of steps
-    })
+
+    context = _base_wizard_context(request, policy, 1)
+    context['form'] = form
+    return render(request, 'members/step1_personal_address.html', context)
+
 
 # ─── Step 2: Policy Details ──────────────────────────────────────────────────
 
 @validate_policy_step
 def step2_policy_details(request, policy):
-    """Step 2: Select policy details and plan."""
+    """Step 2: Select an age-eligible plan, lock retail base rate, and advance."""
     public_context = _get_public_enrollment_context(request)
     if _apply_public_link_context(policy, public_context):
         policy.save()
 
-    # Get member's age for plan filtering
-    today = timezone.now().date()
-    age = today.year - policy.member.date_of_birth.year - (
-        (today.month, today.day) < 
-        (policy.member.date_of_birth.month, policy.member.date_of_birth.day)
-    )
-    
-    # Get available schemes and plans based on user permissions
+    age = calculate_age(policy.member.date_of_birth)
+    if age is None:
+        messages.error(request, 'Main member date of birth is required before selecting a plan.')
+        return redirect('members:step1_personal')
+
     age_filtered_plans = Plan.objects.filter(
         is_active=True,
+        is_master_template=False,
         main_age_from__lte=age,
         main_age_to__gte=age,
     )
@@ -186,280 +237,407 @@ def step2_policy_details(request, policy):
     if public_context['is_public_enrollment']:
         schemes_qs = Scheme.objects.filter(pk=public_context['scheme_id'], active=True)
         plans_qs = age_filtered_plans.filter(scheme_id=public_context['scheme_id'])
-    elif request.user.is_superuser:
+    elif request.user.is_superuser or user_has_role(request.user, 'Administrator'):
         schemes_qs = Scheme.objects.filter(active=True)
-        plans_qs = age_filtered_plans
-        if policy.scheme_id:
-            plans_qs = plans_qs.filter(scheme_id=policy.scheme_id)
-
-        # Prevent superuser onboarding from being blocked by age configuration gaps.
-        if not plans_qs.exists():
-            plans_qs = Plan.objects.filter(is_active=True)
+        plans_qs = age_filtered_plans.filter(scheme__in=schemes_qs)
     else:
-        branch_user = getattr(request.user, 'branchuser', None)
-        agent_scheme = getattr(branch_user, 'scheme', None) if branch_user else None
-        schemes_qs = Scheme.objects.filter(branch=branch_user.branch, active=True) if branch_user and branch_user.branch else Scheme.objects.none()
-        agent_scheme = agent_scheme or (schemes_qs.first() if schemes_qs.exists() else None)
-        plans_qs = age_filtered_plans.filter(scheme=agent_scheme) if agent_scheme else Plan.objects.none()
-    
+        schemes_qs = get_user_schemes(request.user).filter(active=True)
+        plans_qs = age_filtered_plans.filter(scheme__in=schemes_qs)
+
+    plans_qs = plans_qs.select_related('scheme').order_by('scheme__name', 'name')
+
     if request.method == 'POST':
-        # Handle back button
         if 'back' in request.POST:
             return redirect('members:step1_personal')
-            
-        form = PolicyDetailsForm(
-            request.POST, 
-            instance=policy,
-            user=request.user
-        )
+
+        form = PolicyDetailsForm(request.POST, instance=policy, user=request.user)
         form.fields['scheme'].queryset = schemes_qs
         form.fields['plan'].queryset = plans_qs
-        
+        form.fields['plan'].required = True
+
         if form.is_valid():
-            policy = form.save(commit=False)
-
-            if policy.plan_id:
-                selected_plan = policy.plan
+            selected_plan = form.cleaned_data.get('plan')
+            if not selected_plan:
+                form.add_error('plan', 'Please select a plan to continue.')
+            else:
+                policy = form.save(commit=False)
+                policy.plan = selected_plan
                 policy.scheme = selected_plan.scheme
-                policy.premium_amount = selected_plan.main_premium if selected_plan.main_premium is not None else selected_plan.premium
-                policy.cover_amount = selected_plan.main_cover if selected_plan.main_cover is not None else 0
+                _apply_public_link_context(policy, public_context)
 
-            _apply_public_link_context(policy, public_context)
-            
-            # Set policy dates if start_date is provided
-            if policy.start_date:
-                start = policy.start_date
+                start = policy.start_date or timezone.now().date()
+                policy.start_date = start
                 first_next_month = (start.replace(day=1) + timedelta(days=32)).replace(day=1)
-                cover_month = first_next_month.month + 6
-                cover_year = first_next_month.year
-                if cover_month > 12:
-                    cover_month -= 12
-                    cover_year += 1
+                waiting_months = int(selected_plan.waiting_period or 0)
                 policy.inception_date = first_next_month
-                policy.cover_date = first_next_month.replace(year=cover_year, month=cover_month)
-            
-            policy.save()
-            return redirect('members:step3_spouse_info', pk=policy.pk)
+                policy.cover_date = first_next_month + relativedelta(months=waiting_months)
+
+                policy.save()
+                recalculate_policy_pricing(policy, save=True)
+
+                if int(selected_plan.spouses_allowed or 0) == 0:
+                    return redirect('members:step4_children_info', pk=policy.pk)
+                return redirect('members:step3_spouse_info', pk=policy.pk)
     else:
-        # Initialize form with existing policy data
-        initial_data = {}
-        if policy:
-            initial_data = {
-                'scheme': policy.scheme,
-                'plan': policy.plan,
-                'start_date': policy.start_date,
-                'inception_date': policy.inception_date,
-                'cover_date': policy.cover_date,
-                'underwritten_by': policy.underwritten_by,
-                'premium_amount': policy.premium_amount,
-                'cover_amount': policy.cover_amount,
-            }
+        initial_data = {
+            'scheme': policy.scheme,
+            'plan': policy.plan,
+            'start_date': policy.start_date or timezone.now().date(),
+            'inception_date': policy.inception_date,
+            'cover_date': policy.cover_date,
+            'underwritten_by': policy.underwritten_by,
+            'premium_amount': policy.premium_amount,
+            'cover_amount': policy.cover_amount,
+        }
         form = PolicyDetailsForm(initial=initial_data, instance=policy, user=request.user)
         form.fields['scheme'].queryset = schemes_qs
         form.fields['plan'].queryset = plans_qs
-    
-    plans_qs = plans_qs.select_related('scheme').prefetch_related('plan_tiers')
 
-    # Prepare plans data with all required fields used by the template.
     plans_data = []
+    plans_json_list = []
     for plan in plans_qs:
-        tiers = [
+        raw_tiers = get_plan_tiers(plan)
+        tiers_clean = [
             {
-                'member_type': tier.get_user_type_display(),
-                'age_from': tier.age_from,
-                'age_to': tier.age_to,
-                'premium': float(tier.premium_amount),
-                'cover': float(tier.cover_amount),
+                'member_type': t['user_type'],
+                'canonical_role': t['canonical_role'],
+                'age_from': t['age_from'],
+                'age_to': t['age_to'],
+                'premium': t['premium'],
+                'cover': t['cover'],
             }
-            for tier in plan.plan_tiers.all()
+            for t in raw_tiers
         ]
-
-        in_member_scheme = True if not policy.scheme_id else (plan.scheme_id == policy.scheme_id)
+        retail_rate = float(get_plan_retail_base_premium(plan))
+        cover_amt = float(plan.main_cover or 0)
+        in_member_scheme = (
+            True
+            if not public_context['is_public_enrollment']
+            else (plan.scheme_id == public_context['scheme_id'])
+        )
 
         plans_data.append({
             'id': plan.id,
             'name': plan.name,
+            'scheme_name': plan.scheme.name if plan.scheme_id else '',
             'description': plan.description or '',
-            'premium': float(plan.main_premium) if plan.main_premium is not None else float(plan.premium),
-            'cover_amount': float(plan.main_cover) if plan.main_cover is not None else 0.0,
-            'spouses_allowed': plan.spouses_allowed,
-            'children_allowed': plan.children_allowed,
-            'extended_allowed': plan.extended_allowed,
+            'premium': retail_rate,
+            'cover_amount': cover_amt,
+            'spouses_allowed': int(plan.spouses_allowed or 0),
+            'children_allowed': int(plan.children_allowed or 0),
+            'extended_allowed': int(plan.extended_allowed or 0),
+            'spouse_counts_as_extended': bool(plan.spouse_counts_as_extended),
+            'total_extended_and_spouse_allowed': int(plan.total_extended_and_spouse_allowed or 0),
             'policy_type': plan.policy_type,
             'waiting_period': plan.waiting_period,
             'in_member_scheme': in_member_scheme,
             'is_popular': getattr(plan, 'is_popular', False),
-            'tiers': json.dumps(tiers),
+            'tiers': json.dumps(tiers_clean),
+        })
+        plans_json_list.append({
+            'id': plan.id,
+            'name': plan.name,
+            'description': plan.description or '',
+            'premium_amount': retail_rate,
+            'cover_amount': cover_amt,
+            'underwriter': plan.underwriter or '',
         })
 
-    # Keep backward-compatible alias expected by some scripts/snippets.
-    available_plans = plans_data
-    
-    # Prepare plans data for JavaScript
-    plans_json = json.dumps([
-        {
-            'id': p.id,
-            'name': p.name,
-            'description': p.description or '',
-            'premium_amount': float(p.main_premium) if p.main_premium is not None else 0.0,
-            'cover_amount': float(p.main_cover) if p.main_cover is not None else 0.0,
-            'underwriter': getattr(p, 'underwriter', ''),
-        }
-        for p in plans_qs
-    ])
-    
-    return render(request, 'members/step2_policy_details.html', {
+    context = _base_wizard_context(request, policy, 2)
+    context.update({
         'form': form,
-        'policy': policy,
-        'step': 2,
-        'steps': range(1, 10),  # Update this based on your total steps
         'member_age': age,
         'plans_data': plans_data,
-        'plans_json': plans_json,
-        'available_plans': available_plans,
+        'plans_json': json.dumps(plans_json_list),
+        'available_plans': plans_data,
     })
+    return render(request, 'members/step2_policy_details.html', context)
+
 
 # ─── Step 3: Spouse Information ─────────────────────────────────────────────
 
+def _clear_member_spouse(member):
+    member.spouse_first_name = ''
+    member.spouse_last_name = ''
+    member.spouse_id_number = ''
+    member.spouse_date_of_birth = None
+    member.spouse_gender = ''
+    member.spouse_phone_number = ''
+    member.spouse_email = ''
+    member.spouse_passport_number = ''
+    member.spouse_nationality = ''
+    member.spouse_country_of_birth = ''
+    member.spouse_country_of_residence = ''
+
+
 @validate_policy_step
 def step3_spouse_info(request, policy):
-    """Step 3: Collect spouse information."""
+    """Step 3: Collect optional spouse information (auto-skips if spouses_allowed == 0)."""
+    if not policy.plan_id:
+        messages.warning(request, 'Please select a plan first.')
+        return redirect('members:step2_policy_details', pk=policy.pk)
+
+    spouses_allowed = int(policy.plan.spouses_allowed or 0)
+    if spouses_allowed == 0:
+        return redirect('members:step4_children_info', pk=policy.pk)
+
     if request.method == 'POST':
+        if 'back' in request.POST:
+            return redirect('members:step2_policy_details', pk=policy.pk)
+
+        if 'skip_spouse' in request.POST:
+            _clear_member_spouse(policy.member)
+            policy.member.save()
+            recalculate_policy_pricing(policy, save=True)
+            messages.info(request, 'Spouse step skipped.')
+            return redirect('members:step4_children_info', pk=policy.pk)
+
         form = SpouseInfoForm(request.POST, instance=policy.member)
         if form.is_valid():
-            form.save()
-            return redirect('members:step4_children_info', pk=policy.pk)
+            spouse_dob = form.cleaned_data.get('spouse_date_of_birth')
+            spouse_age = calculate_age(spouse_dob)
+            tier_check = resolve_dependent_tier(policy.plan, 'Spouse', spouse_age)
+            if spouse_age is not None and tier_check['out_of_age_range']:
+                min_a, max_a = tier_check['allowed_age_range']
+                form.add_error(
+                    'spouse_date_of_birth',
+                    f'Spouse age ({spouse_age}) must be between {min_a} and {max_a} years for this plan.',
+                )
+            else:
+                form.save()
+                recalculate_policy_pricing(policy, save=True)
+                return redirect('members:step4_children_info', pk=policy.pk)
     else:
         form = SpouseInfoForm(instance=policy.member)
-    
-    return render(request, 'members/step3_spouse_info.html', {
-        'form': form,
-        'policy': policy,
-        'member': policy.member,  # Add member to context
-        'step': 3,
-        'steps': range(1, 10),
-    })
 
-# ─── Step 4: Children Information ───────────────────────────────────────────
+    spouse_tiers = [t for t in get_plan_tiers(policy.plan) if t['canonical_role'] == 'Spouse']
+    spouse_present = bool((policy.member.spouse_first_name or '').strip())
+    context = _base_wizard_context(request, policy, 3)
+    context.update({
+        'form': form,
+        'spouses_allowed': spouses_allowed,
+        'spouse_count': 1 if spouse_present else 0,
+        'spouse_exists': spouse_present,
+        'at_max_spouses': False,
+        'spouse_tiers': spouse_tiers,
+    })
+    return render(request, 'members/step3_spouse_info.html', context)
+
+
+# ─── Step 4: Children & Extended Family Information ─────────────────────────
 
 @validate_policy_step
 def step4_children_info(request, policy):
-    """Step 4: Collect children information."""
-    children_allowed = policy.plan.children_allowed if policy.plan and policy.plan.children_allowed else 0
-    extended_allowed = policy.plan.extended_allowed if policy.plan and policy.plan.extended_allowed else 0
+    """Step 4: Add children & extended family members using Plan Creator rates & age bands."""
+    if not policy.plan_id:
+        messages.warning(request, 'Please select a plan first.')
+        return redirect('members:step2_policy_details', pk=policy.pk)
+
+    allowances = get_remaining_allowances(policy)
     children = policy.dependents.filter(relationship='Child').order_by('first_name', 'last_name')
     extended_members = policy.dependents.filter(relationship='Extended Family').order_by('first_name', 'last_name')
     form = DependentForm()
-    
+
     if request.method == 'POST':
         if 'next_step' in request.POST:
+            recalculate_policy_pricing(policy, save=True)
             return redirect('members:step5_beneficiaries', pk=policy.pk)
 
         remove_dependent_id = request.POST.get('remove_dependent')
         if remove_dependent_id:
             dependent = get_object_or_404(Dependent, pk=remove_dependent_id, policy=policy)
             dependent.delete()
+            recalculate_policy_pricing(policy, save=True)
             messages.success(request, 'Dependent removed successfully.')
             return redirect('members:step4_children_info', pk=policy.pk)
 
         relationship_map = {
-            'add_child': ('Child', children.count(), children_allowed),
-            'add_extended': ('Extended Family', extended_members.count(), extended_allowed),
+            'add_child': ('Child', allowances['children_count'], allowances['children_allowed']),
+            'add_extended': ('Extended Family', allowances['extended_count'], allowances['extended_allowed']),
         }
         action = next((name for name in relationship_map if name in request.POST), None)
 
         if action:
             relationship_name, current_count, allowed_count = relationship_map[action]
             if allowed_count <= current_count:
-                messages.error(request, f'This plan allows a maximum of {allowed_count} {relationship_name.lower()} dependents.')
+                if (
+                    relationship_name == 'Extended Family'
+                    and allowances['spouse_counts_as_extended']
+                    and allowances['spouse_present']
+                ):
+                    messages.error(
+                        request,
+                        f'This plan shares a combined cap of {allowances["total_extended_and_spouse_allowed"]} '
+                        f'between Spouse and Extended Family (1 slot used by Spouse, {allowed_count} extended remaining).',
+                    )
+                else:
+                    messages.error(
+                        request,
+                        f'This plan allows a maximum of {allowed_count} {relationship_name.lower()} dependents.',
+                    )
             else:
                 post_data = request.POST.copy()
                 post_data['relationship'] = relationship_name
                 form = DependentForm(post_data)
                 if form.is_valid():
-                    dependent = form.save(commit=False)
-                    dependent.policy = policy
-                    dependent.relationship = relationship_name
-                    dependent.save()
-                    messages.success(request, f'{relationship_name} added successfully.')
-                    return redirect('members:step4_children_info', pk=policy.pk)
-    
-    return render(request, 'members/step4_children_info.html', {
+                    dep_dob = form.cleaned_data.get('date_of_birth')
+                    dep_age = calculate_age(dep_dob)
+                    tier_info = resolve_dependent_tier(policy.plan, relationship_name, dep_age)
+
+                    if tier_info['out_of_age_range']:
+                        min_a, max_a = tier_info['allowed_age_range']
+                        err_msg = (
+                            f'{relationship_name} age ({dep_age}) is outside the plan limit '
+                            f'({min_a}–{max_a} years).'
+                        )
+                        form.add_error('date_of_birth', err_msg)
+                        messages.error(request, err_msg)
+                    else:
+                        dependent = form.save(commit=False)
+                        dependent.policy = policy
+                        dependent.relationship = relationship_name
+                        dependent.cover_amount = tier_info['cover_amount']
+                        dependent.premium_amount = tier_info['premium_amount']
+                        dependent.save()
+                        recalculate_policy_pricing(policy, save=True)
+
+                        if tier_info['is_included']:
+                            messages.success(
+                                request,
+                                f'{relationship_name} added (Included — R0.00/mo, Cover R{dependent.cover_amount:,.2f}).',
+                            )
+                        else:
+                            messages.success(
+                                request,
+                                f'{relationship_name} added (+R{dependent.premium_amount:,.2f}/mo, Cover R{dependent.cover_amount:,.2f}).',
+                            )
+                        return redirect('members:step4_children_info', pk=policy.pk)
+
+    all_tiers = get_plan_tiers(policy.plan)
+    child_tiers = [t for t in all_tiers if t['canonical_role'] == 'Child']
+    extended_tiers = [t for t in all_tiers if t['canonical_role'] == 'Extended Family']
+    tiers_json = json.dumps([
+        {
+            'user_type': t['user_type'],
+            'canonical_role': t['canonical_role'],
+            'age_from': t['age_from'],
+            'age_to': t['age_to'],
+            'cover': t['cover'],
+            'premium': t['premium'],
+        }
+        for t in all_tiers
+    ])
+
+    context = _base_wizard_context(request, policy, 4)
+    context.update({
         'form': form,
-        'policy': policy,
         'children': children,
         'extended_members': extended_members,
-        'children_count': children.count(),
-        'extended_count': extended_members.count(),
-        'children_allowed': children_allowed,
-        'extended_allowed': extended_allowed,
-        'step': 4,
-        'steps': range(1, 10),
+        'children_count': allowances['children_count'],
+        'extended_count': allowances['extended_count'],
+        'children_allowed': allowances['children_allowed'],
+        'extended_allowed': allowances['extended_allowed'],
+        'child_tiers': child_tiers,
+        'extended_tiers': extended_tiers,
+        'tiers_json': tiers_json,
     })
+    return render(request, 'members/step4_children_info.html', context)
+
 
 # ─── Step 5: Beneficiaries ──────────────────────────────────────────────────
 
 @validate_policy_step
 def step5_beneficiaries(request, policy):
-    """Step 5: Add beneficiaries to the policy."""
-    beneficiaries = policy.beneficiaries.all()
-    
+    """Step 5: Add beneficiaries totaling 100% benefit share."""
+    beneficiaries = policy.beneficiaries.all().order_by('id')
+    total_share = sum(b.share for b in beneficiaries)
+    form = BeneficiaryForm(policy=policy)
+
     if request.method == 'POST':
-        form = BeneficiaryForm(request.POST, policy=policy)
-        if form.is_valid():
-            beneficiary = form.save(commit=False)
-            beneficiary.policy = policy
-            beneficiary.save()
-            messages.success(request, 'Beneficiary added successfully.')
+        remove_id = request.POST.get('remove_beneficiary')
+        if remove_id:
+            beneficiary = get_object_or_404(Beneficiary, pk=remove_id, policy=policy)
+            beneficiary.delete()
+            messages.success(request, 'Beneficiary removed successfully.')
             return redirect('members:step5_beneficiaries', pk=policy.pk)
-    else:
-        form = BeneficiaryForm(policy=policy)
-    
-    return render(request, 'members/step5_beneficiaries.html', {
+
+        if 'next_step' in request.POST:
+            if not beneficiaries.exists():
+                messages.error(request, 'Please add at least one beneficiary before continuing.')
+            elif total_share != 100:
+                messages.error(
+                    request,
+                    f'Total beneficiary share must equal 100% (currently {total_share}%).',
+                )
+            else:
+                return redirect('members:step6_payment_options', pk=policy.pk)
+        else:
+            if beneficiaries.count() >= 5:
+                messages.error(request, 'You can add a maximum of 5 beneficiaries.')
+            else:
+                form = BeneficiaryForm(request.POST, policy=policy)
+                if form.is_valid():
+                    beneficiary = form.save(commit=False)
+                    beneficiary.policy = policy
+                    beneficiary.save()
+                    messages.success(request, 'Beneficiary added successfully.')
+                    return redirect('members:step5_beneficiaries', pk=policy.pk)
+
+    context = _base_wizard_context(request, policy, 5)
+    context.update({
         'form': form,
-        'policy': policy,
         'beneficiaries': beneficiaries,
-        'step': 5,
-        'steps': range(1, 10),
+        'beneficiary_count': beneficiaries.count(),
+        'total_share': total_share,
+        'at_max_beneficiaries': beneficiaries.count() >= 5,
     })
+    return render(request, 'members/step5_beneficiaries.html', context)
+
 
 # ─── Step 6: Payment Options ────────────────────────────────────────────────
 
 @validate_policy_step
 def step6_payment_options(request, policy):
-    """Step 6: Select payment options."""
+    """Step 6: Select EasyPay, Debit Order, or EFT with final itemized pricing."""
+    pricing = recalculate_policy_pricing(policy, save=True)
+    if not policy.easypay_number and policy.pk:
+        policy.easypay_number = generate_easypay_number(str(policy.pk))
+        policy.save(update_fields=['easypay_number', 'updated_at'])
+
     if request.method == 'POST':
         form = PaymentOptionsForm(request.POST, instance=policy)
         if form.is_valid():
             policy = form.save(commit=False)
-            
-            # Generate EasyPay number if not set
             if not policy.easypay_number:
                 policy.easypay_number = generate_easypay_number(str(policy.pk))
-            
+            if policy.payment_method == 'DEBIT_ORDER' and policy.bank_id and not policy.branch_code:
+                policy.branch_code = policy.bank.branch_code
             policy.save()
             return redirect('members:step7_otp_verification', pk=policy.pk)
     else:
         form = PaymentOptionsForm(instance=policy)
-    
-    return render(request, 'members/step6_payment_options.html', {
+
+    context = _base_wizard_context(request, policy, 6)
+    context.update({
         'form': form,
-        'policy': policy,
-        'step': 6,
-        'steps': range(1, 10),
+        'banks': Bank.objects.all().order_by('name'),
+        'monthly_premium': pricing['total_premium'],
+        'annual_premium': pricing['annual_premium'],
+        'first_payment_date': policy.inception_date or timezone.now().date(),
     })
+    return render(request, 'members/step6_payment_options.html', context)
+
 
 # ─── Step 7: OTP Verification ───────────────────────────────────────────────
 
 @validate_policy_step
 def step7_otp_verification(request, policy):
-    """Step 7: Verify OTP for policy confirmation."""
-    # Create or get OTP verification record
+    """Step 7: Verify OTP and Terms & Conditions consent for policy confirmation."""
     otp_verification, created = OtpVerification.objects.get_or_create(
         policy=policy,
-        defaults={'code_hash': 'dummy'}  # Will be set by generate_new_code
+        defaults={'code_hash': 'dummy'},
     )
-    
+
     otp_sent = True
     otp_delivery_error = ''
     debug_otp = None
@@ -469,13 +647,12 @@ def step7_otp_verification(request, policy):
         if form.is_valid():
             if otp_verification.check_code(form.cleaned_data['otp_code']):
                 policy.otp_confirmed = True
-                policy.save()
+                policy.save(update_fields=['otp_confirmed', 'updated_at'])
                 return redirect('members:step8_policy_summary', pk=policy.pk)
             messages.error(request, 'Invalid or expired OTP code. Please try again.')
     else:
         form = OTPConfirmForm()
 
-        # Generate and send new OTP if not already sent or expired
         if created or _otp_has_expired(otp_verification):
             otp_sent, sms_log, otp_code_plain = _send_policy_otp(policy, otp_verification)
             if otp_sent:
@@ -486,17 +663,15 @@ def step7_otp_verification(request, policy):
                 if settings.DEBUG:
                     debug_otp = otp_code_plain
 
-    return render(request, 'members/step7_otp_verification.html', {
+    context = _base_wizard_context(request, policy, 7)
+    context.update({
         'form': form,
-        'policy': policy,
-        'member': policy.member,
-        'step': 7,
-        'steps': range(1, 10),
         'otp_sent': otp_sent,
         'otp_delivery_error': otp_delivery_error,
         'masked_phone_number': _mask_phone_number(policy.member.phone_number),
         'debug_otp': debug_otp,
     })
+    return render(request, 'members/step7_otp_verification.html', context)
 
 
 @validate_policy_step
@@ -506,7 +681,7 @@ def resend_policy_otp(request, policy):
 
     otp_verification, _ = OtpVerification.objects.get_or_create(
         policy=policy,
-        defaults={'code_hash': 'dummy'}
+        defaults={'code_hash': 'dummy'},
     )
     otp_sent, sms_log, _otp_plain = _send_policy_otp(policy, otp_verification)
 
@@ -516,63 +691,104 @@ def resend_policy_otp(request, policy):
         'error': '' if otp_sent else (sms_log.detail or 'Unable to send OTP.'),
     }, status=status_code)
 
+
 # ─── Step 8: Policy Summary ────────────────────────────────────────────────
 
 @validate_policy_step
 def step8_policy_summary(request, policy):
-    """Step 8: Show policy summary before final confirmation."""
-    beneficiaries = policy.beneficiaries.all()
-    dependents = policy.dependents.all()
-    
+    """Step 8: Show full itemized policy summary and finalize submission + PDF generation."""
+    pricing = recalculate_policy_pricing(policy, save=True)
+    beneficiaries = policy.beneficiaries.all().order_by('id')
+    dependents = policy.dependents.all().order_by('relationship', 'first_name')
+    children = dependents.filter(relationship='Child')
+    extended_members = dependents.filter(relationship='Extended Family')
+
     if request.method == 'POST':
         form = PolicySummaryForm(request.POST, instance=policy)
         if form.is_valid():
             policy = form.save(commit=False)
             policy.is_complete = True
             policy.save()
-            
-            # Send confirmation email
-            send_policy_confirmation_email(policy)
-            
-            # Clear the session
-            if 'policy_id' in request.session:
-                del request.session['policy_id']
-                
+            request.session['completed_policy_id'] = policy.pk
+
+            try:
+                generate_and_save_policy_document(policy)
+            except Exception as exc:
+                logger.warning('Could not pre-generate policy PDF for %s: %s', policy.pk, exc)
+
+            if policy.member.email:
+                try:
+                    send_policy_confirmation_email(policy, pricing=pricing)
+                except Exception as exc:
+                    logger.warning('Could not send confirmation email for policy %s: %s', policy.pk, exc)
+
+            request.session.pop('policy_id', None)
             return redirect('members:step9_policy_confirmation', pk=policy.pk)
     else:
         form = PolicySummaryForm(instance=policy)
-    
-    return render(request, 'members/step8_policy_summary.html', {
+
+    context = _base_wizard_context(request, policy, 8)
+    context.update({
         'form': form,
-        'policy': policy,
         'beneficiaries': beneficiaries,
         'dependents': dependents,
-        'step': 8,
-        'steps': range(1, 10),
+        'children': children,
+        'extended_members': extended_members,
+        'monthly_premium': pricing['total_premium'],
+        'annual_premium': pricing['annual_premium'],
+        'spouse_present': bool((policy.member.spouse_first_name or '').strip()),
+        'beneficiaries_share_total': sum(b.share for b in beneficiaries),
     })
+    return render(request, 'members/step8_policy_summary.html', context)
+
 
 # ─── Step 9: Policy Confirmation ───────────────────────────────────────────
 
 def step9_policy_confirmation(request, pk):
-    """Step 9: Show policy confirmation."""
+    """Step 9: Show completed application confirmation and Policy PDF download."""
     policy = get_object_or_404(Policy, pk=pk)
-    
-    return render(request, 'members/step9_policy_confirmation.html', {
-        'policy': policy,
-        'step': 9,
-        'steps': range(1, 10),
+    if not policy.is_complete:
+        messages.warning(request, 'You must confirm your application summary first.')
+        return redirect('members:step8_policy_summary', pk=policy.pk)
+
+    if not policy.document:
+        try:
+            generate_and_save_policy_document(policy)
+        except Exception as exc:
+            logger.warning('Could not generate policy PDF on step 9 for %s: %s', policy.pk, exc)
+
+    pricing = recalculate_policy_pricing(policy, save=False)
+    dependents = policy.dependents.all().order_by('relationship', 'first_name')
+    beneficiaries = policy.beneficiaries.all().order_by('id')
+
+    context = _base_wizard_context(request, policy, 9)
+    context.update({
+        'dependents': dependents,
+        'beneficiaries': beneficiaries,
+        'monthly_premium': pricing['total_premium'],
+        'annual_premium': pricing['annual_premium'],
+        'spouse_present': bool((policy.member.spouse_first_name or '').strip()),
     })
+    return render(request, 'members/step9_policy_confirmation.html', context)
+
 
 # ─── Helper Functions ──────────────────────────────────────────────────────
 
-def send_policy_confirmation_email(policy):
-    """Send policy confirmation email to the member."""
+def send_policy_confirmation_email(policy, pricing=None):
+    """Send policy confirmation email to the member (HTML + plain text fallback)."""
+    if not policy.member.email:
+        return False
+
+    pricing = pricing or recalculate_policy_pricing(policy, save=False)
     subject = f'Your Policy #{policy.policy_number} Confirmation'
-    html_message = render_to_string('emails/policy_confirmation.html', {
+    email_context = {
         'policy': policy,
-    })
+        'member': policy.member,
+        'pricing': pricing,
+    }
+    html_message = render_to_string('members/email/policy_confirmation.html', email_context)
     plain_message = strip_tags(html_message)
-    
+
     send_mail(
         subject=subject,
         message=plain_message,
@@ -581,6 +797,8 @@ def send_policy_confirmation_email(policy):
         html_message=html_message,
         fail_silently=False,
     )
+    return True
+
 
 # ─── Incomplete Applications List ──────────────────────────────────────────
 
@@ -589,16 +807,15 @@ class IncompleteApplicationsList(ListView):
     model = Policy
     template_name = 'members/incomplete_applications.html'
     context_object_name = 'policies'
-    
+
     def get_queryset(self):
         """Return only incomplete policies, ordered by most recently updated."""
         return Policy.objects.filter(
             is_complete=False,
-            member__isnull=False
+            member__isnull=False,
         ).select_related('member').order_by('-updated_at')
-    
+
     def get_context_data(self, **kwargs):
-        """Add additional context data."""
         context = super().get_context_data(**kwargs)
         context['title'] = 'Incomplete Applications'
         return context

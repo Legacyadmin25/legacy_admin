@@ -240,6 +240,9 @@
                   
                   <!-- Plan Header -->
                   <h4 class="text-lg font-semibold text-gray-900 plan-name">{{ plan.name }}</h4>
+                  {% if plan.scheme_name %}
+                  <p class="text-xs font-medium text-blue-600 mb-1">{{ plan.scheme_name }}</p>
+                  {% endif %}
                   
                   <!-- Plan Description -->
                   {% if plan.description %}
@@ -249,7 +252,7 @@
                   <!-- Premium Amount -->
                   <div class="price-tag">
                     <span class="currency-symbol">R</span>{{ plan.premium|floatformat:2 }}
-                    <span class="price-period">per month</span>
+                    <span class="price-period">retail base / month</span>
                   </div>
                   
                   <!-- Plan Features -->
@@ -490,360 +493,166 @@ function updateMemberAllowances(spousesAllowed, childrenAllowed, extendedAllowed
 
 // Function to update premium and cover amount displays
 function updatePremiumAndCoverDisplays(premiumAmount, coverAmount, policyType) {
-  console.log('Updating premium and cover displays:', premiumAmount, coverAmount, policyType);
-  
-  // Format currency values
-  const formattedPremium = 'R' + parseFloat(premiumAmount).toFixed(2);
-  const formattedCover = 'R' + parseFloat(coverAmount).toFixed(2);
-  
-  // Set the premium amount in the hidden form field
+  const formattedPremium = 'R' + parseFloat(premiumAmount || 0).toFixed(2);
+  const formattedCover = 'R' + parseFloat(coverAmount || 0).toFixed(2);
+
+  const premiumDisplay = document.getElementById('premium-display');
+  const coverDisplay = document.getElementById('cover-display');
+  if (premiumDisplay) premiumDisplay.textContent = formattedPremium;
+  if (coverDisplay) coverDisplay.textContent = formattedCover;
+
   const premiumInput = document.getElementById('id_premium_amount');
-  if (premiumInput) {
-    premiumInput.value = parseFloat(premiumAmount).toFixed(2);
-  }
-  
-  // Set the cover amount in the hidden form field
   const coverInput = document.getElementById('id_cover_amount');
-  if (coverInput) {
-    coverInput.value = parseFloat(coverAmount).toFixed(2);
-  }
-  
-  // Show the premium amount group
+  if (premiumInput) premiumInput.value = parseFloat(premiumAmount || 0).toFixed(2);
+  if (coverInput) coverInput.value = parseFloat(coverAmount || 0).toFixed(2);
+
   const premiumGroup = document.getElementById('premium-amount-group');
   if (premiumGroup) {
     premiumGroup.style.display = 'block';
+    premiumGroup.style.opacity = '1';
   }
-  
-  // Show the cover amount group if policy type is cash
+
   const coverGroup = document.getElementById('cover-amount-group');
   if (coverGroup) {
-    if (policyType === 'cash') {
+    if (policyType === 'cash' || parseFloat(coverAmount || 0) > 0) {
       coverGroup.style.display = 'block';
+      coverGroup.style.opacity = '1';
     } else {
       coverGroup.style.display = 'none';
     }
   }
 }
 
-// Function to update tier information
+// Function to update tier information table
 function updateTierInformation(tiers) {
-  console.log('Updating tier information:', tiers);
-  
-  // Get the tier table and body
   const tierTable = document.getElementById('member-tiers-table');
   const tierBody = document.getElementById('member-tiers-body');
-  
+  const noTiersMessage = document.getElementById('no-tiers-message');
+
   if (!tierTable || !tierBody) return;
-  
-  // Clear existing content
   tierBody.innerHTML = '';
-  
-  // Show the table if we have tiers
+
   if (tiers && tiers.length > 0) {
     tierTable.style.display = 'table';
-    
-    // Add rows for each tier
+    if (noTiersMessage) noTiersMessage.style.display = 'none';
+
     tiers.forEach(tier => {
-      const ageFrom = tier.age_from || 0;
-      const ageTo = tier.age_to || 99;
-      const premium = parseFloat(tier.premium || 0).toFixed(2);
-      const cover = parseFloat(tier.cover || 0).toFixed(2);
-      const memberType = tier.member_type || 'Main';
-      
+      const ageFrom = tier.age_from ?? 0;
+      const ageTo = tier.age_to ?? 99;
+      const premVal = parseFloat(tier.premium || 0);
+      const coverVal = parseFloat(tier.cover || 0).toFixed(2);
+      const memberType = tier.member_type || tier.canonical_role || 'Dependent';
+
       const row = document.createElement('tr');
-      
-      // Member Type cell
+
       const typeCell = document.createElement('td');
-      typeCell.className = 'px-4 py-3 whitespace-nowrap text-sm text-gray-500';
+      typeCell.className = 'px-4 py-3 whitespace-nowrap text-sm font-medium text-gray-700';
       typeCell.textContent = memberType;
       row.appendChild(typeCell);
-      
-      // Age Range cell
+
       const ageCell = document.createElement('td');
       ageCell.className = 'px-4 py-3 whitespace-nowrap text-sm text-gray-500';
-      ageCell.textContent = `${ageFrom} - ${ageTo} years`;
+      ageCell.textContent = `${ageFrom} - ${ageTo} yrs`;
       row.appendChild(ageCell);
-      
-      // Cover Amount cell
+
       const coverCell = document.createElement('td');
       coverCell.className = 'px-4 py-3 whitespace-nowrap text-sm text-gray-500';
-      coverCell.textContent = `R${cover}`;
+      coverCell.textContent = `R${coverVal}`;
       row.appendChild(coverCell);
-      
-      // Premium cell
+
       const premiumCell = document.createElement('td');
-      premiumCell.className = 'px-4 py-3 whitespace-nowrap text-sm text-gray-500';
-      premiumCell.textContent = `R${premium}`;
+      premiumCell.className = 'px-4 py-3 whitespace-nowrap text-sm font-medium ' + (premVal > 0 ? 'text-amber-500' : 'text-emerald-500');
+      premiumCell.textContent = premVal > 0 ? `+R${premVal.toFixed(2)}/mo` : 'Included (R0.00)';
       row.appendChild(premiumCell);
-      
-      // Add the row to the table body
+
       tierBody.appendChild(row);
     });
   } else {
-    // Hide the table if no tiers
     tierTable.style.display = 'none';
+    if (noTiersMessage) noTiersMessage.style.display = 'block';
   }
 }
 
-document.addEventListener('DOMContentLoaded', function() {
-  console.log('DOM fully loaded');
-  
-  // Initialize the first available plan if none is selected
-  const initializePlanSelection = () => {
-    const selectedPlanId = document.getElementById('id_plan').value;
-    const planCards = document.querySelectorAll('.plan-card:not(.disabled)');
-    
-    if (planCards.length > 0) {
-      // If a plan is already selected, trigger its selection
-      if (selectedPlanId) {
-        const selectedCard = document.querySelector(`.plan-card[data-plan-id="${selectedPlanId}"]`);
-        if (selectedCard) {
-          selectPlan(selectedCard, selectedPlanId);
-          return;
-        }
-      }
-      
-      // Otherwise select the first available plan
-      const firstPlanCard = planCards[0];
-      const firstPlanId = firstPlanCard.getAttribute('data-plan-id');
-      selectPlan(firstPlanCard, firstPlanId);
-    } else {
-      console.log('No eligible plans available');
+window.selectPlan = function(cardElement, planId) {
+  if (!cardElement || cardElement.classList.contains('disabled')) {
+    return;
+  }
+
+  document.querySelectorAll('.plan-card').forEach(card => card.classList.remove('selected'));
+  cardElement.classList.add('selected');
+
+  const planInput = document.getElementById('id_plan');
+  if (planInput) planInput.value = planId;
+  const hiddenSelected = document.getElementById('selected_plan');
+  if (hiddenSelected) hiddenSelected.value = planId;
+
+  const premiumAmount = cardElement.getAttribute('data-premium-amount') || '0';
+  const coverAmount = cardElement.getAttribute('data-cover-amount') || '0';
+  const spousesAllowed = parseInt(cardElement.getAttribute('data-spouses-allowed') || '0', 10);
+  const childrenAllowed = parseInt(cardElement.getAttribute('data-children-allowed') || '0', 10);
+  const extendedAllowed = parseInt(cardElement.getAttribute('data-extended-allowed') || '0', 10);
+  const policyType = cardElement.getAttribute('data-policy-type') || 'service';
+
+  let planTiers = [];
+  try {
+    const tiersData = cardElement.getAttribute('data-plan-tiers');
+    if (tiersData && tiersData !== '[]') {
+      planTiers = JSON.parse(tiersData);
     }
-  };
-  
-  // Call the initialization function
-  initializePlanSelection();
-  
-  // Handle Save and Exit button click
+  } catch (e) {
+    console.error('Error parsing plan tiers:', e);
+  }
+
+  updateMemberAllowances(spousesAllowed, childrenAllowed, extendedAllowed);
+  updatePremiumAndCoverDisplays(premiumAmount, coverAmount, policyType);
+  updateTierInformation(planTiers);
+};
+
+window.validateForm = function(event) {
+  const selectedPlanId = document.getElementById('id_plan')?.value;
+  if (!selectedPlanId) {
+    event.preventDefault();
+    alert('Please select a plan before continuing.');
+    return false;
+  }
+  const selectedCard = document.querySelector(`.plan-card[data-plan-id="${selectedPlanId}"]`);
+  if (selectedCard && selectedCard.classList.contains('disabled')) {
+    event.preventDefault();
+    alert('The selected plan is not available in your scheme. Please select another plan.');
+    return false;
+  }
+  return true;
+};
+
+document.addEventListener('DOMContentLoaded', function() {
+  const selectedPlanId = document.getElementById('id_plan')?.value;
+  const planCards = document.querySelectorAll('.plan-card:not(.disabled)');
+  if (planCards.length > 0) {
+    const matchingCard = selectedPlanId
+      ? document.querySelector(`.plan-card[data-plan-id="${selectedPlanId}"]:not(.disabled)`)
+      : null;
+    const targetCard = matchingCard || planCards[0];
+    window.selectPlan(targetCard, targetCard.getAttribute('data-plan-id'));
+  }
+
   const saveExitBtn = document.querySelector('.save-exit-btn');
   if (saveExitBtn) {
     saveExitBtn.addEventListener('click', function() {
-      // Submit the form first to save changes
       const form = document.getElementById('mainForm');
       if (form) {
-        fetch(form.action, {
+        fetch(form.action || window.location.href, {
           method: 'POST',
           body: new FormData(form),
           headers: {
             'X-Requested-With': 'XMLHttpRequest',
-            'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]').value
+            'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]')?.value || ''
           }
-        })
-        .then(() => {
-          // After saving, redirect to incomplete applications
-          window.location.href = this.getAttribute('data-url');
-        })
-        .catch(error => {
-          console.error('Error saving form:', error);
-          // Still redirect even if there's an error
+        }).finally(() => {
           window.location.href = this.getAttribute('data-url');
         });
       }
     });
   }
-  // Handle plan selection
-  function selectPlan(cardElement, planId) {
-    console.log('selectPlan called with planId:', planId);
-    
-    // Check if the card is disabled (not in member's scheme)
-    if (cardElement.classList.contains('disabled')) {
-      console.log('Plan not available in member scheme');
-      return;
-    }
-    
-    // Remove selected class from all cards
-    document.querySelectorAll('.plan-card').forEach(card => {
-      card.classList.remove('selected');
-    });
-
-    // Add selected class to clicked card
-    cardElement.classList.add('selected');
-    
-    // Update the hidden input with the selected plan ID
-    document.getElementById('id_plan').value = planId;
-    
-    // Get the plan data from the data attributes
-    const premiumAmount = cardElement.getAttribute('data-premium-amount') || '0';
-    const coverAmount = cardElement.getAttribute('data-cover-amount') || '0';
-    const spousesAllowed = parseInt(cardElement.getAttribute('data-spouses-allowed') || '0');
-    const childrenAllowed = parseInt(cardElement.getAttribute('data-children-allowed') || '0');
-    const extendedAllowed = parseInt(cardElement.getAttribute('data-extended-allowed') || '0');
-    const policyType = cardElement.getAttribute('data-policy-type') || 'cash';
-    
-    // Try to parse plan tiers data
-    let planTiers = [];
-    try {
-      const tiersData = cardElement.getAttribute('data-plan-tiers');
-      if (tiersData && tiersData !== '[]') {
-        planTiers = JSON.parse(tiersData);
-        console.log('Parsed plan tiers:', planTiers);
-      }
-    } catch (e) {
-      console.error('Error parsing plan tiers:', e);
-      console.error('Raw tiers data:', cardElement.getAttribute('data-plan-tiers'));
-    }
-    
-    // Update member allowances section
-    updateMemberAllowances(spousesAllowed, childrenAllowed, extendedAllowed);
-    
-    // Update premium and cover amount displays
-    updatePremiumAndCoverDisplays(premiumAmount, coverAmount, policyType);
-    
-    // Update tier information if available
-    if (planTiers.length > 0) {
-      updateTierInformation(planTiers);
-    }
-    
-    // Show the amount groups
-    const premiumGroup = document.getElementById('premium-amount-group');
-    const coverGroup = document.getElementById('cover-amount-group');
-    
-    if (premiumGroup) {
-      premiumGroup.style.display = 'block';
-      premiumGroup.style.opacity = '1';
-    }
-    
-    if (coverGroup) {
-      coverGroup.style.display = 'block';
-      coverGroup.style.opacity = '1';
-    }
-    
-    // Update the input values
-    if (premiumInput) {
-      premiumInput.value = premiumAmount;
-    }
-    
-    if (coverInput) {
-      coverInput.value = coverAmount;
-    }
-    
-    // Update member allowances
-    document.getElementById('spouses-allowed').textContent = spousesAllowed;
-    document.getElementById('children-allowed').textContent = childrenAllowed;
-    document.getElementById('extended-allowed').textContent = extendedAllowed;
-    
-    // Update member tiers table
-    const tiersTable = document.getElementById('member-tiers-table');
-    const tiersBody = document.getElementById('member-tiers-body');
-    const noTiersMessage = document.getElementById('no-tiers-message');
-    
-    // Clear existing rows
-    tiersBody.innerHTML = '';
-    
-    // Add rows for each tier
-    if (memberTiers && memberTiers.length > 0) {
-      tiersTable.style.display = 'table';
-      noTiersMessage.style.display = 'none';
-      
-      memberTiers.forEach(tier => {
-        const row = document.createElement('tr');
-        
-        // User Type cell
-        const typeCell = document.createElement('td');
-        typeCell.className = 'px-4 py-3 whitespace-nowrap text-sm text-gray-900';
-        typeCell.textContent = tier.user_type || 'Unknown';
-        row.appendChild(typeCell);
-        
-        // Age Range cell
-        const ageCell = document.createElement('td');
-        ageCell.className = 'px-4 py-3 whitespace-nowrap text-sm text-gray-900';
-        ageCell.textContent = `${tier.age_from} - ${tier.age_to}`;
-        row.appendChild(ageCell);
-        
-        // Cover cell
-        const coverCell = document.createElement('td');
-        coverCell.className = 'px-4 py-3 whitespace-nowrap text-sm text-gray-900';
-        coverCell.textContent = `R ${parseFloat(tier.cover).toFixed(2)}`;
-        row.appendChild(coverCell);
-        
-        // Premium cell
-        const premiumCell = document.createElement('td');
-        premiumCell.className = 'px-4 py-3 whitespace-nowrap text-sm text-gray-900';
-        premiumCell.textContent = `R ${parseFloat(tier.premium).toFixed(2)}`;
-        row.appendChild(premiumCell);
-        
-        tiersBody.appendChild(row);
-      });
-    } else {
-      tiersTable.style.display = 'none';
-      noTiersMessage.style.display = 'block';
-    }
-    
-    // Scroll to the policy details section
-    const policyDetailsSection = document.querySelector('.policy-details-section');
-    if (policyDetailsSection) {
-      setTimeout(() => {
-        policyDetailsSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 100);
-    }
-  }
-  
-  // Initialize the form with the first plan selected if available
-  document.addEventListener('DOMContentLoaded', function() {
-    console.log('DOM fully loaded');
-    
-    // Select the first plan by default
-    const firstPlanCard = document.querySelector('.plan-card');
-    if (firstPlanCard) {
-      const planId = firstPlanCard.getAttribute('data-plan-id');
-      if (planId) {
-        console.log('Selecting first plan:', planId);
-        // Use a small timeout to ensure the DOM is fully ready
-        setTimeout(() => {
-          selectPlan(firstPlanCard, planId);
-        }, 100);
-      }
-    }
-  });
-  
-  // Initialize date picker
-  if (typeof flatpickr !== 'undefined') {
-    flatpickr("#id_start_date", {
-      minDate: "today",
-      dateFormat: "Y-m-d",
-      disable: [
-        function(date) {
-          // Disable weekends
-          return (date.getDay() === 0 || date.getDay() === 6);
-        }
-      ],
-    });
-  }
-  
-  // Form validation - expose to window object for form onsubmit
-  window.validateForm = function(event) {
-    // Check if a plan is selected
-    const selectedPlanId = document.getElementById('id_plan').value;
-    if (!selectedPlanId) {
-      event.preventDefault();
-      alert('Please select a plan before continuing.');
-      return false;
-    }
-    
-    // Check if the selected plan is in the member's scheme
-    const selectedCard = document.querySelector(`.plan-card[data-plan-id="${selectedPlanId}"]`);
-    if (selectedCard && selectedCard.classList.contains('disabled')) {
-      event.preventDefault();
-      alert('The selected plan is not available in your scheme. Please select another plan.');
-      return false;
-    }
-    
-    return true;
-  };
-  
-  // Add data attributes to plan cards for easier access
-  document.querySelectorAll('.plan-card').forEach(card => {
-    const planId = card.getAttribute('data-plan-id');
-    // Get the plan data from the data attributes
-    const coverAmount = card.querySelector('[data-cover-amount]')?.getAttribute('data-cover-amount') || '0';
-    const premiumAmount = card.querySelector('[data-premium-amount]')?.getAttribute('data-premium-amount') || '0';
-    
-    card.setAttribute('data-plan-data', JSON.stringify({
-      cover_amount: coverAmount,
-      premium_amount: premiumAmount
-    }));
-  });
 });
 </script>
 {% endblock %}

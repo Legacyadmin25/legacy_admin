@@ -122,7 +122,7 @@ from settings_app.utils.validation import luhn_checksum  # adjust if it's elsewh
 class AgentForm(forms.ModelForm):
     class Meta:
         model = Agent
-        fields = '__all__'
+        exclude = ['user', 'diy_token', 'diy_token_created']
         widgets = {
             'commission_percentage': forms.TextInput(attrs={'placeholder': '%'}),
             'commission_rand_value': forms.TextInput(),
@@ -168,24 +168,26 @@ class AgentForm(forms.ModelForm):
             self.fields['address3'].initial = ''
             self.fields['code'].initial = ''
 
-        if user and not user.is_superuser:
-            if user_has_role(user, 'Branch Owner', 'Scheme Manager', 'Internal Admin'):
-                self.fields['scheme'].queryset = get_user_accessible_schemes(user)
+        if user and not (user.is_superuser or user_has_role(user, 'Administrator')):
+            accessible_schemes = get_user_accessible_schemes(user)
+            self.fields['scheme'].queryset = accessible_schemes
+            if not self.instance.pk and accessible_schemes.count() == 1:
+                self.fields['scheme'].initial = accessible_schemes.first()
 
     def clean_id_number(self):
-        idn = self.cleaned_data.get('id_number', '').strip()
+        idn = (self.cleaned_data.get('id_number') or '').strip()
         if idn and (len(idn) != 13 or not idn.isdigit() or not luhn_checksum(idn)):
             raise ValidationError("Invalid South African ID number.")
         return idn if idn else None
 
     def clean_contact_number(self):
-        contact = self.cleaned_data.get('contact_number', '').strip()
+        contact = (self.cleaned_data.get('contact_number') or '').strip()
         if contact and (not contact.isdigit() or len(contact) != 10):
             raise ValidationError("Contact number must be exactly 10 digits.")
         return contact
 
     def clean_email(self):
-        email = self.cleaned_data.get('email', '').strip()
+        email = (self.cleaned_data.get('email') or '').strip()
         if email:
             validate_email(email)
         return email

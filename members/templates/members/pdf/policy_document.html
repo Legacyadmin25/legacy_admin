@@ -133,11 +133,8 @@
         {% if company_logo %}
         <img src="{{ company_logo }}" alt="{{ company_name }} Logo" class="logo">
         {% endif %}
-        {% if policy.scheme %}
+        {% if policy.scheme and policy.scheme.logo %}
         <img src="{{ policy.scheme.logo.url }}" alt="{{ policy.scheme.name }} Logo" class="logo">
-        {% endif %}
-        {% if policy.plan.underwriter and policy.plan.underwriter.logo %}
-        <img src="{{ policy.plan.underwriter.logo.url }}" alt="{{ policy.plan.underwriter.name }} Logo" class="logo">
         {% endif %}
     </div>
 
@@ -151,24 +148,24 @@
                 <div class="info-value">{{ policy.policy_number }}</div>
             </div>
             <div class="info-item">
-                <div class="info-label">Scheme</div>
-                <div class="info-value">{{ policy.scheme.name }}</div>
+                <div class="info-label">Scheme / Parlour</div>
+                <div class="info-value">{{ policy.scheme.name|default:"—" }}</div>
             </div>
             <div class="info-item">
                 <div class="info-label">Plan</div>
-                <div class="info-value">{{ policy.plan.name }}</div>
+                <div class="info-value">{{ policy.plan.name|default:"—" }}</div>
             </div>
             <div class="info-item">
                 <div class="info-label">Underwriter</div>
-                <div class="info-value">{{ policy.plan.underwriter.name }}{% if policy.plan.underwriter.fsp_number %} (FSP: {{ policy.plan.underwriter.fsp_number }}){% endif %}</div>
+                <div class="info-value">{{ policy.plan.underwriter|default:"—" }}</div>
             </div>
             <div class="info-item">
                 <div class="info-label">Start Date</div>
-                <div class="info-value">{{ policy.start_date|date:"F j, Y" }}</div>
+                <div class="info-value">{{ policy.start_date|date:"F j, Y"|default:"Today" }}</div>
             </div>
             <div class="info-item">
-                <div class="info-label">Status</div>
-                <div class="info-value">Active</div>
+                <div class="info-label">Waiting Period</div>
+                <div class="info-value">{{ policy.plan.waiting_period|default:6 }} months</div>
             </div>
             <div class="info-item">
                 <div class="info-label">Issue Date</div>
@@ -182,11 +179,11 @@
         <div class="info-grid">
             <div class="info-item">
                 <div class="info-label">Full Name</div>
-                <div class="info-value">{{ member.get_full_name }}</div>
+                <div class="info-value">{{ member.full_name }}</div>
             </div>
             <div class="info-item">
-                <div class="info-label">ID Number</div>
-                <div class="info-value">{{ member.id_number }}</div>
+                <div class="info-label">ID / Passport Number</div>
+                <div class="info-value">{{ member.id_number|default:member.passport_number|default:"—" }}</div>
             </div>
             <div class="info-item">
                 <div class="info-label">Date of Birth</div>
@@ -194,7 +191,7 @@
             </div>
             <div class="info-item">
                 <div class="info-label">Gender</div>
-                <div class="info-value">{{ member.get_gender_display }}</div>
+                <div class="info-value">{{ member.gender }}</div>
             </div>
             <div class="info-item">
                 <div class="info-label">Phone Number</div>
@@ -202,47 +199,46 @@
             </div>
             <div class="info-item">
                 <div class="info-label">Email</div>
-                <div class="info-value">{{ member.email }}</div>
+                <div class="info-value">{{ member.email|default:"—" }}</div>
             </div>
             <div class="info-item">
                 <div class="info-label">Physical Address</div>
                 <div class="info-value">
-                    {{ member.street_address }}<br>
-                    {{ member.suburb }}<br>
-                    {{ member.city }}<br>
-                    {{ member.postal_code }}
+                    {{ member.physical_address_line_1 }}<br>
+                    {% if member.physical_address_line_2 %}{{ member.physical_address_line_2 }}<br>{% endif %}
+                    {{ member.physical_address_city }} {{ member.physical_address_postal_code }}
                 </div>
             </div>
         </div>
     </div>
 
-    {% if spouse %}
+    {% if spouse_present %}
     <div class="section">
         <div class="section-title">Spouse Information</div>
         <div class="info-grid">
             <div class="info-item">
                 <div class="info-label">Full Name</div>
-                <div class="info-value">{{ spouse.first_name }} {{ spouse.last_name }}</div>
+                <div class="info-value">{{ member.spouse_first_name }} {{ member.spouse_last_name }}</div>
             </div>
             <div class="info-item">
-                <div class="info-label">ID Number</div>
-                <div class="info-value">{{ spouse.id_number }}</div>
+                <div class="info-label">ID / Passport Number</div>
+                <div class="info-value">{{ member.spouse_id_number|default:member.spouse_passport_number|default:"—" }}</div>
             </div>
             <div class="info-item">
                 <div class="info-label">Date of Birth</div>
-                <div class="info-value">{{ spouse.date_of_birth|date:"F j, Y" }}</div>
+                <div class="info-value">{{ member.spouse_date_of_birth|date:"F j, Y"|default:"—" }}</div>
             </div>
             <div class="info-item">
                 <div class="info-label">Gender</div>
-                <div class="info-value">{{ spouse.get_gender_display }}</div>
+                <div class="info-value">{{ member.spouse_gender|default:"—" }}</div>
             </div>
             <div class="info-item">
                 <div class="info-label">Cover Amount</div>
-                <div class="info-value">R {{ spouse.cover_amount|floatformat:2 }}</div>
+                <div class="info-value">R {{ pricing.spouse_cover|floatformat:2 }}</div>
             </div>
             <div class="info-item">
-                <div class="info-label">Premium</div>
-                <div class="info-value">R {{ spouse.premium|floatformat:2 }}</div>
+                <div class="info-label">Monthly Cost</div>
+                <div class="info-value">{% if pricing.spouse_extra_premium > 0 %}+R {{ pricing.spouse_extra_premium|floatformat:2 }}{% else %}Included (R0.00){% endif %}</div>
             </div>
         </div>
     </div>
@@ -259,18 +255,18 @@
                     <th>Date of Birth</th>
                     <th>Gender</th>
                     <th>Cover Amount</th>
-                    <th>Premium</th>
+                    <th>Monthly Cost</th>
                 </tr>
             </thead>
             <tbody>
                 {% for child in children %}
                 <tr>
                     <td>{{ child.first_name }} {{ child.last_name }}</td>
-                    <td>{{ child.id_number }}</td>
+                    <td>{{ child.id_number|default:"—" }}</td>
                     <td>{{ child.date_of_birth|date:"F j, Y" }}</td>
-                    <td>{{ child.get_gender_display }}</td>
+                    <td>{{ child.gender }}</td>
                     <td>R {{ child.cover_amount|floatformat:2 }}</td>
-                    <td>R {{ child.premium|floatformat:2 }}</td>
+                    <td>{% if child.premium_amount > 0 %}+R {{ child.premium_amount|floatformat:2 }}{% else %}Included (R0.00){% endif %}</td>
                 </tr>
                 {% endfor %}
             </tbody>
@@ -288,21 +284,19 @@
                     <th>ID Number</th>
                     <th>Date of Birth</th>
                     <th>Gender</th>
-                    <th>Relationship</th>
                     <th>Cover Amount</th>
-                    <th>Premium</th>
+                    <th>Extra Premium</th>
                 </tr>
             </thead>
             <tbody>
-                {% for member in extended_family %}
+                {% for dep in extended_family %}
                 <tr>
-                    <td>{{ member.first_name }} {{ member.last_name }}</td>
-                    <td>{{ member.id_number }}</td>
-                    <td>{{ member.date_of_birth|date:"F j, Y" }}</td>
-                    <td>{{ member.get_gender_display }}</td>
-                    <td>{{ member.get_relationship_display }}</td>
-                    <td>R {{ member.cover_amount|floatformat:2 }}</td>
-                    <td>R {{ member.premium|floatformat:2 }}</td>
+                    <td>{{ dep.first_name }} {{ dep.last_name }}</td>
+                    <td>{{ dep.id_number|default:"—" }}</td>
+                    <td>{{ dep.date_of_birth|date:"F j, Y" }}</td>
+                    <td>{{ dep.gender }}</td>
+                    <td>R {{ dep.cover_amount|floatformat:2 }}</td>
+                    <td>{% if dep.premium_amount > 0 %}+R {{ dep.premium_amount|floatformat:2 }}{% else %}Included (R0.00){% endif %}</td>
                 </tr>
                 {% endfor %}
             </tbody>
@@ -319,18 +313,16 @@
                     <th>Name</th>
                     <th>ID Number</th>
                     <th>Relationship</th>
-                    <th>Contact Number</th>
-                    <th>Percentage</th>
+                    <th>Share %</th>
                 </tr>
             </thead>
             <tbody>
                 {% for beneficiary in beneficiaries %}
                 <tr>
                     <td>{{ beneficiary.first_name }} {{ beneficiary.last_name }}</td>
-                    <td>{{ beneficiary.id_number }}</td>
-                    <td>{{ beneficiary.get_relationship_display }}</td>
-                    <td>{{ beneficiary.phone_number }}</td>
-                    <td>{{ beneficiary.percentage }}%</td>
+                    <td>{{ beneficiary.id_number|default:"—" }}</td>
+                    <td>{{ beneficiary.relationship_to_main_member }}</td>
+                    <td>{{ beneficiary.share }}%</td>
                 </tr>
                 {% endfor %}
             </tbody>
@@ -339,46 +331,46 @@
     {% endif %}
 
     <div class="section">
-        <div class="section-title">Coverage Summary</div>
+        <div class="section-title">Coverage & Premium Summary</div>
         <table>
             <thead>
                 <tr>
-                    <th>Member</th>
+                    <th>Member / Category</th>
                     <th>Cover Amount</th>
-                    <th>Premium</th>
+                    <th>Monthly Premium</th>
                 </tr>
             </thead>
             <tbody>
                 <tr>
-                    <td>{{ member.get_full_name }} (Main Member)</td>
-                    <td>R {{ policy.plan.cover_amount|floatformat:2 }}</td>
-                    <td>R {{ policy.plan.premium|floatformat:2 }}</td>
+                    <td>{{ member.full_name }} (Main Member Base Plan)</td>
+                    <td>R {{ pricing.main_cover|floatformat:2 }}</td>
+                    <td>R {{ pricing.base_premium|floatformat:2 }}</td>
                 </tr>
-                {% if spouse %}
+                {% if spouse_present %}
                 <tr>
-                    <td>{{ spouse.first_name }} {{ spouse.last_name }} (Spouse)</td>
-                    <td>R {{ spouse.cover_amount|floatformat:2 }}</td>
-                    <td>R {{ spouse.premium|floatformat:2 }}</td>
+                    <td>{{ member.spouse_first_name }} {{ member.spouse_last_name }} (Spouse)</td>
+                    <td>R {{ pricing.spouse_cover|floatformat:2 }}</td>
+                    <td>{% if pricing.spouse_extra_premium > 0 %}+R {{ pricing.spouse_extra_premium|floatformat:2 }}{% else %}Included (R0.00){% endif %}</td>
                 </tr>
                 {% endif %}
                 {% for child in children %}
                 <tr>
                     <td>{{ child.first_name }} {{ child.last_name }} (Child)</td>
                     <td>R {{ child.cover_amount|floatformat:2 }}</td>
-                    <td>R {{ child.premium|floatformat:2 }}</td>
+                    <td>{% if child.premium_amount > 0 %}+R {{ child.premium_amount|floatformat:2 }}{% else %}Included (R0.00){% endif %}</td>
                 </tr>
                 {% endfor %}
-                {% for member in extended_family %}
+                {% for dep in extended_family %}
                 <tr>
-                    <td>{{ member.first_name }} {{ member.last_name }} ({{ member.get_relationship_display }})</td>
-                    <td>R {{ member.cover_amount|floatformat:2 }}</td>
-                    <td>R {{ member.premium|floatformat:2 }}</td>
+                    <td>{{ dep.first_name }} {{ dep.last_name }} (Extended Family)</td>
+                    <td>R {{ dep.cover_amount|floatformat:2 }}</td>
+                    <td>{% if dep.premium_amount > 0 %}+R {{ dep.premium_amount|floatformat:2 }}{% else %}Included (R0.00){% endif %}</td>
                 </tr>
                 {% endfor %}
                 <tr class="total-row">
                     <td>Total</td>
-                    <td>R {{ total_cover|floatformat:2 }}</td>
-                    <td>R {{ total_premium|floatformat:2 }}</td>
+                    <td>R {{ pricing.total_cover|floatformat:2 }}</td>
+                    <td>R {{ pricing.total_premium|floatformat:2 }}</td>
                 </tr>
             </tbody>
         </table>
@@ -390,8 +382,8 @@
             <div class="payment-title">Payment Method: {{ policy.get_payment_method_display }}</div>
             <div class="payment-grid">
                 <div class="info-item">
-                    <div class="info-label">Monthly Premium</div>
-                    <div class="info-value">R {{ total_premium|floatformat:2 }}</div>
+                    <div class="info-label">Total Monthly Premium</div>
+                    <div class="info-value">R {{ pricing.total_premium|floatformat:2 }}</div>
                 </div>
                 <div class="info-item">
                     <div class="info-label">Due Date</div>
@@ -405,16 +397,22 @@
                 <div class="info-label">Easypay Number</div>
                 <div class="info-value">{{ policy.easypay_number }}</div>
             </div>
+            {% if policy.barcode or policy.qr_code %}
             <div class="payment-codes">
+                {% if policy.barcode %}
                 <div class="code-container">
                     <div class="info-label">Barcode</div>
                     <img src="{{ policy.barcode.url }}" alt="Easypay Barcode" class="code-image">
                 </div>
+                {% endif %}
+                {% if policy.qr_code %}
                 <div class="code-container">
                     <div class="info-label">QR Code</div>
                     <img src="{{ policy.qr_code.url }}" alt="Easypay QR Code" class="code-image">
                 </div>
+                {% endif %}
             </div>
+            {% endif %}
             {% endif %}
 
             {% if policy.payment_method == 'DEBIT_ORDER' %}
@@ -422,23 +420,23 @@
             <div class="payment-grid">
                 <div class="info-item">
                     <div class="info-label">Bank</div>
-                    <div class="info-value">{{ policy.bank.name }}</div>
+                    <div class="info-value">{% if policy.bank %}{{ policy.bank.name }}{% else %}—{% endif %}</div>
                 </div>
                 <div class="info-item">
                     <div class="info-label">Branch Code</div>
-                    <div class="info-value">{{ policy.branch_code }}</div>
+                    <div class="info-value">{{ policy.branch_code|default:"—" }}</div>
                 </div>
                 <div class="info-item">
                     <div class="info-label">Account Holder</div>
-                    <div class="info-value">{{ policy.account_holder_name }}</div>
+                    <div class="info-value">{{ policy.account_holder_name|default:"—" }}</div>
                 </div>
                 <div class="info-item">
                     <div class="info-label">Account Number</div>
-                    <div class="info-value">{{ policy.account_number }}</div>
+                    <div class="info-value">{{ policy.account_number|default:"—" }}</div>
                 </div>
                 <div class="info-item">
                     <div class="info-label">Debit Day</div>
-                    <div class="info-value">{{ policy.debit_instruction_day }}</div>
+                    <div class="info-value">{{ policy.debit_instruction_day|default:"—" }}</div>
                 </div>
             </div>
             {% endif %}

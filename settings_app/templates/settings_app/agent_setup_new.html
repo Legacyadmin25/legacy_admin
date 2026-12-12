@@ -293,13 +293,29 @@
                                 <span class="text-xs text-gray-500">Created: {{ form.instance.diy_token_created|date:"M d, Y" }}</span>
                             </div>
                             
-                            <div class="relative">
-                                <input type="text" id="diy-link" value="{{ form.instance.get_full_diy_link }}" readonly 
-                                       class="block w-full pr-10 border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm" />
-                                <button type="button" onclick="copyToClipboard('diy-link')" 
-                                        class="absolute inset-y-0 right-0 px-3 py-1.5 text-sm text-indigo-600 hover:text-indigo-800">
-                                    Copy
-                                </button>
+                            <div class="space-y-3">
+                                <div>
+                                    <label for="diy-short-link" class="block text-xs font-medium text-gray-500 mb-1">Short Referral Link</label>
+                                    <div class="relative">
+                                        <input type="text" id="diy-short-link" value="{{ edit_short_diy_link|default:'' }}" readonly
+                                               class="block w-full pr-14 border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm" />
+                                        <button type="button" onclick="copyToClipboard('diy-short-link')"
+                                                class="absolute inset-y-0 right-0 px-3 py-1.5 text-sm text-indigo-600 hover:text-indigo-800">
+                                            Copy
+                                        </button>
+                                    </div>
+                                </div>
+                                <div>
+                                    <label for="diy-link" class="block text-xs font-medium text-gray-500 mb-1">Direct Token Link</label>
+                                    <div class="relative">
+                                        <input type="text" id="diy-link" value="{{ edit_full_diy_link|default:'' }}" readonly
+                                               class="block w-full pr-14 border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm" />
+                                        <button type="button" onclick="copyToClipboard('diy-link')"
+                                                class="absolute inset-y-0 right-0 px-3 py-1.5 text-sm text-indigo-600 hover:text-indigo-800">
+                                            Copy
+                                        </button>
+                                    </div>
+                                </div>
                             </div>
                             
                             <div class="mt-3 flex justify-end">

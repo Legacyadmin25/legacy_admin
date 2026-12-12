@@ -1,115 +1,122 @@
-# members/utils/pdf_generator.py
-
-import os
+import logging
 from io import BytesIO
-from django.template.loader import get_template
-from django.http import HttpResponse
+
 from django.conf import settings
 from django.core.files.base import ContentFile
-from django.db.models import Sum
+from django.template.loader import get_template
+
+from members.services_policy_pricing import recalculate_policy_pricing
+
+logger = logging.getLogger(__name__)
 
 
 def _get_weasyprint():
     try:
-        from weasyprint import HTML, CSS
-    except ImportError as exc:
+        from weasyprint import CSS, HTML
+    except (ImportError, OSError) as exc:
         raise RuntimeError(
             'WeasyPrint is not installed or its system dependencies are unavailable.'
         ) from exc
     return HTML, CSS
 
+
+def _fallback_pdf_bytes(policy, pricing):
+    """Build a valid fallback PDF when WeasyPrint native libraries are unavailable."""
+    lines = [
+        f'Policy Certificate: {policy.policy_number}',
+        f'Policyholder: {policy.member.full_name}',
+        f'Plan: {policy.plan.name if policy.plan else "N/A"}',
+        f'Base Retail Premium: R {pricing["base_premium"]:.2f}',
+        f'Extended / Additional Premium: R {pricing["dependents_extra_premium"]:.2f}',
+        f'Total Monthly Premium: R {pricing["total_premium"]:.2f}',
+        f'Total Family Cover: R {pricing["total_cover"]:.2f}',
+    ]
+    safe = lambda s: s.replace('\\', '\\\\').replace('(', '\\(').replace(')', '\\)')
+    text_ops = ['BT', '/F1 12 Tf', '50 760 Td', '16 TL']
+    for idx, line in enumerate(lines):
+        if idx == 0:
+            text_ops.append(f'({safe(line)}) Tj')
+        else:
+            text_ops.append(f'T* ({safe(line)}) Tj')
+    text_ops.append('ET')
+    stream = '\n'.join(text_ops).encode('latin-1', errors='replace')
+
+    objs = [
+        b'1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n',
+        b'2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n',
+        b'3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj\n',
+        f'4 0 obj << /Length {len(stream)} >>\nstream\n'.encode('ascii') + stream + b'\nendstream endobj\n',
+        b'5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n',
+    ]
+
+    pdf = BytesIO()
+    pdf.write(b'%PDF-1.4\n')
+    offsets = []
+    for obj in objs:
+        offsets.append(pdf.tell())
+        pdf.write(obj)
+    xref_pos = pdf.tell()
+    pdf.write(f'xref\n0 {len(objs) + 1}\n0000000000 65535 f \n'.encode('ascii'))
+    for off in offsets:
+        pdf.write(f'{off:010d} 00000 n \n'.encode('ascii'))
+    pdf.write(f'trailer << /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF'.encode('ascii'))
+    return pdf.getvalue()
+
+
 def generate_policy_document(policy):
-    """
-    Generate a PDF policy document for a given policy.
-    
-    Args:
-        policy: The Policy model instance
-        
-    Returns:
-        ContentFile: A Django ContentFile containing the PDF
-    """
-    # Get related data
+    """Generate a PDF policy document for a Policy instance and return ContentFile."""
     member = policy.member
-    
-    # Get spouse if exists
-    spouse = policy.dependent_set.filter(relationship_type='SPOUSE').first()
-    
-    # Get children
-    children = policy.dependent_set.filter(relationship_type='CHILD')
-    
-    # Get extended family
-    extended_family = policy.dependent_set.filter(
-        relationship_type__in=['PARENT', 'PARENT_IN_LAW', 'EXTENDED']
-    )
-    
-    # Get beneficiaries
-    beneficiaries = policy.beneficiary_set.all()
-    
-    # Calculate totals
-    # Main member cover and premium
-    total_cover = policy.plan.cover_amount if policy.plan else 0
-    total_premium = policy.plan.premium if policy.plan else 0
-    
-    # Add dependents cover and premium
-    dependents_cover = policy.dependent_set.aggregate(total=Sum('cover_amount'))
-    dependents_premium = policy.dependent_set.aggregate(total=Sum('premium'))
-    
-    if dependents_cover['total']:
-        total_cover += dependents_cover['total']
-    
-    if dependents_premium['total']:
-        total_premium += dependents_premium['total']
-    
-    # Prepare context for template
+    children = policy.dependents.filter(relationship='Child').order_by('first_name', 'last_name')
+    extended_family = policy.dependents.filter(relationship='Extended Family').order_by('first_name', 'last_name')
+    beneficiaries = policy.beneficiaries.all().order_by('id')
+    spouse_present = bool((member.spouse_first_name or '').strip())
+    pricing = recalculate_policy_pricing(policy, save=False)
+
     context = {
         'policy': policy,
         'member': member,
-        'spouse': spouse,
+        'spouse_present': spouse_present,
         'children': children,
         'extended_family': extended_family,
         'beneficiaries': beneficiaries,
-        'total_cover': total_cover,
-        'total_premium': total_premium,
+        'pricing': pricing,
+        'total_cover': pricing['total_cover'],
+        'total_premium': pricing['total_premium'],
         'MEDIA_URL': settings.MEDIA_URL,
     }
-    
-    # Render template
+
     template = get_template('members/pdf/policy_document.html')
     html_string = template.render(context)
-    HTML, CSS = _get_weasyprint()
-    
-    # Generate PDF using WeasyPrint
-    pdf_file = BytesIO()
-    HTML(string=html_string, base_url=settings.MEDIA_ROOT).write_pdf(
-        pdf_file,
-        stylesheets=[
-            CSS(string='@page { size: A4; margin: 2cm; }')
-        ]
-    )
-    
-    # Create a ContentFile from the BytesIO buffer
-    filename = f"LegacyPolicy_{policy.policy_number}.pdf"
-    return ContentFile(pdf_file.getvalue(), name=filename)
+    filename = f'LegacyPolicy_{policy.policy_number}.pdf'
+
+    try:
+        HTML, CSS = _get_weasyprint()
+        pdf_file = BytesIO()
+        HTML(string=html_string, base_url=str(settings.MEDIA_ROOT)).write_pdf(
+            pdf_file,
+            stylesheets=[CSS(string='@page { size: A4; margin: 2cm; }')],
+        )
+        return ContentFile(pdf_file.getvalue(), name=filename)
+    except (RuntimeError, OSError, ImportError) as exc:
+        logger.warning('WeasyPrint unavailable (%s); trying xhtml2pdf/minimal fallback.', exc)
+        try:
+            from xhtml2pdf import pisa
+            pdf_file = BytesIO()
+            result = pisa.CreatePDF(html_string, dest=pdf_file, encoding='UTF-8')
+            if not result.err:
+                return ContentFile(pdf_file.getvalue(), name=filename)
+        except Exception:
+            pass
+        return ContentFile(_fallback_pdf_bytes(policy, pricing), name=filename)
+
 
 def generate_and_save_policy_document(policy):
-    """
-    Generate a PDF policy document and save it to the policy model.
-    
-    Args:
-        policy: The Policy model instance
-        
-    Returns:
-        bool: True if successful, False otherwise
-    """
+    """Generate and persist the PDF document on Policy.document."""
     try:
-        # Generate the PDF
         pdf_content = generate_policy_document(policy)
-        
-        # Save to policy model
         policy.document = pdf_content
         policy.save(update_fields=['document'])
-        
         return True
-    except Exception as e:
-        print(f"Error generating policy document: {str(e)}")
+    except Exception as exc:
+        logger.error('Error generating policy document for %s: %s', getattr(policy, 'pk', '?'), exc)
         return False

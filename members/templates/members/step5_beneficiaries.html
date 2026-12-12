@@ -1,4 +1,4 @@
-{% extends 'members/base.html' %}
+{% extends base_template|default:'base.html' %}
 
 {% load static %}
 {% load widget_tweaks %}
@@ -58,6 +58,7 @@
   <!-- Main content -->
   <main class="flex-1 overflow-x-hidden overflow-y-auto bg-gray-50">
     <div class="w-full px-6 py-8">
+      {% include 'members/includes/step_navigation.html' %}
       <!-- Progress bar -->
       <div class="mb-8">
         <div class="flex items-center justify-between mb-2">
@@ -110,20 +111,20 @@
 
   <div class="mb-8">
     <h3 class="text-xl font-semibold mb-4">Add Beneficiary</h3>
-    {% if at_max_beneficiaries %}
-      <div class="bg-yellow-50 border-l-4 border-yellow-400 p-4 mb-4">
-        <div class="flex">
-          <div class="flex-shrink-0">
-            <i class="fas fa-exclamation-triangle text-yellow-400"></i>
-          </div>
-          <div class="ml-3">
-            <p class="text-sm text-yellow-700">
-              You have reached the maximum number of beneficiaries allowed (5).
-            </p>
+      {% if at_max_beneficiaries %}
+        <div class="bg-yellow-50 border-l-4 border-yellow-400 p-4 mb-4">
+          <div class="flex">
+            <div class="flex-shrink-0">
+              <i class="fas fa-exclamation-triangle text-yellow-400"></i>
+            </div>
+            <div class="ml-3">
+              <p class="text-sm text-yellow-700">
+                You have reached the maximum number of beneficiaries allowed (5).
+              </p>
+            </div>
           </div>
         </div>
-      </div>
-    {% else %}
+      {% else %}
     <form method="POST" action="{% url 'members:step5_beneficiaries' pk=policy.pk %}" class="space-y-4" id="addBeneficiaryForm" onsubmit="return validateBeneficiaryForm(event)">
       {% csrf_token %}
       <input type="hidden" name="add_beneficiary" value="1">
@@ -185,16 +186,16 @@
           </div>
         </div>
       </div>
-      </div>
       
-      {% if form.non_field_errors %}
-        <div class="text-red-600 text-sm mt-2">
-          {% for error in form.non_field_errors %}
-            <p>{{ error }}</p>
+      {% if form.errors %}
+        <div class="bg-red-50 border-l-4 border-red-400 p-4 mt-4 text-sm text-red-700">
+          {% for field, errors in form.errors.items %}
+            <p><strong>{{ field }}:</strong> {{ errors|join:", " }}</p>
           {% endfor %}
         </div>
       {% endif %}
     </form>
+    {% endif %}
   </div>
   
   {% if beneficiaries %}
@@ -296,10 +297,10 @@
 <script>
 document.addEventListener('DOMContentLoaded', function() {
   // Add any client-side validation or interactivity here
-  const shareInputs = document.querySelectorAll('input[name$="-share"]');
-  const idNumberInput = document.querySelector('input[name$="-id_number"]');
-  const dateOfBirthInput = document.querySelector('input[name$="-date_of_birth"]');
-  const genderSelect = document.querySelector('select[name$="-gender"]');
+  const shareInputs = document.querySelectorAll('input[name="share"], input[name$="-share"]');
+  const idNumberInput = document.querySelector('input[name="id_number"], input[name$="-id_number"]');
+  const dateOfBirthInput = document.querySelector('input[name="date_of_birth"], input[name$="-date_of_birth"]');
+  const genderSelect = document.querySelector('select[name="gender"], select[name$="-gender"]');
   const addButton = document.getElementById('add_beneficiary_btn');
   
   // Function to calculate total share
@@ -315,7 +316,7 @@ document.addEventListener('DOMContentLoaded', function() {
     });
     
     // Add the current input value if it exists
-    const shareInput = document.querySelector('input[name$="-share"]');
+    const shareInput = document.querySelector('input[name="share"], input[name$="-share"]');
     if (shareInput && document.getElementById('addBeneficiaryForm')) {
       const inputValue = parseFloat(shareInput.value) || 0;
       // Only add the input value for preview purposes, don't include it in the actual total
@@ -412,7 +413,7 @@ document.addEventListener('DOMContentLoaded', function() {
   calculateTotalShare();
   
   // Add event listener to share input for real-time feedback
-  const shareInput = document.querySelector('input[name$="-share"]');
+  const shareInput = document.querySelector('input[name="share"], input[name$="-share"]');
   if (shareInput) {
     shareInput.addEventListener('input', function() {
       updateShareFeedback(this);
@@ -573,12 +574,12 @@ document.addEventListener('DOMContentLoaded', function() {
     }
     
     // Form validation function
-    function validateBeneficiaryForm(event) {
-      const idNumber = idNumberInput.value.trim();
-      const firstName = document.querySelector('input[name$="-first_name"]').value.trim();
-      const lastName = document.querySelector('input[name$="-last_name"]').value.trim();
-      const relationship = document.querySelector('select[name$="-relationship_to_main_member"]').value;
-      const share = document.querySelector('input[name$="-share"]').value.trim();
+    window.validateBeneficiaryForm = function(event) {
+      const idNumber = idNumberInput ? idNumberInput.value.trim() : '';
+      const firstName = document.querySelector('input[name="first_name"], input[name$="-first_name"]')?.value.trim() || '';
+      const lastName = document.querySelector('input[name="last_name"], input[name$="-last_name"]')?.value.trim() || '';
+      const relationship = document.querySelector('[name="relationship_to_main_member"], [name$="-relationship_to_main_member"]')?.value.trim() || '';
+      const share = document.querySelector('input[name="share"], input[name$="-share"]')?.value.trim() || '';
       
       // Check if required fields are filled
       if (!firstName) {
@@ -665,60 +666,12 @@ document.addEventListener('DOMContentLoaded', function() {
     const saveExitBtn = document.getElementById('save-exit-btn');
     if (saveExitBtn) {
       saveExitBtn.addEventListener('click', function() {
-        window.location.href = '{% url "members:dashboard" %}';
+        window.location.href = '{% url "members:incomplete_applications" %}';
       });
     }
-  }
-  
-  // Form submission validation
-  const form = document.querySelector('form');
-  if (form) {
-    form.addEventListener('submit', function(e) {
-      // Check if ID number is valid
-      const idNumberInput = this.querySelector('input[name$="-id_number"]');
-      if (idNumberInput && !idNumberInput.classList.contains('is-valid')) {
-        e.preventDefault();
-        idNumberInput.focus();
-        return false;
-      }
-      
-      // Check if all required fields are filled
-      const requiredInputs = this.querySelectorAll('[required]');
-      let isValid = true;
-      
-      requiredInputs.forEach(input => {
-        if (!input.value.trim()) {
-          isValid = false;
-          input.classList.add('is-invalid');
-          
-          // Create error message if it doesn't exist
-          if (!input.nextElementSibling || !input.nextElementSibling.classList.contains('invalid-feedback')) {
-            const errorDiv = document.createElement('div');
-            errorDiv.className = 'invalid-feedback';
-            errorDiv.textContent = 'This field is required';
-            input.insertAdjacentElement('afterend', errorDiv);
-          }
-        } else {
-          input.classList.remove('is-invalid');
-          const errorDiv = input.nextElementSibling;
-          if (errorDiv && errorDiv.classList.contains('invalid-feedback')) {
-            errorDiv.remove();
-          }
-        }
-      });
-      
-      if (!isValid) {
-        e.preventDefault();
-        return false;
-      }
-      
-      return true;
-    });
   }
 });
 </script>
 {% endblock %}
 
-{% block extra_js %}
-<script src="{% static 'members/js/beneficiary_validation.js' %}"></script>
-{% endblock %}
+{% block extra_js %}{% endblock %}
