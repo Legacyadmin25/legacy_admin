@@ -1,5 +1,6 @@
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import EmptyPage, PageNotAnInteger, Paginator
+from django.db.models import Q
 from django.shortcuts import redirect, render
 from django.urls import reverse
 
@@ -35,6 +36,8 @@ def find_policy(request):
     cover_min = (request.GET.get('cover_min') or '').strip()
     cover_max = (request.GET.get('cover_max') or '').strip()
     payment_method = (request.GET.get('payment_method') or '').strip()
+    has_dependents = (request.GET.get('has_dependents') or '').strip().lower()
+    has_spouse = (request.GET.get('has_spouse') or '').strip().lower()
 
     # Multi-tenant base queryset scoped by central permissions
     base_qs = filter_by_user_scope(
@@ -46,7 +49,11 @@ def find_policy(request):
     total_in_scope = base_qs.count()
 
     # Exact policy / membership / underwriter policy / EasyPay number auto-redirect (within scope)
-    if q and not any([status, branch_id, scheme_id, agent_id, underwriter, date_from, date_to, cover_min, cover_max, payment_method]):
+    if q and not any([
+        status, branch_id, scheme_id, agent_id, underwriter,
+        date_from, date_to, cover_min, cover_max, payment_method,
+        has_dependents, has_spouse,
+    ]):
         exact_policy = find_exact_policy_redirect(base_qs, q)
         if exact_policy:
             return redirect(reverse('members:policy_detail', kwargs={'policy_id': exact_policy.id}))
@@ -99,6 +106,16 @@ def find_policy(request):
     if payment_method:
         policies = policies.filter(payment_method=payment_method)
 
+    if has_dependents == 'yes':
+        policies = policies.filter(dependents__isnull=False).distinct()
+    elif has_dependents == 'no':
+        policies = policies.filter(dependents__isnull=True)
+
+    if has_spouse == 'yes':
+        policies = policies.exclude(member__spouse_first_name='').exclude(member__spouse_first_name__isnull=True)
+    elif has_spouse == 'no':
+        policies = policies.filter(Q(member__spouse_first_name='') | Q(member__spouse_first_name__isnull=True))
+
     policies = policies.order_by('-created_at', '-id')
 
     paginator = Paginator(policies, 25)
@@ -125,6 +142,7 @@ def find_policy(request):
     has_active_filters = any([
         q, status, branch_id, scheme_id, agent_id, underwriter,
         date_from, date_to, cover_min, cover_max, payment_method,
+        has_dependents, has_spouse,
     ])
 
     context = {
@@ -146,6 +164,8 @@ def find_policy(request):
         'cover_min': cover_min,
         'cover_max': cover_max,
         'selected_payment_method': payment_method,
+        'selected_has_dependents': has_dependents,
+        'selected_has_spouse': has_spouse,
         'selected_tab': 'search',
         'user_role': get_primary_group(user),
         'can_use_ai_search': can_use_ai_search,

@@ -1078,3 +1078,62 @@ class Stage2PolicyServicingAndEnrollmentTests(TestCase):
         csv_text = resp_csv.content.decode('utf-8')
         self.assertIn('SFS00001', csv_text)
         self.assertIn('9001015009087', csv_text)
+
+    # ── 17. AI Search Assistant (Permissions, Direct ID & NL Filter Translation)
+    def test_ai_search_assistant_permissions_direct_id_and_natural_language_filters(self):
+        ai_url = reverse('members:ai_search_assistant')
+        find_url = reverse('members:find_policy')
+
+        Dependent.objects.create(
+            policy=self.policy,
+            relationship='Child',
+            first_name='Thabo',
+            last_name='Dlamini',
+            gender='Male',
+            date_of_birth=date(2015, 3, 3),
+        )
+
+        # 1. Compliance Auditor does NOT have permission (403)
+        self.client.force_login(self.auditor)
+        resp_denied = self.client.post(ai_url, {'query': '9001015009087'})
+        self.assertEqual(resp_denied.status_code, 403)
+        self.assertFalse(resp_denied.json()['success'])
+
+        # 2. Superuser can run direct ID lookup via AI Search even without OpenAI key or AIUserConsent row
+        self.client.force_login(self.superuser)
+        resp_id = self.client.post(ai_url, {'query': '9001015009087'})
+        self.assertEqual(resp_id.status_code, 200)
+        payload_id = resp_id.json()
+        self.assertTrue(payload_id['success'])
+        self.assertEqual(payload_id['filters'], {'q': '9001015009087'})
+        resp_find_id = self.client.get(find_url, payload_id['filters'])
+        self.assertContains(resp_find_id, 'SFS00001')
+
+        # 3. Natural-language query maps to real find_policy query params & returns matching policy
+        nl_query = 'Find all active EFT policies under Shepstone with dependents and no spouse joined in 2026'
+        with patch('members.views_ai_search._maybe_enhance_with_llm', return_value=None):
+            resp_nl = self.client.post(ai_url, {'query': nl_query})
+        self.assertEqual(resp_nl.status_code, 200)
+        payload_nl = resp_nl.json()
+        self.assertTrue(payload_nl['success'])
+        filters = payload_nl['filters']
+        self.assertEqual(filters.get('status'), 'active')
+        self.assertEqual(filters.get('payment_method'), 'EFT')
+        self.assertEqual(filters.get('scheme'), str(self.scheme_a.id))
+        self.assertEqual(filters.get('has_dependents'), 'yes')
+        self.assertEqual(filters.get('has_spouse'), 'no')
+        self.assertEqual(filters.get('date_from'), '2026-01-01')
+
+        resp_find_nl = self.client.get(find_url, filters)
+        self.assertEqual(resp_find_nl.status_code, 200)
+        self.assertContains(resp_find_nl, 'SFS00001')
+        self.assertContains(resp_find_nl, 'Dependents: Yes')
+        self.assertContains(resp_find_nl, 'Spouse: No')
+
+        # 4. Branch Owner is allowed, and tenant-scoping prevents resolving another branch's scheme
+        self.client.force_login(self.other_branch_owner)
+        with patch('members.views_ai_search._maybe_enhance_with_llm', return_value=None):
+            resp_branch_nl = self.client.post(ai_url, {'query': 'Find active policies under Shepstone'})
+        self.assertEqual(resp_branch_nl.status_code, 200)
+        branch_filters = resp_branch_nl.json()['filters']
+        self.assertNotIn('scheme', branch_filters)

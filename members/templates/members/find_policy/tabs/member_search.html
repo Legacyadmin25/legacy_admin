@@ -35,6 +35,11 @@
   .advanced-filters.show {
     display: block;
   }
+  .ai-modal-dialog {
+    max-width: 42rem !important;
+    width: calc(100% - 2rem) !important;
+    margin: 0 auto !important;
+  }
 </style>
 {% endblock %}
 
@@ -188,7 +193,7 @@
           </div>
           <div class="mt-3 flex flex-wrap justify-between items-center gap-2">
             <div class="flex items-center gap-2">
-              <a href="{% url 'members:export_search_results' %}?q={{ q|urlencode }}&status={{ status|urlencode }}&branch={{ selected_branch|urlencode }}&scheme={{ selected_scheme|urlencode }}&agent={{ selected_agent|urlencode }}&underwriter={{ selected_underwriter|urlencode }}&payment_method={{ selected_payment_method|urlencode }}&date_from={{ date_from|urlencode }}&date_to={{ date_to|urlencode }}&format=csv" class="px-3 py-1.5 rounded-md border border-gray-300 bg-white text-xs font-medium text-gray-700 hover:bg-gray-100">
+              <a href="{% url 'members:export_search_results' %}?q={{ q|urlencode }}&status={{ status|urlencode }}&branch={{ selected_branch|urlencode }}&scheme={{ selected_scheme|urlencode }}&agent={{ selected_agent|urlencode }}&underwriter={{ selected_underwriter|urlencode }}&payment_method={{ selected_payment_method|urlencode }}&date_from={{ date_from|urlencode }}&date_to={{ date_to|urlencode }}&has_dependents={{ selected_has_dependents|urlencode }}&has_spouse={{ selected_has_spouse|urlencode }}&cover_min={{ cover_min|urlencode }}&cover_max={{ cover_max|urlencode }}&format=csv" class="px-3 py-1.5 rounded-md border border-gray-300 bg-white text-xs font-medium text-gray-700 hover:bg-gray-100">
                 <i class="fas fa-download mr-1"></i> Export CSV
               </a>
             </div>
@@ -200,6 +205,33 @@
         </div>
       </form>
     </div>
+
+    {% if selected_has_dependents or selected_has_spouse or cover_min or cover_max %}
+    <div class="flex flex-wrap items-center gap-2 text-xs">
+      <span class="font-semibold text-gray-500">AI Filters:</span>
+      {% if selected_has_dependents %}
+        <span class="inline-flex items-center rounded-full bg-purple-100 px-2.5 py-0.5 font-medium text-purple-800">
+          Dependents: {{ selected_has_dependents|capfirst }}
+        </span>
+      {% endif %}
+      {% if selected_has_spouse %}
+        <span class="inline-flex items-center rounded-full bg-purple-100 px-2.5 py-0.5 font-medium text-purple-800">
+          Spouse: {{ selected_has_spouse|capfirst }}
+        </span>
+      {% endif %}
+      {% if cover_min %}
+        <span class="inline-flex items-center rounded-full bg-purple-100 px-2.5 py-0.5 font-medium text-purple-800">
+          Min Cover: R{{ cover_min }}
+        </span>
+      {% endif %}
+      {% if cover_max %}
+        <span class="inline-flex items-center rounded-full bg-purple-100 px-2.5 py-0.5 font-medium text-purple-800">
+          Max Cover: R{{ cover_max }}
+        </span>
+      {% endif %}
+      <a href="{% url 'members:find_policy' %}" class="ml-1 text-blue-600 hover:underline">Clear All</a>
+    </div>
+    {% endif %}
 
     <!-- Results Table -->
     {% if policies %}
@@ -287,10 +319,10 @@
         <div>Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</div>
         <div class="space-x-2">
           {% if page_obj.has_previous %}
-            <a href="?q={{ q|urlencode }}&status={{ status }}&branch={{ selected_branch }}&scheme={{ selected_scheme }}&agent={{ selected_agent }}&underwriter={{ selected_underwriter|urlencode }}&payment_method={{ selected_payment_method }}&date_from={{ date_from }}&date_to={{ date_to }}&page={{ page_obj.previous_page_number }}" class="rounded border px-3 py-1 hover:bg-gray-50">Previous</a>
+            <a href="?q={{ q|urlencode }}&status={{ status }}&branch={{ selected_branch }}&scheme={{ selected_scheme }}&agent={{ selected_agent }}&underwriter={{ selected_underwriter|urlencode }}&payment_method={{ selected_payment_method }}&date_from={{ date_from }}&date_to={{ date_to }}&has_dependents={{ selected_has_dependents }}&has_spouse={{ selected_has_spouse }}&cover_min={{ cover_min }}&cover_max={{ cover_max }}&page={{ page_obj.previous_page_number }}" class="rounded border px-3 py-1 hover:bg-gray-50">Previous</a>
           {% endif %}
           {% if page_obj.has_next %}
-            <a href="?q={{ q|urlencode }}&status={{ status }}&branch={{ selected_branch }}&scheme={{ selected_scheme }}&agent={{ selected_agent }}&underwriter={{ selected_underwriter|urlencode }}&payment_method={{ selected_payment_method }}&date_from={{ date_from }}&date_to={{ date_to }}&page={{ page_obj.next_page_number }}" class="rounded border px-3 py-1 hover:bg-gray-50">Next</a>
+            <a href="?q={{ q|urlencode }}&status={{ status }}&branch={{ selected_branch }}&scheme={{ selected_scheme }}&agent={{ selected_agent }}&underwriter={{ selected_underwriter|urlencode }}&payment_method={{ selected_payment_method }}&date_from={{ date_from }}&date_to={{ date_to }}&has_dependents={{ selected_has_dependents }}&has_spouse={{ selected_has_spouse }}&cover_min={{ cover_min }}&cover_max={{ cover_max }}&page={{ page_obj.next_page_number }}" class="rounded border px-3 py-1 hover:bg-gray-50">Next</a>
           {% endif %}
         </div>
       </div>
@@ -311,37 +343,49 @@
 </div>
 
 <!-- AI Search Assistant Modal -->
-<div id="ai-search-modal" class="fixed inset-0 bg-gray-600 bg-opacity-50 flex items-center justify-center z-50 hidden">
-  <div class="bg-white rounded-lg shadow-xl max-w-2xl w-full mx-4 overflow-hidden text-gray-900">
-    <div class="bg-purple-600 text-white px-6 py-4 flex justify-between items-center">
-      <h3 class="text-xl font-semibold flex items-center">
+<div id="ai-search-modal" class="fixed inset-0 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center z-50 hidden">
+  <div class="ai-modal-dialog bg-slate-900 border border-slate-700 rounded-xl shadow-2xl overflow-hidden text-slate-100">
+    <div class="bg-purple-700 text-white px-6 py-4 flex justify-between items-center">
+      <h3 class="text-lg font-semibold flex items-center">
         <i class="fas fa-robot mr-2"></i> AI Search Assistant
       </h3>
-      <button id="close-ai-modal" class="text-white hover:text-gray-200">
+      <button type="button" id="close-ai-modal" class="text-white/80 hover:text-white">
         <i class="fas fa-times"></i>
       </button>
     </div>
-    <div class="p-6">
-      <p class="mb-4 text-gray-600">Ask in plain English what you're looking for. For example:</p>
-      <div class="bg-gray-50 p-3 rounded-lg mb-4 text-sm">
-        <ul class="space-y-2">
-          <li><i class="fas fa-quote-left text-gray-400 mr-1"></i> Find all members with EasyPay payments who joined this year</li>
-          <li><i class="fas fa-quote-left text-gray-400 mr-1"></i> Show policies on Plan A with dependents but no spouse</li>
-          <li><i class="fas fa-quote-left text-gray-400 mr-1"></i> Give me all lapsed clients under Greytown branch</li>
+    <div class="p-6 space-y-4">
+      <p class="text-sm text-slate-300">Enter an ID number, name, EasyPay number, or ask in plain English (click an example to try):</p>
+      <div class="bg-slate-800/80 border border-slate-700 p-3 rounded-lg text-xs">
+        <ul class="space-y-1.5">
+          <li>
+            <button type="button" class="ai-example-btn text-left text-slate-200 hover:text-purple-300 transition">
+              <i class="fas fa-quote-left text-purple-400 mr-1.5"></i>Find all members with EasyPay payments who joined this year
+            </button>
+          </li>
+          <li>
+            <button type="button" class="ai-example-btn text-left text-slate-200 hover:text-purple-300 transition">
+              <i class="fas fa-quote-left text-purple-400 mr-1.5"></i>Show active policies with dependents and no spouse
+            </button>
+          </li>
+          <li>
+            <button type="button" class="ai-example-btn text-left text-slate-200 hover:text-purple-300 transition">
+              <i class="fas fa-quote-left text-purple-400 mr-1.5"></i>Give me all lapsed clients under Greytown branch
+            </button>
+          </li>
         </ul>
       </div>
       <form id="ai-search-form" class="space-y-4">
         <div>
-          <label for="ai-query" class="block text-sm font-medium text-gray-700 mb-1">Your search query:</label>
-          <textarea id="ai-query" name="query" rows="3" class="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-purple-500 focus:border-purple-500" placeholder="Describe what you're looking for..."></textarea>
+          <label for="ai-query" class="block text-sm font-medium text-slate-200 mb-1">Your search query:</label>
+          <textarea id="ai-query" name="query" rows="3" class="w-full px-3 py-2 border border-slate-600 bg-slate-950 text-slate-100 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-purple-500" placeholder="e.g. 8708275138089, Sipho Dlamini, or 'active EFT policies joined this year'..."></textarea>
         </div>
-        <div id="ai-search-error" class="text-red-600 text-sm hidden"></div>
-        <div id="ai-search-filters" class="bg-blue-50 p-3 rounded-lg text-sm hidden">
-          <p class="font-medium text-blue-800 mb-2">Filters applied:</p>
-          <p id="ai-filter-description" class="text-blue-700"></p>
+        <div id="ai-search-error" class="rounded-md border border-rose-500/40 bg-rose-950/70 px-3 py-2 text-rose-200 text-sm hidden"></div>
+        <div id="ai-search-filters" class="rounded-md border border-blue-500/40 bg-blue-950/70 px-3 py-2 text-blue-200 text-sm hidden">
+          <p class="font-medium text-blue-300 mb-1">Filters applied:</p>
+          <p id="ai-filter-description" class="text-blue-100"></p>
         </div>
-        <div class="flex justify-end space-x-3">
-          <button type="button" id="cancel-ai-search" class="px-4 py-2 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 bg-white hover:bg-gray-50">Cancel</button>
+        <div class="flex justify-end gap-3 pt-1">
+          <button type="button" id="cancel-ai-search" class="px-4 py-2 border border-slate-600 rounded-md text-sm font-medium text-slate-200 bg-slate-800 hover:bg-slate-700">Cancel</button>
           <button type="submit" id="submit-ai-search" class="px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-purple-600 hover:bg-purple-700 flex items-center">
             <span id="ai-search-button-text">Search</span>
             <span id="ai-search-spinner" class="ml-2 hidden"><i class="fas fa-spinner fa-spin"></i></span>
@@ -417,13 +461,27 @@
     if (aiSearchButton && aiSearchModal) {
       aiSearchButton.addEventListener('click', function() {
         aiSearchModal.classList.remove('hidden');
-        aiQueryInput.focus();
         aiSearchForm.reset();
+        if (searchInput && searchInput.value.trim()) {
+          aiQueryInput.value = searchInput.value.trim();
+        }
+        aiQueryInput.focus();
         aiSearchError.classList.add('hidden');
         aiSearchFilters.classList.add('hidden');
       });
       closeAiModalButton.addEventListener('click', () => aiSearchModal.classList.add('hidden'));
       cancelAiSearchButton.addEventListener('click', () => aiSearchModal.classList.add('hidden'));
+      document.addEventListener('keydown', function(e) {
+        if (e.key === 'Escape' && !aiSearchModal.classList.contains('hidden')) {
+          aiSearchModal.classList.add('hidden');
+        }
+      });
+      document.querySelectorAll('.ai-example-btn').forEach(btn => {
+        btn.addEventListener('click', function() {
+          aiQueryInput.value = this.textContent.trim();
+          aiQueryInput.focus();
+        });
+      });
       aiSearchForm.addEventListener('submit', function(e) {
         e.preventDefault();
         const query = aiQueryInput.value.trim();

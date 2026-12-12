@@ -3,6 +3,7 @@ from io import BytesIO
 
 import xlsxwriter
 from django.contrib.auth.decorators import login_required
+from django.db.models import Q
 from django.http import HttpResponse
 
 from config.permissions import filter_by_user_scope, get_user_branches, get_user_schemes
@@ -26,6 +27,8 @@ def export_search_results(request):
     cover_min = (request.GET.get('cover_min') or '').strip()
     cover_max = (request.GET.get('cover_max') or '').strip()
     payment_method = (request.GET.get('payment_method') or '').strip()
+    has_dependents = (request.GET.get('has_dependents') or '').strip().lower()
+    has_spouse = (request.GET.get('has_spouse') or '').strip().lower()
 
     base_qs = filter_by_user_scope(
         Policy.objects.select_related('member', 'plan', 'scheme', 'scheme__branch', 'underwritten_by')
@@ -74,6 +77,16 @@ def export_search_results(request):
 
     if payment_method:
         policies = policies.filter(payment_method=payment_method)
+
+    if has_dependents == 'yes':
+        policies = policies.filter(dependents__isnull=False).distinct()
+    elif has_dependents == 'no':
+        policies = policies.filter(dependents__isnull=True)
+
+    if has_spouse == 'yes':
+        policies = policies.exclude(member__spouse_first_name='').exclude(member__spouse_first_name__isnull=True)
+    elif has_spouse == 'no':
+        policies = policies.filter(Q(member__spouse_first_name='') | Q(member__spouse_first_name__isnull=True))
 
     policies = policies.order_by('-created_at', '-id')
 
