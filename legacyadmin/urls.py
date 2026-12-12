@@ -16,6 +16,9 @@ urlpatterns = [
     path('health/liveness/', liveness_probe, name='liveness_probe'),
     path('metrics/', metrics_view, name='metrics'),
     
+    # Admin - Application Management MUST come before Django admin's catch-all 'admin/' route
+    path('admin/applications/', include(('members.urls_admin', 'app_admin'), namespace='app_admin')),
+
     # Admin
     path('admin/', admin.site.urls),
 
@@ -32,14 +35,11 @@ urlpatterns = [
 
     # Public Enrollment (No auth required)
     path('apply/', include(('members.urls_public_enrollment', 'public_enrollment'), namespace='public_enrollment')),
-    
-    # Admin - Application Management (use app_admin to avoid namespace conflict with Django admin)
-    path('admin/applications/', include(('members.urls_admin', 'app_admin'), namespace='app_admin')),
-    
+
     # Other apps
     path('settings/', include(('settings_app.urls', 'settings'), namespace='settings')),
-    path('members/', include(('members.urls', 'members'), namespace='members')),
     path('members/communications/', include(('members.communications.urls', 'communications'), namespace='communications')),
+    path('members/', include(('members.urls', 'members'), namespace='members')),
     path('branches/', include(('branches.urls', 'branches'), namespace='branches')),
     path('schemes/', include(('schemes.urls', 'schemes'), namespace='schemes')),
     path('payments/', include(('payments.urls', 'payments'), namespace='payments')),

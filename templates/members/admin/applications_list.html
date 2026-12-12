@@ -76,7 +76,7 @@
                 </div>
                 <div class="col-md-5">
                     <button type="submit" class="btn btn-primary">🔍 Search</button>
-                    <a href="{% url 'admin:applications_list' %}" class="btn btn-secondary">Clear</a>
+                    <a href="{% url 'app_admin:applications_list' %}" class="btn btn-secondary">Clear</a>
                 </div>
             </form>
         </div>
@@ -129,7 +129,7 @@
                             {% endif %}
                         </td>
                         <td>
-                            <a href="{% url 'admin:application_detail' app.id %}" class="btn btn-sm btn-outline-primary">
+                            <a href="{% url 'app_admin:application_detail' app.id %}" class="btn btn-sm btn-outline-primary">
                                 👁️ Review
                             </a>
                         </td>

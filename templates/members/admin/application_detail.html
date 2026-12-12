@@ -210,7 +210,7 @@
                     <p class="text-muted small mb-3">Application is ready for review. Choose action below:</p>
                     
                     <!-- Approve Form -->
-                    <form method="post" action="{% url 'admin:approve_application' application.id %}" class="mb-3">
+                    <form method="post" action="{% url 'app_admin:approve_application' application.id %}" class="mb-3">
                         {% csrf_token %}
                         <button type="submit" class="btn btn-success btn-block w-100" onclick="return confirm('Approve this application? PDF will be sent to {{ application.email }}')">
                             ✅ Approve & Send PDF
