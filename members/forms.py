@@ -9,6 +9,7 @@ from django.utils.translation import gettext_lazy as _
 from crispy_forms.helper import FormHelper
 from crispy_forms.layout import Layout, Fieldset, Field
 from .models import Member, Policy, Dependent, Beneficiary
+from branches.banks import configure_bank_choice_field
 from members.utils import luhn_check, validate_sa_id as validate_id_number
 from datetime import date
 
@@ -439,7 +440,11 @@ class PaymentOptionsForm(forms.ModelForm):
         }
 
     # Modify the 'bank' field to use ModelChoiceField for ForeignKey relationship
-    bank = forms.ModelChoiceField(queryset=Bank.objects.all(), required=False)  # Use ModelChoiceField
+    bank = forms.ModelChoiceField(queryset=Bank.objects.all().order_by('name'), required=False)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        configure_bank_choice_field(self.fields['bank'])
 
     def clean(self):
         cleaned = super().clean()

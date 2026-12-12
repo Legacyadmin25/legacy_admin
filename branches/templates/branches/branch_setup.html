@@ -28,7 +28,7 @@
             <option value="">-- Select Bank --</option>
             {% for bank in banks %}
             <option value="{{ bank.id }}" data-branch-code="{{ bank.branch_code }}" {% if form.bank.value == bank.id|stringformat:'s' %}selected{% endif %}>
-              {{ bank.name }}
+              {{ bank.name }}{% if bank.branch_code %} ({{ bank.branch_code }}){% endif %}
             </option>
             {% endfor %}
           </select>
@@ -113,10 +113,6 @@
           {% endif %}
         </div>
 
-        <!-- Bank Field (Hidden) -->
-        <div class="hidden">
-          {{ form.bank }}
-        </div>
       </div>
       <div class="flex gap-4">
         <button type="submit" class="mt-4 px-6 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded">

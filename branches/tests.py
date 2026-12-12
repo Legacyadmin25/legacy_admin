@@ -3,8 +3,13 @@ from django.contrib.auth.models import Group
 from django.urls import reverse
 
 from accounts.models import User
+from .banks import SOUTH_AFRICAN_BANKS, resolve_canonical_bank_name, sync_south_african_banks
+from .forms import BranchForm
 from .models import Branch, Bank
+from members.forms import PaymentOptionsEditForm
+from schemes.forms import SchemeForm as SchemesAppSchemeForm
 from schemes.onboarding.models import BranchSchemeOnboarding
+from settings_app.forms import SchemeForm as SettingsAppSchemeForm
 
 class BranchSetupTestCase(TestCase):
 
@@ -50,3 +55,53 @@ class BranchOnboardingLinkTests(TestCase):
             self.assertTrue(
                 BranchSchemeOnboarding.objects.filter(branch=self.branch).exists()
             )
+
+
+class SouthAfricanBanksSeedAndWidgetTests(TestCase):
+    def test_migration_seeded_all_south_african_banks_and_universal_codes(self):
+        expected = {name: code for name, code, _ in SOUTH_AFRICAN_BANKS}
+        self.assertEqual(len(expected), 29)
+        for name, code in expected.items():
+            bank = Bank.objects.filter(name=name).first()
+            self.assertIsNotNone(bank, f"Missing seeded bank: {name}")
+            self.assertEqual(bank.branch_code, code, f"Wrong branch code for {name}")
+
+        self.assertEqual(Bank.objects.get(name="Discovery Bank").branch_code, "679000")
+        self.assertEqual(Bank.objects.get(name="Bank Zero").branch_code, "888000")
+        self.assertEqual(Bank.objects.get(name="OM Bank (Old Mutual Bank)").branch_code, "352000")
+        self.assertEqual(Bank.objects.get(name="Capitec Business (Mercantile)").branch_code, "450105")
+        self.assertEqual(Bank.objects.get(name="Access Bank South Africa").branch_code, "410105")
+        self.assertEqual(Bank.objects.get(name="Ubank").branch_code, "431010")
+
+    def test_sync_upgrades_legacy_aliases_preserving_primary_keys(self):
+        # Remove modern names and insert legacy alias rows to simulate pre-upgrade production DB
+        Bank.objects.filter(name__in=["TymeBank", "Access Bank South Africa"]).delete()
+        legacy_tyme = Bank.objects.create(name="Tyme Bank", branch_code="678910")
+        legacy_athens = Bank.objects.create(name="Bank of Athens", branch_code="410506")
+
+        created, updated = sync_south_african_banks()
+        self.assertEqual(created, 0)
+        self.assertEqual(updated, 2)
+
+        legacy_tyme.refresh_from_db()
+        legacy_athens.refresh_from_db()
+        self.assertEqual(legacy_tyme.name, "TymeBank")
+        self.assertEqual(legacy_tyme.branch_code, "678910")
+        self.assertEqual(legacy_athens.name, "Access Bank South Africa")
+        self.assertEqual(legacy_athens.branch_code, "410105")
+
+        # Second run is completely idempotent
+        created2, updated2 = sync_south_african_banks()
+        self.assertEqual((created2, updated2), (0, 0))
+        self.assertEqual(resolve_canonical_bank_name("First National Bank"), "FNB")
+        self.assertEqual(resolve_canonical_bank_name("Old Mutual Bank"), "OM Bank (Old Mutual Bank)")
+
+    def test_branch_scheme_and_policy_forms_render_branch_code_data_attributes(self):
+        for form_cls in (BranchForm, SchemesAppSchemeForm, SettingsAppSchemeForm, PaymentOptionsEditForm):
+            rendered = str(form_cls()["bank"])
+            self.assertIn('data-branch-code="632005"', rendered)
+            self.assertIn("ABSA (632005)", rendered)
+            self.assertIn('data-branch-code="888000"', rendered)
+            self.assertIn("Bank Zero (888000)", rendered)
+            self.assertIn('data-branch-code="352000"', rendered)
+            self.assertIn("OM Bank (Old Mutual Bank) (352000)", rendered)

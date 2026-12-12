@@ -19,23 +19,11 @@ def _scheme_self_onboarding_enabled():
 
 @login_required
 def branch_setup(request):
+    from .banks import sync_south_african_banks
     from .models import Bank
-    
-    # Ensure we have at least one bank
+
     if not Bank.objects.exists():
-        # Create default banks if none exist
-        default_banks = [
-            ("ABSA", "632005"),
-            ("FNB", "250655"),
-            ("Nedbank", "198765"),
-            ("Standard Bank", "051001"),
-            ("Capitec Bank", "470010"),
-        ]
-        for name, branch_code in default_banks:
-            Bank.objects.get_or_create(
-                name=name,
-                defaults={'branch_code': branch_code}
-            )
+        sync_south_african_banks(Bank)
     
     # Check permission - only superuser or branch managers
     if not (request.user.is_superuser or user_has_role(request.user, 'Branch Owner', 'Administrator')):
@@ -61,7 +49,7 @@ def branch_setup(request):
 
     # Filter branches based on user scope
     branches = get_user_accessible_branches(request.user).order_by('-modified_date')
-    banks = Bank.objects.all()
+    banks = Bank.objects.all().order_by('name')
     
     return render(request, 'branches/branch_setup.html', {
         'form': form,
@@ -72,6 +60,7 @@ def branch_setup(request):
 
 @login_required
 def branch_edit(request, branch_id):
+    from .models import Bank
     branch = get_object_or_404(Branch, id=branch_id)
     
     # Check permission
@@ -89,7 +78,11 @@ def branch_edit(request, branch_id):
             return redirect('branches:branch_setup')
     else:
         form = BranchForm(instance=branch)
-    return render(request, 'branches/edit_branch.html', {'form': form, 'branch': branch})
+    return render(request, 'branches/edit_branch.html', {
+        'form': form,
+        'branch': branch,
+        'banks': Bank.objects.all().order_by('name'),
+    })
 
 
 @login_required

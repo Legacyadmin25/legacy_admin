@@ -17,6 +17,7 @@ from django.utils.decorators import method_decorator
 from django.views import View
 from openpyxl import load_workbook
 
+from branches.banks import resolve_canonical_bank_name
 from branches.models import Bank
 from config.permissions import (
     can_use_ai_branch_import,
@@ -729,6 +730,10 @@ def _evaluate_amendment_row(row, policy, apply=False, user=None):
         bank_obj = None
         if bank_name:
             bank_obj = Bank.objects.filter(name__iexact=bank_name).first()
+            if not bank_obj:
+                canonical_name = resolve_canonical_bank_name(bank_name)
+                if canonical_name:
+                    bank_obj = Bank.objects.filter(name__iexact=canonical_name).first()
             if not bank_obj:
                 errors['bank_name'] = f"Bank '{bank_name}' not found."
 

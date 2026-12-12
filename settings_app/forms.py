@@ -10,6 +10,8 @@ from django.core.validators import validate_email
 from django.contrib.auth.models import User, Group
 from django.forms import inlineformset_factory
 
+from branches.banks import configure_bank_choice_field
+
 from sms_templates.models import SMSTemplate
 
 from .models import (
@@ -75,24 +77,17 @@ class SchemeForm(forms.ModelForm):
             widget=forms.Select(attrs={'class': 'w-full px-4 py-2 border rounded'})
         )
         
-        # Set up bank choices with branch code data
-        self.fields['bank'].queryset = Bank.objects.all().order_by('name')
+        configure_bank_choice_field(
+            self.fields['bank'],
+            widget_attrs={
+                'onchange': 'updateBranchCode(this)',
+                'class': 'w-full px-4 py-2 border rounded bank-select',
+            },
+        )
         
         # Set initial branch code if bank is selected
         if self.instance and self.instance.bank:
             self.fields['branch_code'].initial = self.instance.bank.branch_code
-        
-        # Update bank widget to include data-branch-code attribute
-        self.fields['bank'].widget.attrs.update({
-            'onchange': 'updateBranchCode(this)',
-            'class': 'w-full px-4 py-2 border rounded bank-select',
-        })
-        
-        # Add data attributes for branch codes
-        self.fields['bank'].widget.choices = [
-            (bank.id, bank.name, {'data-branch-code': bank.branch_code or ''}) 
-            for bank in self.fields['bank'].queryset
-        ]
 
 
 class SchemeDocumentForm(forms.ModelForm):

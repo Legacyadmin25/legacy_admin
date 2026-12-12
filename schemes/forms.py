@@ -1,5 +1,6 @@
 from django import forms
 from .models import Scheme
+from branches.banks import configure_bank_choice_field
 from branches.models import Bank
 
 class SchemeForm(forms.ModelForm):
@@ -25,8 +26,11 @@ class SchemeForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         
-        # Get all banks ordered by name
-        self.fields['bank'].queryset = Bank.objects.all().order_by('name')
+        # Configure alphabetically ordered SA banks with data-branch-code attributes
+        configure_bank_choice_field(
+            self.fields['bank'],
+            widget_attrs={'class': 'w-full px-4 py-2 border rounded bank-select'},
+        )
         
         # Set initial values
         if self.instance:

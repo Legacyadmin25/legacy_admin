@@ -32,24 +32,9 @@
             <div class="flex gap-2">
               <select id="bankSelect" class="w-3/4 px-4 py-2 border rounded" onchange="updateBranchCode()">
                 <option value="">-- Select Bank --</option>
-                <option value="632005">ABSA</option>
-                <option value="250655">FNB</option>
-                <option value="198765">Nedbank</option>
-                <option value="051001">Standard Bank</option>
-                <option value="470010">Capitec Bank</option>
-                <option value="580105">Investec Bank</option>
-                <option value="678910">Tyme Bank</option>
-                <option value="460005">SA Post Bank</option>
-                <option value="261251">Rand Merchant Bank (RMB)</option>
-                <option value="222026">RMB Private Bank</option>
-                <option value="430000">African Bank</option>
-                <option value="679000">Discovery Bank</option>
-                <option value="683000">Sasfin Bank</option>
-                <option value="410506">Bank of Athens</option>
-                <option value="462005">Bidvest Bank</option>
-                <option value="730020">Standard Chartered Bank</option>
-                <option value="570126">HBZ Bank Limited</option>
-                <option value="587000">HSBC Bank</option>
+                {% for bank in banks %}
+                <option value="{{ bank.branch_code }}" {% if form.code.value == bank.branch_code %}selected{% endif %}>{{ bank.name }} ({{ bank.branch_code }})</option>
+                {% endfor %}
               </select>
               {% render_field form.code id="branchCode" class="w-1/4 px-4 py-2 border rounded" %}
             </div>

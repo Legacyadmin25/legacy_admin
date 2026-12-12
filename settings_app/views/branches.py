@@ -4,6 +4,7 @@ from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib import messages
 from django.urls import reverse_lazy
 from django.http import HttpResponse
+from branches.models import Bank
 from settings_app.models import Branch
 from schemes.models import Scheme
 from settings_app.forms import BranchForm
@@ -22,6 +23,7 @@ class BranchListView(LoginRequiredMixin, ListView):
         context = super().get_context_data(**kwargs)
         context['form'] = BranchForm()
         context['edit_mode'] = False
+        context['banks'] = Bank.objects.all().order_by('name')
         return context
 
 
@@ -53,6 +55,11 @@ class BranchUpdateView(LoginRequiredMixin, UpdateView):
     form_class = BranchForm
     template_name = 'settings_app/branch_setup.html'
     success_url = reverse_lazy('settings:branch')
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context['banks'] = Bank.objects.all().order_by('name')
+        return context
 
     def get_initial(self):
         initial = super().get_initial()

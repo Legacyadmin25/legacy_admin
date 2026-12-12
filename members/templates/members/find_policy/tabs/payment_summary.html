@@ -170,6 +170,24 @@
         </button>
       </div>
     </form>
+    <script>
+      document.addEventListener('DOMContentLoaded', function () {
+        const bankSel = document.getElementById('{{ payment_form.bank.id_for_label }}');
+        const branchCodeInput = document.getElementById('{{ payment_form.branch_code.id_for_label }}');
+        if (!bankSel || !branchCodeInput) return;
+
+        function syncPaymentBranchCode(onlyIfBlank) {
+          const opt = bankSel.options[bankSel.selectedIndex];
+          const code = opt && opt.dataset ? (opt.dataset.branchCode || '') : '';
+          if (code && (!onlyIfBlank || !branchCodeInput.value.trim())) {
+            branchCodeInput.value = code;
+          }
+        }
+
+        bankSel.addEventListener('change', function () { syncPaymentBranchCode(false); });
+        syncPaymentBranchCode(true);
+      });
+    </script>
     {% endif %}
   </div>
 

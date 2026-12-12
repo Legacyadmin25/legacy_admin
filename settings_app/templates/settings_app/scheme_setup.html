@@ -118,7 +118,7 @@
                     <option value="{{ bank.id }}" 
                             {% if form.bank.value|stringformat:"s" == bank.id|stringformat:"s" %}selected{% endif %}
                             data-branch-code="{{ bank.branch_code|default:'' }}">
-                        {{ bank.name }}
+                        {{ bank.name }}{% if bank.branch_code %} ({{ bank.branch_code }}){% endif %}
                     </option>
                 {% endfor %}
             </select>
