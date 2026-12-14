@@ -14,6 +14,11 @@
 </head>
 <body class="bg-slate-50 text-slate-900 min-h-screen flex items-center justify-center p-4">
   <div class="w-full max-w-md bg-white rounded-2xl shadow-lg border border-slate-200 p-6 text-center space-y-5">
+    {% if scheme.name or policy.scheme.name %}
+      <div class="text-xs font-semibold uppercase tracking-wider text-emerald-700">
+        {{ scheme.name|default:policy.scheme.name }}
+      </div>
+    {% endif %}
     {% if outcome == 'success' %}
       <div class="mx-auto w-14 h-14 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center text-2xl font-bold">
         &#10003;
@@ -71,7 +76,7 @@
           Back to Policy Payment Tab
         </a>
       {% elif policy.is_complete %}
-        <a href="{% url 'members:step9_policy_confirmation' policy.pk %}"
+        <a href="{% url 'members:step9_policy_confirmation' policy.pk %}{% if signed_token %}?pf_token={{ signed_token|urlencode }}{% endif %}"
            class="w-full py-3 px-4 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-50 font-medium text-sm">
           Back to Policy Confirmation
         </a>

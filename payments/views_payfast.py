@@ -145,12 +145,31 @@ def payfast_itn(request):
     return HttpResponse('OK', status=200)
 
 
+def _restore_public_policy_session(request, policy):
+    """Re-authorize the applicant's session after returning from PayFast cross-origin checkout."""
+    if not policy:
+        return
+    if policy.is_complete:
+        request.session['completed_policy_id'] = policy.pk
+    else:
+        request.session['policy_id'] = policy.pk
+    if policy.scheme_id:
+        request.session['enrollment_scheme_id'] = policy.scheme_id
+        if policy.scheme and policy.scheme.branch_id:
+            request.session['enrollment_branch_id'] = policy.scheme.branch_id
+    if policy.underwritten_by_id:
+        request.session['enrollment_agent_id'] = policy.underwritten_by_id
+
+
 def payfast_return(request, signed_token):
     policy = resolve_payfast_checkout_token(signed_token)
     if not policy:
         return HttpResponseBadRequest('Invalid return token.')
+    _restore_public_policy_session(request, policy)
     return render(request, 'payments/payfast_result.html', {
         'policy': policy,
+        'scheme': policy.scheme,
+        'signed_token': signed_token,
         'outcome': 'success',
     })
 
@@ -159,8 +178,11 @@ def payfast_cancel(request, signed_token):
     policy = resolve_payfast_checkout_token(signed_token)
     if not policy:
         return HttpResponseBadRequest('Invalid cancel token.')
+    _restore_public_policy_session(request, policy)
     return render(request, 'payments/payfast_result.html', {
         'policy': policy,
+        'scheme': policy.scheme,
+        'signed_token': signed_token,
         'outcome': 'cancelled',
         'retry_checkout_url': reverse('payments:payfast_checkout', args=[signed_token]),
     })
@@ -328,9 +350,13 @@ def payfast_onceoff_return(request, signed_token):
     resolved = resolve_payfast_onceoff_token(signed_token)
     if not resolved:
         return HttpResponseBadRequest('Invalid return token.')
+    policy = resolved['policy']
+    _restore_public_policy_session(request, policy)
     return render(request, 'payments/payfast_result.html', {
         'mode': 'onceoff',
-        'policy': resolved['policy'],
+        'policy': policy,
+        'scheme': policy.scheme,
+        'signed_token': signed_token,
         'amount': resolved['amount'],
         'payment_note': resolved['note'],
         'outcome': 'success',
@@ -341,9 +367,13 @@ def payfast_onceoff_cancel(request, signed_token):
     resolved = resolve_payfast_onceoff_token(signed_token)
     if not resolved:
         return HttpResponseBadRequest('Invalid cancel token.')
+    policy = resolved['policy']
+    _restore_public_policy_session(request, policy)
     return render(request, 'payments/payfast_result.html', {
         'mode': 'onceoff',
-        'policy': resolved['policy'],
+        'policy': policy,
+        'scheme': policy.scheme,
+        'signed_token': signed_token,
         'amount': resolved['amount'],
         'payment_note': resolved['note'],
         'outcome': 'cancelled',

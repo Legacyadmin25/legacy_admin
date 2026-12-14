@@ -827,6 +827,28 @@ def step9_policy_confirmation(request, pk):
         request.session.get('completed_policy_id') == policy.pk
         or request.session.get('policy_id') == policy.pk
     )
+    if not session_authorized:
+        pf_token = (request.GET.get('pf_token') or '').strip()
+        if pf_token:
+            from payments.services_payfast import resolve_payfast_checkout_token, resolve_payfast_onceoff_token
+
+            resolved_pf = resolve_payfast_checkout_token(pf_token)
+            if resolved_pf is None:
+                onceoff_info = resolve_payfast_onceoff_token(pf_token)
+                resolved_pf = onceoff_info['policy'] if onceoff_info else None
+            if resolved_pf is not None and resolved_pf.pk == policy.pk:
+                session_authorized = True
+                if policy.is_complete:
+                    request.session['completed_policy_id'] = policy.pk
+                else:
+                    request.session['policy_id'] = policy.pk
+                if policy.scheme_id:
+                    request.session['enrollment_scheme_id'] = policy.scheme_id
+                    if policy.scheme and policy.scheme.branch_id:
+                        request.session['enrollment_branch_id'] = policy.scheme.branch_id
+                if policy.underwritten_by_id:
+                    request.session['enrollment_agent_id'] = policy.underwritten_by_id
+
     if not request.user.is_authenticated and not session_authorized:
         messages.error(request, 'Please start or resume your own policy application.')
         return redirect('members:step1_personal')
@@ -854,6 +876,12 @@ def step9_policy_confirmation(request, pk):
             args=[make_payfast_checkout_token(policy)],
         )
 
+    start_another_url = reverse('members:step1_personal')
+    if policy.underwritten_by_id:
+        short_link = policy.underwritten_by.get_short_diy_link(request=request)
+        if short_link:
+            start_another_url = short_link
+
     context = _base_wizard_context(request, policy, 9)
     context.update({
         'dependents': dependents,
@@ -863,6 +891,7 @@ def step9_policy_confirmation(request, pk):
         'spouse_present': bool((policy.member.spouse_first_name or '').strip()),
         'payfast_configured': is_payfast_configured(),
         'payfast_checkout_url': payfast_checkout_url,
+        'start_another_url': start_another_url,
     })
     return render(request, 'members/step9_policy_confirmation.html', context)
 

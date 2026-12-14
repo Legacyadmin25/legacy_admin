@@ -369,3 +369,64 @@ class PayFastRecurringTests(TestCase):
         self.assertTrue(
             PolicyNote.objects.filter(policy=eft_policy, tags='payfast,once-off,payment-received').exists()
         )
+
+    def test_anonymous_payfast_return_restores_session_and_scheme_on_step9(self):
+        from django.test import Client
+        from settings_app.models import Agent
+
+        agent = Agent.objects.create(
+            scheme=self.scheme,
+            full_name='Edwin',
+            surname='Surendorff',
+            commission_percentage=Decimal('10.00'),
+        )
+        self.policy.underwritten_by = agent
+        self.policy.save(update_fields=['underwritten_by'])
+
+        token = make_payfast_checkout_token(self.policy)
+        anon_client = Client()
+
+        # 1. Anonymous client returns from PayFast -> session restored & Back link carries ?pf_token=...
+        ret_resp = anon_client.get(reverse('payments:payfast_return', args=[token]))
+        self.assertEqual(ret_resp.status_code, 200)
+        self.assertContains(ret_resp, 'PF Burial Society')
+        self.assertContains(ret_resp, f'?pf_token=')
+        self.assertEqual(anon_client.session.get('completed_policy_id'), self.policy.pk)
+        self.assertEqual(anon_client.session.get('enrollment_scheme_id'), self.scheme.pk)
+        self.assertEqual(anon_client.session.get('enrollment_agent_id'), agent.pk)
+
+        # 2. Even a brand-new anonymous client with zero session cookies succeeds on Step 9 via ?pf_token=...
+        fresh_anon = Client()
+        step9_url = f"{reverse('members:step9_policy_confirmation', args=[self.policy.pk])}?pf_token={token}"
+        s9_resp = fresh_anon.get(step9_url)
+        self.assertEqual(s9_resp.status_code, 200)
+        self.assertContains(s9_resp, 'Policy Confirmed!')
+        self.assertContains(s9_resp, 'PF Burial Society')
+        self.assertContains(s9_resp, reverse('diy_join', args=[agent.get_join_slug()]))
+        self.assertNotContains(s9_resp, 'Please start or resume your own policy application')
+
+        # 3. Restored session also permits downloading the policy PDF
+        pdf_resp = fresh_anon.get(reverse('members:download_policy_document', args=[self.policy.pk]))
+        self.assertEqual(pdf_resp.status_code, 200)
+        self.assertEqual(pdf_resp['Content-Type'], 'application/pdf')
+        pdf_resp.close()
+
+        # 4. Token for a DIFFERENT policy is rejected on this policy's Step 9
+        other_policy = Policy.objects.create(
+            member=self.member,
+            scheme=self.scheme,
+            plan=self.plan,
+            policy_number='PFB99999',
+            membership_number='PFB99999',
+            payment_method='EFT',
+            cover_amount=Decimal('25000.00'),
+            premium_amount=Decimal('195.00'),
+            is_complete=True,
+            otp_confirmed=True,
+        )
+        other_token = make_payfast_checkout_token(other_policy)
+        evil_anon = Client()
+        denied_resp = evil_anon.get(
+            f"{reverse('members:step9_policy_confirmation', args=[self.policy.pk])}?pf_token={other_token}"
+        )
+        self.assertRedirects(denied_resp, reverse('members:step1_personal'))
