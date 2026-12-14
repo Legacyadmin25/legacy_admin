@@ -4,17 +4,17 @@
 {% block title %}Step 8: Policy Summary{% endblock %}
 
 {% block content %}
-<div class="max-w-6xl mx-auto px-6 py-6">
+<div class="{% if public_enrollment.is_public %}w-full py-2{% else %}max-w-6xl mx-auto px-4 sm:px-6 py-6{% endif %}">
   {% include 'members/includes/step_navigation.html' %}
 
   <div class="text-center mb-8">
-    <h2 class="text-3xl font-bold text-gray-900 mb-2">Review Your Policy</h2>
-    <p class="text-gray-600">Please review all covered members, extended rates, beneficiaries, and payment details before confirming.</p>
+    <h2 class="text-2xl sm:text-3xl font-bold text-gray-900 mb-2">Review Your Policy</h2>
+    <p class="text-gray-600 text-sm sm:text-base">Please review all covered members, extended rates, beneficiaries, and payment details before confirming.</p>
   </div>
 
-  <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+  <div class="{% if public_enrollment.is_public %}space-y-6{% else %}grid grid-cols-1 xl:grid-cols-12 gap-6{% endif %}">
     <!-- Left Column -->
-    <div class="lg:col-span-2 space-y-6">
+    <div class="{% if not public_enrollment.is_public %}xl:col-span-7 {% endif %}space-y-6">
       <!-- Policyholder -->
       <div class="bg-white border border-gray-200 rounded-lg overflow-hidden">
         <div class="px-6 py-4 bg-gray-50 border-b border-gray-200">
@@ -162,91 +162,91 @@
     </div>
 
     <!-- Right Column: Summary & Confirmation -->
-    <div class="space-y-6">
+    <div class="{% if not public_enrollment.is_public %}xl:col-span-5 {% endif %}space-y-6">
       <div class="bg-white border border-gray-200 rounded-lg overflow-hidden">
         <div class="px-6 py-4 bg-gray-50 border-b border-gray-200">
           <h3 class="text-lg font-medium text-gray-900">Policy & Pricing Summary</h3>
         </div>
         <div class="p-6 space-y-3 text-sm">
-          <div class="flex justify-between">
-            <span class="text-gray-600">Policy Number:</span>
-            <span class="font-mono font-semibold">{{ policy.policy_number }}</span>
+          <div class="flex justify-between gap-4 items-baseline">
+            <span class="text-gray-600 shrink-0">Policy Number:</span>
+            <span class="font-mono font-semibold text-right whitespace-nowrap">{{ policy.policy_number }}</span>
           </div>
           {% if policy.scheme %}
-          <div class="flex justify-between">
-            <span class="text-gray-600">Scheme / Parlour:</span>
-            <span class="font-medium">{{ policy.scheme.name }}</span>
+          <div class="flex justify-between gap-4 items-baseline">
+            <span class="text-gray-600 shrink-0">Scheme / Parlour:</span>
+            <span class="font-medium text-right">{{ policy.scheme.name }}</span>
           </div>
           {% endif %}
-          <div class="flex justify-between">
-            <span class="text-gray-600">Plan:</span>
-            <span class="font-medium">{{ policy.plan.name|default:"—" }}</span>
+          <div class="flex justify-between gap-4 items-baseline">
+            <span class="text-gray-600 shrink-0">Plan:</span>
+            <span class="font-medium text-right">{{ policy.plan.name|default:"—" }}</span>
           </div>
-          <div class="flex justify-between">
-            <span class="text-gray-600">Start Date:</span>
-            <span class="font-medium">{{ policy.start_date|date:"F j, Y"|default:"Today" }}</span>
+          <div class="flex justify-between gap-4 items-baseline">
+            <span class="text-gray-600 shrink-0">Start Date:</span>
+            <span class="font-medium text-right whitespace-nowrap">{{ policy.start_date|date:"F j, Y"|default:"Today" }}</span>
           </div>
           {% if policy.inception_date %}
-          <div class="flex justify-between">
-            <span class="text-gray-600">Inception Date:</span>
-            <span class="font-medium">{{ policy.inception_date|date:"F j, Y" }}</span>
+          <div class="flex justify-between gap-4 items-baseline">
+            <span class="text-gray-600 shrink-0">Inception Date:</span>
+            <span class="font-medium text-right whitespace-nowrap">{{ policy.inception_date|date:"F j, Y" }}</span>
           </div>
           {% endif %}
           {% if policy.cover_date %}
-          <div class="flex justify-between">
-            <span class="text-gray-600">Cover Active From:</span>
-            <span class="font-medium">{{ policy.cover_date|date:"F j, Y" }}</span>
+          <div class="flex justify-between gap-4 items-baseline">
+            <span class="text-gray-600 shrink-0">Cover Active From:</span>
+            <span class="font-medium text-right whitespace-nowrap">{{ policy.cover_date|date:"F j, Y" }}</span>
           </div>
           {% endif %}
 
           <div class="border-t pt-3 space-y-2">
-            <div class="flex justify-between">
+            <div class="flex justify-between gap-4 items-baseline">
               <span class="text-gray-600">Main Member Cover:</span>
-              <span class="font-medium">R {{ pricing.main_cover|floatformat:2|intcomma }}</span>
+              <span class="font-medium text-right shrink-0 whitespace-nowrap">R {{ pricing.main_cover|floatformat:2|intcomma }}</span>
             </div>
-            <div class="flex justify-between">
+            <div class="flex justify-between gap-4 items-baseline">
               <span class="text-gray-600">Total Family Cover:</span>
-              <span class="font-semibold">R {{ pricing.total_cover|floatformat:2|intcomma }}</span>
+              <span class="font-semibold text-right shrink-0 whitespace-nowrap">R {{ pricing.total_cover|floatformat:2|intcomma }}</span>
             </div>
           </div>
 
           <div class="border-t pt-3 space-y-2">
-            <div class="flex justify-between">
+            <div class="flex justify-between gap-4 items-baseline">
               <span class="text-gray-600">Base Plan Retail Rate:</span>
-              <span class="font-medium">R {{ pricing.base_premium|floatformat:2|intcomma }}</span>
+              <span class="font-medium text-right shrink-0 whitespace-nowrap">R {{ pricing.base_premium|floatformat:2|intcomma }}</span>
             </div>
             {% if pricing.spouse_extra_premium > 0 %}
-            <div class="flex justify-between">
+            <div class="flex justify-between gap-4 items-baseline">
               <span class="text-gray-600">Spouse Add-on:</span>
-              <span class="font-medium">+R {{ pricing.spouse_extra_premium|floatformat:2|intcomma }}</span>
+              <span class="font-medium text-right shrink-0 whitespace-nowrap">+R {{ pricing.spouse_extra_premium|floatformat:2|intcomma }}</span>
             </div>
             {% endif %}
             {% if pricing.children_extra_premium > 0 %}
-            <div class="flex justify-between">
+            <div class="flex justify-between gap-4 items-baseline">
               <span class="text-gray-600">Children Add-on:</span>
-              <span class="font-medium">+R {{ pricing.children_extra_premium|floatformat:2|intcomma }}</span>
+              <span class="font-medium text-right shrink-0 whitespace-nowrap">+R {{ pricing.children_extra_premium|floatformat:2|intcomma }}</span>
             </div>
             {% endif %}
             {% if pricing.extended_extra_premium > 0 %}
-            <div class="flex justify-between">
+            <div class="flex justify-between gap-4 items-baseline">
               <span class="text-gray-600">Extended Family Add-ons:</span>
-              <span class="font-medium">+R {{ pricing.extended_extra_premium|floatformat:2|intcomma }}</span>
+              <span class="font-medium text-right shrink-0 whitespace-nowrap">+R {{ pricing.extended_extra_premium|floatformat:2|intcomma }}</span>
             </div>
             {% endif %}
-            <div class="border-t pt-2 flex justify-between text-base font-bold text-blue-700">
+            <div class="border-t pt-2 flex justify-between gap-4 items-baseline text-base font-bold text-blue-700">
               <span>Total Monthly Premium:</span>
-              <span>R {{ pricing.total_premium|floatformat:2|intcomma }}</span>
+              <span class="text-right shrink-0 whitespace-nowrap">R {{ pricing.total_premium|floatformat:2|intcomma }}</span>
             </div>
-            <div class="flex justify-between text-xs text-gray-500">
+            <div class="flex justify-between gap-4 items-baseline text-xs text-gray-500">
               <span>Annual Premium:</span>
-              <span>R {{ pricing.annual_premium|floatformat:2|intcomma }}</span>
+              <span class="text-right shrink-0 whitespace-nowrap">R {{ pricing.annual_premium|floatformat:2|intcomma }}</span>
             </div>
           </div>
 
           <div class="border-t pt-3">
-            <div class="flex justify-between mb-1">
-              <span class="text-gray-600">Payment Method:</span>
-              <span class="font-medium">{{ policy.get_payment_method_display }}</span>
+            <div class="flex justify-between gap-4 items-baseline mb-1">
+              <span class="text-gray-600 shrink-0">Payment Method:</span>
+              <span class="font-medium text-right">{{ policy.get_payment_method_display }}</span>
             </div>
             {% if policy.payment_method == 'EASYPAY' and policy.easypay_number %}
               <p class="text-xs text-gray-500 font-mono">EasyPay Ref: {{ policy.easypay_number }}</p>
