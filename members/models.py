@@ -106,6 +106,7 @@ class Policy(models.Model):
         ('DEBIT_ORDER', 'Debit Order'),
         ('EFT', 'EFT'),
         ('EASYPAY', 'Easypay'),
+        ('PAYFAST', 'PayFast Recurring Card'),
     ]
     payment_method = models.CharField(max_length=20, choices=PAYMENT_METHODS, default='DEBIT_ORDER')
     bank = models.ForeignKey('branches.Bank', null=True, blank=True, on_delete=models.SET_NULL)
@@ -119,6 +120,19 @@ class Policy(models.Model):
         blank=True,
         null=True,
     )
+    PAYFAST_STATUS_CHOICES = [
+        ('NONE', 'Not Linked'),
+        ('PENDING', 'Pending Authorization'),
+        ('ACTIVE', 'Active'),
+        ('PAUSED', 'Paused'),
+        ('CANCELLED', 'Cancelled'),
+        ('FAILED', 'Payment Failed'),
+    ]
+    payfast_token = models.CharField(max_length=100, blank=True, default='', db_index=True)
+    payfast_status = models.CharField(max_length=20, choices=PAYFAST_STATUS_CHOICES, default='NONE')
+    payfast_billing_date = models.DateField(null=True, blank=True)
+    payfast_last_payment_id = models.CharField(max_length=100, blank=True, default='')
+    payfast_updated_at = models.DateTimeField(null=True, blank=True)
     qr_code = models.ImageField(upload_to='qrcodes/', blank=True, null=True)
     barcode = models.ImageField(upload_to='barcodes/', blank=True, null=True)
     document = models.FileField(upload_to='policies/', blank=True, null=True, help_text='PDF policy document')
@@ -357,6 +371,12 @@ class Policy(models.Model):
                         'reason': self.cancellation_reason,
                     },
                 )
+            except Exception:
+                pass
+        if self.payfast_token and self.payfast_status in ('ACTIVE', 'PAUSED'):
+            try:
+                from payments.services_payfast import cancel_payfast_subscription
+                cancel_payfast_subscription(self)
             except Exception:
                 pass
         return self

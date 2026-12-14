@@ -250,6 +250,13 @@ EASY_PAY_OUTPUT_DIR = env('EASY_PAY_OUTPUT_DIR', '/tmp/')
 EASYPAY_API_VERSION = env('EASYPAY_API_VERSION', '1.0')
 EASYPAY_PROCESS = env('EASYPAY_PROCESS', 'Legacy Admin')
 
+# ─── PayFast Recurring Subscriptions ─────────────────────────────────────────
+PAYFAST_MERCHANT_ID = env('PAYFAST_MERCHANT_ID', '')
+PAYFAST_MERCHANT_KEY = env('PAYFAST_MERCHANT_KEY', '')
+PAYFAST_PASSPHRASE = env('PAYFAST_PASSPHRASE', '')
+PAYFAST_SANDBOX = env_bool('PAYFAST_SANDBOX', False)
+PAYFAST_VALIDATE_REMOTE = env_bool('PAYFAST_VALIDATE_REMOTE', True)
+
 # ─── SMS Configuration ────────────────────────────────────────────────────────
 SMS_API_KEY = env('SMS_API_KEY', '')
 SMS_API_SECRET = env('SMS_API_SECRET', '')

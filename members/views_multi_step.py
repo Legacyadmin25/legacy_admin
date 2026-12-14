@@ -841,9 +841,18 @@ def step9_policy_confirmation(request, pk):
         except Exception as exc:
             logger.warning('Could not generate policy PDF on step 9 for %s: %s', policy.pk, exc)
 
+    from payments.services_payfast import is_payfast_configured, make_payfast_checkout_token
+
     pricing = recalculate_policy_pricing(policy, save=False)
     dependents = policy.dependents.all().order_by('relationship', 'first_name')
     beneficiaries = policy.beneficiaries.all().order_by('id')
+
+    payfast_checkout_url = ''
+    if policy.payment_method == 'PAYFAST':
+        payfast_checkout_url = reverse(
+            'payments:payfast_checkout',
+            args=[make_payfast_checkout_token(policy)],
+        )
 
     context = _base_wizard_context(request, policy, 9)
     context.update({
@@ -852,6 +861,8 @@ def step9_policy_confirmation(request, pk):
         'monthly_premium': pricing['total_premium'],
         'annual_premium': pricing['annual_premium'],
         'spouse_present': bool((policy.member.spouse_first_name or '').strip()),
+        'payfast_configured': is_payfast_configured(),
+        'payfast_checkout_url': payfast_checkout_url,
     })
     return render(request, 'members/step9_policy_confirmation.html', context)
 

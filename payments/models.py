@@ -51,6 +51,7 @@ class Payment(models.Model):
         ('BANK_TRANSFER', 'EFT / Bank Transfer'),
         ('DEBIT_ORDER', 'Debit Order'),
         ('EASYPAY', 'EasyPay'),
+        ('PAYFAST', 'PayFast Recurring Card'),
         ('OTHER', 'Other'),
     ]
     

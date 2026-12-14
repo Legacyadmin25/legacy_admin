@@ -147,6 +147,7 @@ def _normalize_payment_method(raw):
         'EASY_PAY': 'EASYPAY',
         'DEBIT_ORDER': 'DEBIT_ORDER',
         'DEBIT': 'DEBIT_ORDER',
+        'PAYFAST': 'PAYFAST',
     }
     return aliases.get(val, '')
 
@@ -725,7 +726,7 @@ def _evaluate_amendment_row(row, policy, apply=False, user=None):
 
         pm_norm = _normalize_payment_method(pm_raw) if pm_raw else ''
         if pm_raw and not pm_norm:
-            errors['payment_method'] = f"Invalid payment_method '{pm_raw}' (use EFT, EASYPAY, or DEBIT_ORDER)."
+            errors['payment_method'] = f"Invalid payment_method '{pm_raw}' (use EFT, EASYPAY, DEBIT_ORDER, or PAYFAST)."
 
         bank_obj = None
         if bank_name:

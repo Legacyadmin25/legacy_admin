@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Authorize Recurring Card Payment &mdash; PayFast</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen flex items-center justify-center p-4">
+  <div class="w-full max-w-md bg-white rounded-2xl shadow-lg border border-slate-200 overflow-hidden">
+    <div class="bg-emerald-700 px-6 py-5 text-white">
+      <div class="text-xs uppercase tracking-wider text-emerald-100 font-semibold">
+        {{ scheme.name|default:"Legacy Admin" }}
+      </div>
+      <h1 class="text-xl font-bold mt-1">Monthly Card Authorization</h1>
+      <p class="text-xs text-emerald-100 mt-1">Secured by PayFast South Africa</p>
+    </div>
+
+    {% if not payfast_configured %}
+      <div class="p-6 space-y-3 text-sm">
+        <div class="rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-900">
+          PayFast merchant credentials are not configured yet on this server. Please contact your administrator.
+        </div>
+      </div>
+    {% else %}
+      <div class="p-6 space-y-5 text-sm">
+        {% if sandbox_mode %}
+        <div class="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 font-medium">
+          PayFast Sandbox Test Mode Active
+        </div>
+        {% endif %}
+
+        <div class="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2.5">
+          <div class="flex justify-between">
+            <span class="text-slate-500">Policy Number</span>
+            <span class="font-mono font-bold">{{ policy.membership_number|default:policy.policy_number }}</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-slate-500">Main Member</span>
+            <span class="font-semibold">{{ member.full_name }}</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-slate-500">Monthly Premium</span>
+            <span class="font-bold text-lg text-emerald-700">R{{ amount|floatformat:2 }} / mo</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-slate-500">Next Billing Date</span>
+            <span class="font-medium">{{ billing_date|date:"d M Y" }}</span>
+          </div>
+        </div>
+
+        <p class="text-xs text-slate-500 leading-relaxed">
+          You will be redirected to PayFast's secure checkout page to authorize your Visa or Mastercard for automatic monthly funeral cover collections.
+        </p>
+
+        <form id="payfast-auto-form" method="post" action="{{ process_url }}">
+          {% for name, val in fields %}
+            <input type="hidden" name="{{ name }}" value="{{ val }}">
+          {% endfor %}
+          <button type="submit"
+                  class="w-full py-3.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-base shadow transition">
+            Proceed to PayFast Secure Checkout &rarr;
+          </button>
+        </form>
+      </div>
+    {% endif %}
+  </div>
+</body>
+</html>

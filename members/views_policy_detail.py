@@ -676,9 +676,30 @@ def policy_detail(request, policy_id):
     payment_stats = None
     easypay_display = ''
     scheme_bank_details = None
+    payfast_configured = False
+    payfast_checkout_url = ''
+    payfast_whatsapp_url = ''
+    payfast_sandbox = False
     if active_tab == 'payment':
+        from payments.services_payfast import is_payfast_configured, make_payfast_checkout_token
+
         easypay_number = ensure_valid_easypay_number(policy, save=True)
         easypay_display = format_easypay_display(easypay_number)
+        payfast_configured = is_payfast_configured()
+        payfast_sandbox = bool(getattr(settings, 'PAYFAST_SANDBOX', False))
+        signed_pf_token = make_payfast_checkout_token(policy)
+        payfast_checkout_url = request.build_absolute_uri(
+            reverse('payments:payfast_checkout', args=[signed_pf_token])
+        )
+        wa_digits = normalize_phone_number(
+            policy.member.whatsapp_number or policy.member.phone_number or ''
+        ).lstrip('+')
+        wa_msg = (
+            f"Hi {policy.member.first_name}, please authorize your monthly funeral cover card payment "
+            f"(Policy {policy.membership_number or policy.policy_number}, R{policy.premium_amount or 0:.2f}/mo) "
+            f"via our secure PayFast link: {payfast_checkout_url}"
+        )
+        payfast_whatsapp_url = f"https://wa.me/{wa_digits}?text={quote(wa_msg)}" if wa_digits else ''
         scheme = getattr(policy, 'scheme', None)
         if scheme and (getattr(scheme, 'account_no', '') or '').strip():
             scheme_bank_details = {
@@ -758,6 +779,10 @@ def policy_detail(request, policy_id):
         'payment_stats': payment_stats,
         'easypay_display': easypay_display,
         'scheme_bank_details': scheme_bank_details,
+        'payfast_configured': payfast_configured,
+        'payfast_checkout_url': payfast_checkout_url,
+        'payfast_whatsapp_url': payfast_whatsapp_url,
+        'payfast_sandbox': payfast_sandbox,
         'dependents': dependents,
         'beneficiaries': beneficiaries,
         'can_edit_policy': can_edit,

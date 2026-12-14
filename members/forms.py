@@ -463,6 +463,10 @@ class PaymentOptionsForm(forms.ModelForm):
             if not cleaned.get('eft_agreed'):
                 self.add_error('eft_agreed', _('You must agree to pay via EFT.'))
 
+        elif pm == 'PAYFAST':
+            if not (cleaned.get('debit_instruction_day') or '').strip():
+                cleaned['debit_instruction_day'] = '1'
+
         # Easypay no extra validation here
         return cleaned
 

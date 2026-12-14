@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% if outcome == 'success' %}Card Payment Authorized{% else %}Checkout Cancelled{% endif %}</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen flex items-center justify-center p-4">
+  <div class="w-full max-w-md bg-white rounded-2xl shadow-lg border border-slate-200 p-6 text-center space-y-5">
+    {% if outcome == 'success' %}
+      <div class="mx-auto w-14 h-14 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center text-2xl font-bold">
+        &#10003;
+      </div>
+      <div>
+        <h1 class="text-2xl font-bold text-slate-900">Card Authorization Received</h1>
+        <p class="text-sm text-slate-600 mt-2">
+          Thank you! PayFast has received your authorization for policy
+          <span class="font-mono font-semibold">{{ policy.membership_number|default:policy.policy_number }}</span>.
+          Your policy billing status updates automatically once PayFast confirms the notification.
+        </p>
+      </div>
+    {% else %}
+      <div class="mx-auto w-14 h-14 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center text-2xl font-bold">
+        !
+      </div>
+      <div>
+        <h1 class="text-2xl font-bold text-slate-900">Card Setup Cancelled</h1>
+        <p class="text-sm text-slate-600 mt-2">
+          No card was charged for policy
+          <span class="font-mono font-semibold">{{ policy.membership_number|default:policy.policy_number }}</span>.
+          You can try again below or use your EasyPay reference instead.
+        </p>
+      </div>
+    {% endif %}
+
+    <div class="flex flex-col gap-2.5 pt-2">
+      {% if outcome != 'success' %}
+        <a href="{{ retry_checkout_url|default:'' }}"
+           class="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm">
+          Try PayFast Card Setup Again
+        </a>
+      {% endif %}
+      {% if request.user.is_authenticated %}
+        <a href="{% url 'members:policy_detail' policy.pk %}?tab=payment"
+           class="w-full py-3 px-4 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-50 font-medium text-sm">
+          Back to Policy Payment Tab
+        </a>
+      {% elif policy.is_complete %}
+        <a href="{% url 'members:step9_policy_confirmation' policy.pk %}"
+           class="w-full py-3 px-4 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-50 font-medium text-sm">
+          Back to Policy Confirmation
+        </a>
+      {% endif %}
+    </div>
+  </div>
+</body>
+</html>

@@ -83,6 +83,19 @@
               <i class="fas fa-exchange-alt text-lg text-gray-500"></i>
             </div>
           </label>
+
+          <label class="flex items-center p-4 border rounded-lg cursor-pointer hover:border-emerald-500">
+            <input type="radio" id="pm_payfast" name="payment_method" value="PAYFAST"
+                   class="h-4 w-4 text-emerald-600 border-gray-300"
+                   {% if selected_method == 'PAYFAST' %}checked{% endif %}>
+            <div class="ml-3 flex-1 flex items-center justify-between">
+              <div>
+                <span class="font-medium text-sm">PayFast Recurring Card</span>
+                <p class="text-xs text-gray-500">Automatic monthly Visa / Mastercard card deduction via PayFast</p>
+              </div>
+              <span class="text-xs font-mono px-2 py-1 rounded bg-emerald-100 text-emerald-800">PAYFAST</span>
+            </div>
+          </label>
         </div>
         {% endwith %}
 
@@ -196,6 +209,31 @@
           </label>
         </div>
 
+        <!-- PayFast Recurring Card Section -->
+        <div id="payfast-details" class="space-y-4 mb-6 hidden">
+          <div class="bg-emerald-50 p-4 rounded-md border border-emerald-200">
+            <h4 class="font-medium text-emerald-900 mb-1">PayFast Recurring Card Authorization</h4>
+            <p class="text-xs text-emerald-800 mb-3">
+              Authorize your Visa or Mastercard securely via PayFast right after confirming your policy on Step 9. Monthly premiums of
+              <strong>R {{ pricing.total_premium|floatformat:2 }}</strong> will be collected automatically.
+            </p>
+            <div class="form-group mb-0">
+              <label for="id_payfast_billing_day">Preferred Monthly Billing Day</label>
+              {% with day_val=form.debit_instruction_day.value|default:policy.debit_instruction_day|default:'1' %}
+              <select id="id_payfast_billing_day" name="debit_instruction_day" class="form-control bg-white">
+                <option value="1" {% if day_val == "1" %}selected{% endif %}>1st of the month</option>
+                <option value="5" {% if day_val == "5" %}selected{% endif %}>5th of the month</option>
+                <option value="10" {% if day_val == "10" %}selected{% endif %}>10th of the month</option>
+                <option value="15" {% if day_val == "15" %}selected{% endif %}>15th of the month</option>
+                <option value="20" {% if day_val == "20" %}selected{% endif %}>20th of the month</option>
+                <option value="25" {% if day_val == "25" %}selected{% endif %}>25th of the month</option>
+                <option value="28" {% if day_val == "28" %}selected{% endif %}>28th of the month</option>
+              </select>
+              {% endwith %}
+            </div>
+          </div>
+        </div>
+
         <div class="flex justify-between pt-6 border-t">
           <a href="{% url 'members:step5_beneficiaries' pk=policy.pk %}" class="px-6 py-2 border border-gray-300 rounded-md text-gray-700 hover:bg-gray-50">
             ← Back to Beneficiaries
@@ -252,6 +290,9 @@ document.addEventListener('DOMContentLoaded', function() {
   const easypayBox = document.getElementById('easypay-details');
   const debitBox = document.getElementById('debit-order-details');
   const eftBox = document.getElementById('eft-details');
+  const payfastBox = document.getElementById('payfast-details');
+  const payfastDaySelect = document.getElementById('id_payfast_billing_day');
+  const debitDaySelect = document.getElementById('id_debit_instruction_day');
   const bankSelect = document.getElementById('id_bank');
   const branchInput = document.getElementById('id_branch_code');
 
@@ -260,11 +301,14 @@ document.addEventListener('DOMContentLoaded', function() {
     easypayBox.classList.toggle('hidden', selected !== 'EASYPAY');
     debitBox.classList.toggle('hidden', selected !== 'DEBIT_ORDER');
     eftBox.classList.toggle('hidden', selected !== 'EFT');
+    if (payfastBox) payfastBox.classList.toggle('hidden', selected !== 'PAYFAST');
 
     ['id_account_holder_name', 'id_account_number', 'id_bank', 'id_debit_instruction_day'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.required = (selected === 'DEBIT_ORDER');
     });
+    if (payfastDaySelect) payfastDaySelect.disabled = (selected !== 'PAYFAST');
+    if (debitDaySelect) debitDaySelect.disabled = (selected !== 'DEBIT_ORDER');
     const eftAgree = document.getElementById('id_eft_agreed');
     if (eftAgree) eftAgree.required = (selected === 'EFT');
   }

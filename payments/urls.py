@@ -4,6 +4,7 @@ from . import views_detail
 from . import views_import
 from . import views_logs
 from . import views_paid_policies
+from . import views_payfast
 
 app_name = 'payments'
 
@@ -49,4 +50,12 @@ urlpatterns = [
     path('paid-policies/', views_paid_policies.paid_policies_input, name='paid_policies_input'),
     path('paid-policies/<int:batch_id>/', views_paid_policies.paid_policies_input, name='paid_policies_batch'),
     path('paid-policies/<int:batch_id>/apply/', views_paid_policies.apply_paid_policy_batch, name='apply_paid_policy_batch'),
+
+    # PayFast Recurring Card Subscriptions
+    path('payfast/itn/', views_payfast.payfast_itn, name='payfast_itn'),
+    path('payfast/start/<int:policy_id>/', views_payfast.payfast_start_for_policy, name='payfast_start'),
+    path('payfast/checkout/<str:signed_token>/', views_payfast.payfast_checkout, name='payfast_checkout'),
+    path('payfast/return/<str:signed_token>/', views_payfast.payfast_return, name='payfast_return'),
+    path('payfast/cancel/<str:signed_token>/', views_payfast.payfast_cancel, name='payfast_cancel'),
+    path('payfast/policy/<int:policy_id>/<str:action>/', views_payfast.payfast_manage_subscription, name='payfast_manage_subscription'),
 ]

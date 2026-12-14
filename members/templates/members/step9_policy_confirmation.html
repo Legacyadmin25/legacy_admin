@@ -99,6 +99,22 @@
   </div>
 
   <div class="text-center space-y-4">
+    {% if policy.payment_method == 'PAYFAST' and policy.payfast_status != 'ACTIVE' and payfast_checkout_url %}
+    <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-5 mb-4 text-left flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div>
+        <h3 class="font-bold text-emerald-900">Complete Monthly Card Setup (PayFast)</h3>
+        <p class="text-xs text-emerald-800 mt-1">
+          Authorize your Visa or Mastercard to activate automatic monthly collections of
+          <strong>R {{ pricing.total_premium|floatformat:2|intcomma }}/mo</strong>.
+        </p>
+      </div>
+      <a href="{{ payfast_checkout_url }}"
+         class="inline-flex items-center justify-center px-5 py-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm shrink-0 shadow">
+        <i class="fas fa-credit-card mr-2"></i> Authorize Card on PayFast &rarr;
+      </a>
+    </div>
+    {% endif %}
+
     <div class="flex flex-wrap justify-center gap-4">
       <a href="{% url 'members:download_policy_document' pk=policy.pk %}" target="_blank"
          class="inline-flex items-center px-6 py-3 rounded-md text-base font-medium text-white bg-green-600 hover:bg-green-700">
