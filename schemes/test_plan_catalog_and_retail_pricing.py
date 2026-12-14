@@ -787,3 +787,84 @@ class PlanCatalogAndParlourRetailPricingTests(TestCase):
         self.assertRedirects(reimp_resp, reverse('schemes:plan_catalog'))
         self.assertContains(reimp_resp, '2 updated')
         self.assertEqual(Plan.objects.filter(scheme=self.parlour_scheme, is_master_template=False).count(), 2)
+
+    def test_plan_creator_actions_preserve_scheme_filter_and_bulk_delete(self):
+        from datetime import date
+        from members.models import Member, Policy
+
+        self.client.force_login(self.branch_user)
+
+        p1 = Plan.objects.create(
+            scheme=self.parlour_scheme, name='Test Plan A', template_code='TPA01',
+            premium=Decimal('100.00'), main_premium=Decimal('100.00'), main_cover=Decimal('10000.00'), is_active=True,
+        )
+        p2 = Plan.objects.create(
+            scheme=self.parlour_scheme, name='Test Plan B', template_code='TPB02',
+            premium=Decimal('120.00'), main_premium=Decimal('120.00'), main_cover=Decimal('12000.00'), is_active=True,
+        )
+        p3 = Plan.objects.create(
+            scheme=self.parlour_scheme, name='Test Plan C Protected', template_code='TPC03',
+            premium=Decimal('150.00'), main_premium=Decimal('150.00'), main_cover=Decimal('15000.00'), is_active=True,
+        )
+        member = Member.objects.create(
+            first_name='Sipho', last_name='Dlamini', id_number='9001015009086',
+            gender='Male', date_of_birth=date(1990, 1, 1), phone_number='0821234567',
+        )
+        Policy.objects.create(
+            member=member, scheme=self.parlour_scheme, plan=p3,
+            policy_number='PROT001', membership_number='PROT001',
+            premium_amount=Decimal('150.00'), cover_amount=Decimal('15000.00'),
+        )
+
+        # 1. Single delete redirects back to the exact same scheme + search query + page
+        del_resp = self.client.get(
+            f"{reverse('settings:plan_delete', args=[p1.pk])}?scheme={self.parlour_scheme.pk}&q=Test&page=2"
+        )
+        self.assertEqual(del_resp.status_code, 302)
+        self.assertIn(f"scheme={self.parlour_scheme.pk}", del_resp.url)
+        self.assertIn('q=Test', del_resp.url)
+        self.assertFalse(Plan.objects.filter(pk=p1.pk).exists())
+
+        # 2. Protected plan delete catches ProtectedError gracefully instead of 500, and keeps scheme filter
+        prot_resp = self.client.get(
+            f"{reverse('settings:plan_delete', args=[p3.pk])}?scheme={self.parlour_scheme.pk}",
+            follow=True,
+        )
+        self.assertEqual(prot_resp.status_code, 200)
+        self.assertContains(prot_resp, 'linked to existing policies')
+        self.assertTrue(Plan.objects.filter(pk=p3.pk).exists())
+
+        # 3. Deactivate & clone preserve scheme filter
+        deact_resp = self.client.get(
+            f"{reverse('settings:plan_deactivate', args=[p2.pk])}?scheme={self.parlour_scheme.pk}"
+        )
+        self.assertRedirects(deact_resp, f"{reverse('settings:plan')}?scheme={self.parlour_scheme.pk}")
+        p2.refresh_from_db()
+        self.assertFalse(p2.is_active)
+
+        clone_resp = self.client.get(
+            f"{reverse('settings:plan_clone', args=[p2.pk])}?scheme={self.parlour_scheme.pk}"
+        )
+        self.assertRedirects(clone_resp, f"{reverse('settings:plan')}?scheme={self.parlour_scheme.pk}")
+        cloned = Plan.objects.get(scheme=self.parlour_scheme, name='Copy of Test Plan B')
+
+        # 4. Bulk delete removes p2 + cloned while skipping protected p3 and staying on the selected scheme
+        bulk_resp = self.client.post(
+            reverse('settings:plan_bulk_delete'),
+            {
+                'scheme': str(self.parlour_scheme.pk),
+                'q': 'Test',
+                'plan_ids': [str(p2.pk), str(cloned.pk), str(p3.pk)],
+            },
+            follow=True,
+        )
+        self.assertEqual(bulk_resp.status_code, 200)
+        self.assertContains(bulk_resp, '2 plan(s) permanently deleted')
+        self.assertContains(bulk_resp, 'Skipped 1 plan(s) linked to existing policies')
+        self.assertFalse(Plan.objects.filter(pk=p2.pk).exists())
+        self.assertFalse(Plan.objects.filter(pk=cloned.pk).exists())
+        self.assertTrue(Plan.objects.filter(pk=p3.pk).exists())
+
+        # 5. Out-of-range page never 404s after deleting items
+        clamped_page = self.client.get(f"{reverse('settings:plan')}?scheme={self.parlour_scheme.pk}&page=99")
+        self.assertEqual(clamped_page.status_code, 200)

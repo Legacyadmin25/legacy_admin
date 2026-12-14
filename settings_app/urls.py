@@ -9,7 +9,7 @@ from .views.underwriters import (
 )
 from .views.plans import (
     PlanListView, PlanCreateView, PlanUpdateView, plan_deactivate, export_plans_csv, clone_plan,
-    plan_template_download, plan_import, plan_delete, lookup_plan_by_code
+    plan_template_download, plan_import, plan_delete, plan_bulk_delete, lookup_plan_by_code
 )
 from .views.dashboards import (
     BranchDashboardView, SchemeDashboardView, AgentDetailView
@@ -79,6 +79,7 @@ urlpatterns = [
     path('plan-setup/template/', plan_template_download, name='plan_template'),
     path('plan-setup/import/', plan_import, name='plan_import'),
     path('plan-setup/delete/<int:pk>/', plan_delete, name='plan_delete'),
+    path('plan-setup/bulk-delete/', plan_bulk_delete, name='plan_bulk_delete'),
     path('plan-setup/lookup-code/', lookup_plan_by_code, name='plan_lookup_code'),
     path('plan-setup/simple-create/', views.simple_create_plan, name='simple_create_plan'),
     path('api/suggest-tiers/', suggest_tiers, name='api_suggest_tiers'),

@@ -4,13 +4,17 @@ import csv
 import json
 import logging
 from copy import deepcopy
+from urllib.parse import urlencode
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.views import View
 from django.contrib import messages
 from django.db import transaction
+from django.db.models import Q
+from django.db.models.deletion import ProtectedError
 from django.forms import forms
 from django.core.exceptions import PermissionDenied
+from django.core.paginator import EmptyPage, PageNotAnInteger
 from django.urls import reverse
 from config.permissions import get_user_schemes, user_has_role
 from schemes.models import Plan as SchemePlan, Scheme
@@ -24,6 +28,7 @@ from settings_app.forms import PlanForm, PlanImportForm, PlanMemberTierFormSet
 from decimal import Decimal
 from django.http import HttpResponse, JsonResponse
 from django.contrib.auth.decorators import login_required
+from django.views.decorators.http import require_POST
 from django.utils import timezone
 from django.views.generic import ListView
 from django.utils.decorators import method_decorator
@@ -48,6 +53,18 @@ def _require_plan_management_access(user, scheme=None):
             raise PermissionDenied('You can only manage plans for schemes within your own branch.')
 
 
+def _plan_list_redirect_url(scheme_id=None, page=None, q=None):
+    base_url = reverse('settings:plan')
+    params = {}
+    if scheme_id:
+        params['scheme'] = str(scheme_id)
+    if q:
+        params['q'] = str(q).strip()
+    if page and str(page).isdigit() and int(page) > 1:
+        params['page'] = str(page)
+    return f"{base_url}?{urlencode(params)}" if params else base_url
+
+
 class PlanListView(LoginRequiredMixin, ListView):
     model = Plan
     template_name = 'settings_app/plan_list.html'
@@ -59,12 +76,36 @@ class PlanListView(LoginRequiredMixin, ListView):
             _require_plan_management_access(request.user)
         return super().dispatch(request, *args, **kwargs)
 
+    def paginate_queryset(self, queryset, page_size):
+        paginator = self.get_paginator(
+            queryset, page_size, orphans=self.get_paginate_orphans(),
+            allow_empty_first_page=self.get_allow_empty(),
+        )
+        page_kwarg = self.page_kwarg
+        page = self.kwargs.get(page_kwarg) or self.request.GET.get(page_kwarg) or 1
+        try:
+            page_number = int(page)
+        except (TypeError, ValueError):
+            page_number = 1
+        try:
+            page_obj = paginator.page(page_number)
+        except PageNotAnInteger:
+            page_obj = paginator.page(1)
+        except EmptyPage:
+            page_obj = paginator.page(paginator.num_pages)
+        return (paginator, page_obj, page_obj.object_list, page_obj.has_other_pages())
+
     def get_queryset(self):
         accessible_schemes = get_user_schemes(self.request.user)
         queryset = super().get_queryset().select_related('scheme').filter(scheme__in=accessible_schemes)
         selected_scheme = self.request.GET.get('scheme')
         if selected_scheme:
             queryset = queryset.filter(scheme_id=selected_scheme)
+            q = (self.request.GET.get('q') or '').strip()
+            if q:
+                queryset = queryset.filter(
+                    Q(name__icontains=q) | Q(template_code__icontains=q) | Q(underwriter__icontains=q)
+                )
         else:
             queryset = queryset.none()
         return queryset.order_by('name')
@@ -77,6 +118,7 @@ class PlanListView(LoginRequiredMixin, ListView):
         context['total_plans'] = scoped_plans.count()
         context['schemes'] = accessible_schemes
         context['selected_scheme'] = self.request.GET.get('scheme', '')
+        context['search_query'] = (self.request.GET.get('q') or '').strip()
         return context
 
 # [Previous functions and classes remain the same until PlanCreateView]
@@ -175,13 +217,14 @@ class PlanCreateView(LoginRequiredMixin, View):
                 formset.save_m2m()
                 
                 messages.success(request, 'Plan created successfully!')
-                
+                redirect_url = _plan_list_redirect_url(scheme_id=plan.scheme_id)
+
                 if is_htmx:
                     response = HttpResponse(status=200)
-                    response['HX-Redirect'] = reverse('settings:plan')
+                    response['HX-Redirect'] = redirect_url
                     return response
                 else:
-                    return redirect('settings:plan')
+                    return redirect(redirect_url)
             except Exception as e:
                 messages.error(request, f'Error saving plan: {str(e)}')
                 if is_htmx:
@@ -329,13 +372,14 @@ class PlanUpdateView(LoginRequiredMixin, View):
                     form.save()
                     formset.save()
                     messages.success(request, 'Plan updated successfully!')
-                    
+                    redirect_url = _plan_list_redirect_url(scheme_id=plan.scheme_id)
+
                     if is_htmx:
                         response = HttpResponse(status=200)
-                        response['HX-Redirect'] = reverse('settings:plan')
+                        response['HX-Redirect'] = redirect_url
                         return response
                     else:
-                        return redirect('settings:plan')
+                        return redirect(redirect_url)
             except Exception as e:
                 messages.error(request, f'Error updating plan: {str(e)}')
                 if is_htmx:
@@ -388,7 +432,11 @@ def plan_deactivate(request, pk):
     plan.is_active = False
     plan.save()
     messages.success(request, f'Plan "{plan.name}" has been deactivated.')
-    return redirect('settings:plan')
+    return redirect(_plan_list_redirect_url(
+        scheme_id=plan.scheme_id,
+        page=request.GET.get('page'),
+        q=request.GET.get('q'),
+    ))
 
 
 @login_required
@@ -447,7 +495,11 @@ def clone_plan(request, pk):
         )
     
     messages.success(request, f'Plan "{source_plan.name}" has been cloned.')
-    return redirect('settings:plan')
+    return redirect(_plan_list_redirect_url(
+        scheme_id=source_plan.scheme_id,
+        page=request.GET.get('page'),
+        q=request.GET.get('q'),
+    ))
 
 
 @login_required
@@ -605,7 +657,7 @@ def plan_import(request):
                 messages.warning(request, f'{len(errors)} rows had errors: ' + ', '.join(errors[:5]) + 
                                ('...' if len(errors) > 5 else ''))
             
-            return redirect('settings:plan')
+            return redirect(_plan_list_redirect_url(scheme_id=scheme.pk))
     else:
         form = PlanImportForm()
         form.fields['scheme'].queryset = get_user_schemes(request.user).order_by('name')
@@ -617,10 +669,65 @@ def plan_import(request):
 
 @login_required
 def plan_delete(request, pk):
-    """Delete a plan (Branch Owner & above)"""
+    """Delete a plan (Branch Owner & above) and stay on the selected scheme filter."""
     plan = get_object_or_404(Plan, pk=pk)
     _require_plan_management_access(request.user, scheme=plan.scheme)
     name = plan.name
-    plan.delete()
-    messages.success(request, f'Plan "{name}" has been deleted.')
-    return redirect('settings:plan')
+    scheme_id = request.GET.get('scheme') or request.POST.get('scheme') or plan.scheme_id
+    page = request.GET.get('page') or request.POST.get('page')
+    q = request.GET.get('q') or request.POST.get('q')
+    try:
+        plan.delete()
+        messages.success(request, f'Plan "{name}" has been deleted.')
+    except ProtectedError:
+        messages.error(
+            request,
+            f'Cannot delete plan "{name}" because it is linked to existing policies. Deactivate it instead.',
+        )
+    return redirect(_plan_list_redirect_url(scheme_id=scheme_id, page=page, q=q))
+
+
+@login_required
+@require_POST
+def plan_bulk_delete(request):
+    """Bulk-delete selected plans within the user's branch scope and stay on the same scheme/search/page."""
+    _require_plan_management_access(request.user)
+    scheme_id = (request.POST.get('scheme') or '').strip()
+    page = (request.POST.get('page') or '').strip()
+    q = (request.POST.get('q') or '').strip()
+
+    plan_ids = []
+    for raw_id in request.POST.getlist('plan_ids'):
+        if str(raw_id).isdigit():
+            plan_ids.append(int(raw_id))
+
+    redirect_url = _plan_list_redirect_url(scheme_id=scheme_id, page=page, q=q)
+    if not plan_ids:
+        messages.warning(request, 'Please select at least one plan to delete.')
+        return redirect(redirect_url)
+
+    accessible_schemes = get_user_schemes(request.user)
+    plans_qs = Plan.objects.select_related('scheme').filter(pk__in=plan_ids, scheme__in=accessible_schemes)
+
+    deleted_count = 0
+    protected_names = []
+    for plan in plans_qs:
+        _require_plan_management_access(request.user, scheme=plan.scheme)
+        if not scheme_id and plan.scheme_id:
+            scheme_id = str(plan.scheme_id)
+        try:
+            plan.delete()
+            deleted_count += 1
+        except ProtectedError:
+            protected_names.append(plan.name)
+
+    redirect_url = _plan_list_redirect_url(scheme_id=scheme_id, page=page, q=q)
+    if deleted_count:
+        messages.success(request, f'{deleted_count} plan(s) permanently deleted.')
+    if protected_names:
+        preview = ', '.join(protected_names[:5]) + ('...' if len(protected_names) > 5 else '')
+        messages.warning(
+            request,
+            f'Skipped {len(protected_names)} plan(s) linked to existing policies ({preview}). Deactivate those instead.',
+        )
+    return redirect(redirect_url)
