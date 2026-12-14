@@ -161,6 +161,10 @@
     outline: 0;
     box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
   }
+
+  .has-currency-prefix {
+    padding-left: 2.35rem !important;
+  }
 </style>
 {% endblock %}
 
@@ -348,9 +352,9 @@
                 <label for="id_cover_amount" class="block text-sm font-medium text-gray-700 mb-1">Cover Amount</label>
                 <div class="relative mt-1 rounded-md shadow-sm">
                   <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                    <span class="text-gray-500 sm:text-sm">R</span>
+                    <span class="font-semibold text-gray-500 sm:text-sm">R</span>
                   </div>
-                  {{ form.cover_amount|add_class:"block w-full pl-7 pr-12 rounded-md border-gray-300 bg-gray-50 focus:border-blue-500 focus:ring-blue-500 sm:text-sm"|attr:"readonly"|attr:"id:id_cover_amount" }}
+                  {{ form.cover_amount|add_class:"has-currency-prefix block w-full !pl-9 pr-4 rounded-md border-gray-300 bg-gray-50 focus:border-blue-500 focus:ring-blue-500 sm:text-sm"|attr:"readonly"|attr:"id:id_cover_amount" }}
                 </div>
               </div>
               
@@ -359,9 +363,9 @@
                 <label for="id_premium_amount" class="block text-sm font-medium text-gray-700 mb-1">Monthly Premium</label>
                 <div class="relative mt-1 rounded-md shadow-sm">
                   <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                    <span class="text-gray-500 sm:text-sm">R</span>
+                    <span class="font-semibold text-gray-500 sm:text-sm">R</span>
                   </div>
-                  {{ form.premium_amount|add_class:"block w-full pl-7 pr-12 rounded-md border-gray-300 bg-gray-50 focus:border-blue-500 focus:ring-blue-500 sm:text-sm"|attr:"readonly"|attr:"id:id_premium_amount" }}
+                  {{ form.premium_amount|add_class:"has-currency-prefix block w-full !pl-9 pr-4 rounded-md border-gray-300 bg-gray-50 focus:border-blue-500 focus:ring-blue-500 sm:text-sm"|attr:"readonly"|attr:"id:id_premium_amount" }}
                 </div>
               </div>
             </div>
