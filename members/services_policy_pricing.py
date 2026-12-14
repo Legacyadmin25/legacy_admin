@@ -8,11 +8,42 @@ from settings_app.models import PlanMemberTier
 
 CENT = Decimal('0.01')
 
+STATUTORY_CHILD_COVER_BANDS = (
+    (0, 0, Decimal('0.125'), 'Stillborn–11 months (12.5%)'),
+    (1, 5, Decimal('0.25'), '1–5 years (25%)'),
+    (6, 13, Decimal('0.50'), '6–13 years (50%)'),
+    (14, 21, Decimal('1.00'), '14–21 years (100%)'),
+)
+
 
 def _to_money(value):
     if value is None or value == '':
         return Decimal('0.00')
     return Decimal(str(value)).quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def build_statutory_child_tier_specs(main_cover, main_uw_cover=None):
+    """Build standard SA child cover scale rows (12.5% / 25% / 50% / 100% of main cover)."""
+    base_cover = _to_money(main_cover or 0)
+    uw_base = _to_money(main_uw_cover if main_uw_cover is not None else base_cover)
+    specs = []
+    for age_from, age_to, pct, label in STATUTORY_CHILD_COVER_BANDS:
+        cov = _to_money(base_cover * pct)
+        uw_cov = _to_money(uw_base * pct)
+        specs.append({
+            'id': None,
+            'user_type': 'Child',
+            'canonical_role': 'Child',
+            'age_from': age_from,
+            'age_to': age_to,
+            'cover': float(cov),
+            'premium': 0.0,
+            'cover_decimal': cov,
+            'uw_cover_decimal': uw_cov,
+            'premium_decimal': Decimal('0.00'),
+            'label': label,
+        })
+    return specs
 
 
 def calculate_age(dob, as_of=None):
@@ -55,7 +86,7 @@ def get_plan_tiers(plan):
         return []
 
     member_tiers = list(
-        PlanMemberTier.objects.filter(plan=plan).order_by('user_type', 'age_from', 'age_to')
+        PlanMemberTier.objects.filter(plan=plan).order_by('user_type', 'age_from', 'age_to', 'cover')
     )
     if member_tiers:
         return [
@@ -74,7 +105,7 @@ def get_plan_tiers(plan):
         ]
 
     legacy_tiers = list(
-        PlanTier.objects.filter(plan=plan).order_by('user_type', 'age_from', 'age_to')
+        PlanTier.objects.filter(plan=plan).order_by('user_type', 'age_from', 'age_to', 'cover_amount')
     )
     return [
         {
@@ -92,10 +123,12 @@ def get_plan_tiers(plan):
     ]
 
 
-def resolve_dependent_tier(plan, relationship, age):
+def resolve_dependent_tier(plan, relationship, age, selected_tier_id=None, selected_cover=None):
     """
     Match a dependent (Spouse, Child, Extended Family) and age against a plan's tiers.
-    Returns cover_amount, premium_amount, is_included, out_of_age_range, and tier info.
+    For Extended Family, enforces that extended cover never exceeds main member cover
+    and respects optional `selected_tier_id` / `selected_cover` selection.
+    Returns cover_amount, premium_amount, is_included, out_of_age_range, available_tiers, and tier info.
     """
     if not plan:
         return {
@@ -105,14 +138,43 @@ def resolve_dependent_tier(plan, relationship, age):
             'out_of_age_range': False,
             'allowed_age_range': None,
             'matched_tier': None,
+            'available_tiers': [],
         }
 
+    main_cover = _to_money(getattr(plan, 'main_cover', 0) or 0)
     canonical_role = _canonical_role_for_tier(relationship)
     tiers = [t for t in get_plan_tiers(plan) if t['canonical_role'] == canonical_role]
+
+    if canonical_role == 'Extended Family' and main_cover > 0:
+        tiers = [t for t in tiers if t['cover_decimal'] <= main_cover]
 
     if not tiers:
         min_age = int(getattr(plan, 'dependent_min_age', 0) or 0)
         max_age = int(getattr(plan, 'dependent_max_age', 99) or 99)
+        if canonical_role == 'Child':
+            eff_max_child_age = min(max_age, 21) if max_age >= 0 else 21
+            if age is not None and (age < min_age or age > eff_max_child_age):
+                return {
+                    'cover_amount': Decimal('0.00'),
+                    'premium_amount': Decimal('0.00'),
+                    'is_included': True,
+                    'out_of_age_range': True,
+                    'allowed_age_range': (min_age, eff_max_child_age),
+                    'matched_tier': None,
+                    'available_tiers': [],
+                }
+            if age is not None and 0 <= age <= 21:
+                for band_from, band_to, pct, _label in STATUTORY_CHILD_COVER_BANDS:
+                    if band_from <= age <= band_to:
+                        return {
+                            'cover_amount': _to_money(main_cover * pct),
+                            'premium_amount': Decimal('0.00'),
+                            'is_included': True,
+                            'out_of_age_range': False,
+                            'allowed_age_range': (min_age, eff_max_child_age),
+                            'matched_tier': None,
+                            'available_tiers': [],
+                        }
         if age is not None and (age < min_age or age > max_age):
             return {
                 'cover_amount': Decimal('0.00'),
@@ -121,14 +183,16 @@ def resolve_dependent_tier(plan, relationship, age):
                 'out_of_age_range': True,
                 'allowed_age_range': (min_age, max_age),
                 'matched_tier': None,
+                'available_tiers': [],
             }
         return {
-            'cover_amount': _to_money(plan.main_cover or 0),
+            'cover_amount': main_cover,
             'premium_amount': Decimal('0.00'),
             'is_included': True,
             'out_of_age_range': False,
             'allowed_age_range': (min_age, max_age),
             'matched_tier': None,
+            'available_tiers': [],
         }
 
     if age is None:
@@ -139,6 +203,7 @@ def resolve_dependent_tier(plan, relationship, age):
             'out_of_age_range': True,
             'allowed_age_range': (min(t['age_from'] for t in tiers), max(t['age_to'] for t in tiers)),
             'matched_tier': None,
+            'available_tiers': [],
         }
 
     if canonical_role == 'Extended Family':
@@ -150,9 +215,12 @@ def resolve_dependent_tier(plan, relationship, age):
             t for t in tiers
             if t['user_type'].lower() != 'extended child' and t['age_from'] <= age <= t['age_to']
         ]
-        matches = ext_child_matches or other_matches
+        matches = sorted(ext_child_matches or other_matches, key=lambda t: (t['cover_decimal'], t['premium_decimal']))
     else:
-        matches = [t for t in tiers if t['age_from'] <= age <= t['age_to']]
+        matches = sorted(
+            [t for t in tiers if t['age_from'] <= age <= t['age_to']],
+            key=lambda t: (t['cover_decimal'], t['premium_decimal']),
+        )
 
     if not matches:
         return {
@@ -162,9 +230,25 @@ def resolve_dependent_tier(plan, relationship, age):
             'out_of_age_range': True,
             'allowed_age_range': (min(t['age_from'] for t in tiers), max(t['age_to'] for t in tiers)),
             'matched_tier': None,
+            'available_tiers': [],
         }
 
-    matched = matches[0]
+    matched = None
+    if selected_tier_id not in (None, ''):
+        try:
+            int_id = int(selected_tier_id)
+            matched = next((t for t in matches if t['id'] == int_id), None)
+        except (TypeError, ValueError):
+            matched = None
+    if matched is None and selected_cover not in (None, ''):
+        try:
+            sel_cov = _to_money(selected_cover)
+            matched = next((t for t in matches if t['cover_decimal'] == sel_cov), None)
+        except Exception:
+            matched = None
+    if matched is None:
+        matched = matches[0]
+
     premium_amt = matched['premium_decimal']
     cover_amt = matched['cover_decimal']
     return {
@@ -174,6 +258,7 @@ def resolve_dependent_tier(plan, relationship, age):
         'out_of_age_range': False,
         'allowed_age_range': (matched['age_from'], matched['age_to']),
         'matched_tier': matched,
+        'available_tiers': matches,
     }
 
 

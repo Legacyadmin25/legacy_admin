@@ -205,15 +205,25 @@
 
       <!-- Extended Family Section -->
       <div id="extended-section" class="tab-content hidden">
-        {% if extended_tiers %}
+        {% if extended_tiers_grouped %}
         <div class="mb-5 p-3 rounded-lg bg-blue-50 border border-blue-100 text-xs">
-          <strong class="text-blue-800 block mb-1">Plan Creator Extended Family Rates (Added to Monthly Premium if applicable):</strong>
-          <div class="flex flex-wrap gap-3">
-            {% for tier in extended_tiers %}
-              <span class="px-2 py-1 rounded bg-white border border-blue-200">
-                {{ tier.user_type }} ({{ tier.age_from }}–{{ tier.age_to }} yrs): Cover R{{ tier.cover|floatformat:2 }} ·
-                {% if tier.premium > 0 %}<strong>+R{{ tier.premium|floatformat:2 }}/mo</strong>{% else %}<strong>Included (R0.00)</strong>{% endif %}
-              </span>
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <strong class="text-blue-800">Extended Family Rates (Added to Monthly Premium if applicable):</strong>
+            {% if main_member_cover > 0 %}
+              <span class="text-[11px] font-medium text-blue-700">Capped at Main Member Cover (R{{ main_member_cover|floatformat:2 }})</span>
+            {% endif %}
+          </div>
+          <div class="space-y-1.5">
+            {% for grp in extended_tiers_grouped %}
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-semibold text-blue-900 min-w-[140px]">{{ grp.user_type }} ({{ grp.age_from }}–{{ grp.age_to }} yrs):</span>
+                {% for tier in grp.options %}
+                  <span class="px-2 py-0.5 rounded bg-white border border-blue-200">
+                    R{{ tier.cover|floatformat:0 }}
+                    {% if tier.premium > 0 %}<strong>(+R{{ tier.premium|floatformat:2 }}/mo)</strong>{% else %}<strong>(Included)</strong>{% endif %}
+                  </span>
+                {% endfor %}
+              </div>
             {% endfor %}
           </div>
         </div>
@@ -258,14 +268,19 @@
                 <label for="id_ext_gender">Gender</label>
                 {{ form.gender|add_class:"form-control"|attr:"id:id_ext_gender"|attr:"required:required" }}
               </div>
-              <div class="flex items-end pb-4">
-                <button type="submit" class="w-full px-4 py-2 bg-green-600 text-white rounded-md hover:bg-green-700 font-medium">
-                  + Add Extended Member
-                </button>
+              <div id="ext-cover-select-wrap" class="form-group hidden">
+                <label for="id_ext_tier_select">Extended Member Cover Option *</label>
+                <select name="tier_id" id="id_ext_tier_select" class="form-control"></select>
               </div>
             </div>
 
             <div id="ext-tier-preview" class="hidden p-3 rounded-md bg-blue-50 text-blue-800 text-sm"></div>
+
+            <div class="flex justify-end">
+              <button type="submit" class="px-5 py-2 bg-green-600 text-white rounded-md hover:bg-green-700 font-medium">
+                + Add Extended Member
+              </button>
+            </div>
           </form>
         {% endif %}
 
@@ -370,36 +385,98 @@ document.addEventListener('DOMContentLoaded', function() {
     return age;
   }
 
+  function renderSelectedTierPreview(matched, age, previewEl) {
+    if (!previewEl || !matched) return;
+    const extraText = matched.premium > 0 ? `+R${matched.premium.toFixed(2)}/mo extra` : 'Included (R0.00/mo)';
+    previewEl.textContent = `Age ${age} yrs (${matched.user_type}): Cover R${matched.cover.toFixed(2)} · Monthly Cost: ${extraText}`;
+    previewEl.classList.remove('hidden');
+  }
+
   function updateTierPreview(role, dobStr, previewEl) {
     if (!previewEl) return;
+    const extSelectWrap = document.getElementById('ext-cover-select-wrap');
+    const extSelect = document.getElementById('id_ext_tier_select');
     const age = calcAge(dobStr);
+
     if (age === null || age < 0) {
       previewEl.classList.add('hidden');
+      if (role === 'Extended Family' && extSelectWrap && extSelect) {
+        extSelect.innerHTML = '';
+        extSelectWrap.classList.add('hidden');
+      }
       return;
     }
+
     const roleTiers = planTiers.filter(t => t.canonical_role === role);
     if (roleTiers.length === 0) {
       previewEl.textContent = `Age ${age} yrs: Included at no extra monthly cost (R0.00/mo).`;
       previewEl.classList.remove('hidden');
+      if (role === 'Extended Family' && extSelectWrap && extSelect) {
+        extSelect.innerHTML = '';
+        extSelectWrap.classList.add('hidden');
+      }
       return;
     }
-    let matched = null;
+
+    let matches = [];
     if (role === 'Extended Family') {
-      matched = roleTiers.find(t => t.user_type === 'Extended Child' && age >= t.age_from && age <= t.age_to)
-        || roleTiers.find(t => age >= t.age_from && age <= t.age_to);
+      const childMatches = roleTiers.filter(t => t.user_type === 'Extended Child' && age >= t.age_from && age <= t.age_to);
+      const otherMatches = roleTiers.filter(t => t.user_type !== 'Extended Child' && age >= t.age_from && age <= t.age_to);
+      matches = (childMatches.length > 0 ? childMatches : otherMatches)
+        .slice()
+        .sort((a, b) => a.cover - b.cover || a.premium - b.premium);
     } else {
-      matched = roleTiers.find(t => age >= t.age_from && age <= t.age_to);
+      matches = roleTiers
+        .filter(t => age >= t.age_from && age <= t.age_to)
+        .slice()
+        .sort((a, b) => a.cover - b.cover || a.premium - b.premium);
     }
-    if (!matched) {
+
+    if (matches.length === 0) {
       const minA = Math.min(...roleTiers.map(t => t.age_from));
       const maxA = Math.max(...roleTiers.map(t => t.age_to));
       previewEl.textContent = `Age ${age} yrs is outside allowed tier age range (${minA}–${maxA} yrs).`;
       previewEl.classList.remove('hidden');
+      if (role === 'Extended Family' && extSelectWrap && extSelect) {
+        extSelect.innerHTML = '';
+        extSelectWrap.classList.add('hidden');
+      }
       return;
     }
-    const extraText = matched.premium > 0 ? `+R${matched.premium.toFixed(2)}/mo extra` : 'Included (R0.00/mo)';
-    previewEl.textContent = `Age ${age} yrs (${matched.user_type}): Cover R${matched.cover.toFixed(2)} · Monthly Cost: ${extraText}`;
-    previewEl.classList.remove('hidden');
+
+    if (role === 'Extended Family' && extSelectWrap && extSelect) {
+      const prevVal = extSelect.value;
+      extSelect.innerHTML = '';
+      matches.forEach(t => {
+        const opt = document.createElement('option');
+        opt.value = t.id != null ? String(t.id) : '';
+        const rateTxt = t.premium > 0 ? `+R${t.premium.toFixed(2)}/mo` : 'Included (R0.00/mo)';
+        opt.textContent = `R${t.cover.toLocaleString('en-ZA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Cover — ${rateTxt}`;
+        extSelect.appendChild(opt);
+      });
+      if (prevVal && Array.from(extSelect.options).some(o => o.value === prevVal)) {
+        extSelect.value = prevVal;
+      }
+      extSelectWrap.classList.toggle('hidden', matches.length <= 1);
+      const selected = matches.find(t => String(t.id) === extSelect.value) || matches[0];
+      renderSelectedTierPreview(selected, age, previewEl);
+      return;
+    }
+
+    renderSelectedTierPreview(matches[0], age, previewEl);
+  }
+
+  const extCoverSelect = document.getElementById('id_ext_tier_select');
+  if (extCoverSelect) {
+    extCoverSelect.addEventListener('change', function() {
+      const dobEl = document.getElementById('id_ext_dob');
+      const previewEl = document.getElementById('ext-tier-preview');
+      const age = dobEl ? calcAge(dobEl.value) : null;
+      const selected = planTiers.find(t => String(t.id) === this.value);
+      if (selected && age !== null) {
+        renderSelectedTierPreview(selected, age, previewEl);
+      }
+    });
   }
 
   function parseSaId(idNumber) {
@@ -460,6 +537,8 @@ document.addEventListener('DOMContentLoaded', function() {
   bindDependentInputs('id_ext_id_number', 'id_ext_dob', 'id_ext_gender', 'ext-id-validation-message', 'ext-tier-preview', 'Extended Family');
 
   {% if request.POST.add_extended %}
+    showTab('extended');
+  {% elif not request.POST.add_child and default_tab == 'extended' %}
     showTab('extended');
   {% else %}
     showTab('children');

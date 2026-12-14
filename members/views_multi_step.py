@@ -40,6 +40,8 @@ from .forms import (
 from .models import Beneficiary, Dependent, Member, OtpVerification, Policy
 from .multi_step_utils import get_or_create_policy, validate_policy_step
 from .services_policy_pricing import (
+    _to_money,
+    build_statutory_child_tier_specs,
     calculate_age,
     get_plan_retail_base_premium,
     get_plan_tiers,
@@ -544,7 +546,13 @@ def step4_children_info(request, policy):
                 if form.is_valid():
                     dep_dob = form.cleaned_data.get('date_of_birth')
                     dep_age = calculate_age(dep_dob)
-                    tier_info = resolve_dependent_tier(policy.plan, relationship_name, dep_age)
+                    tier_info = resolve_dependent_tier(
+                        policy.plan,
+                        relationship_name,
+                        dep_age,
+                        selected_tier_id=request.POST.get('tier_id'),
+                        selected_cover=request.POST.get('selected_cover'),
+                    )
 
                     if tier_info['out_of_age_range']:
                         min_a, max_a = tier_info['allowed_age_range']
@@ -576,10 +584,41 @@ def step4_children_info(request, policy):
                         return redirect('members:step4_children_info', pk=policy.pk)
 
     all_tiers = get_plan_tiers(policy.plan)
+    main_cover = _to_money(getattr(policy.plan, 'main_cover', 0) or 0)
     child_tiers = [t for t in all_tiers if t['canonical_role'] == 'Child']
-    extended_tiers = [t for t in all_tiers if t['canonical_role'] == 'Extended Family']
+    if not child_tiers and allowances['children_allowed'] > 0:
+        child_tiers = build_statutory_child_tier_specs(
+            policy.plan.main_cover,
+            getattr(policy.plan, 'main_uw_cover', None),
+        )
+
+    extended_tiers = [
+        t for t in all_tiers
+        if t['canonical_role'] == 'Extended Family'
+        and (main_cover <= 0 or t['cover_decimal'] <= main_cover)
+    ]
+
+    ext_groups_map = {}
+    for t in extended_tiers:
+        gkey = (t['user_type'], t['age_from'], t['age_to'])
+        if gkey not in ext_groups_map:
+            ext_groups_map[gkey] = {
+                'user_type': t['user_type'],
+                'age_from': t['age_from'],
+                'age_to': t['age_to'],
+                'options': [],
+            }
+        ext_groups_map[gkey]['options'].append(t)
+    extended_tiers_grouped = list(ext_groups_map.values())
+    for grp in extended_tiers_grouped:
+        grp['options'].sort(key=lambda item: (item['cover'], item['premium']))
+
+    visible_tiers = child_tiers + extended_tiers + [
+        t for t in all_tiers if t['canonical_role'] not in ('Child', 'Extended Family')
+    ]
     tiers_json = json.dumps([
         {
+            'id': t.get('id'),
             'user_type': t['user_type'],
             'canonical_role': t['canonical_role'],
             'age_from': t['age_from'],
@@ -587,8 +626,14 @@ def step4_children_info(request, policy):
             'cover': t['cover'],
             'premium': t['premium'],
         }
-        for t in all_tiers
+        for t in visible_tiers
     ])
+
+    default_tab = (
+        'extended'
+        if (allowances['children_allowed'] == 0 and allowances['extended_allowed'] > 0)
+        else 'children'
+    )
 
     context = _base_wizard_context(request, policy, 4)
     context.update({
@@ -601,6 +646,9 @@ def step4_children_info(request, policy):
         'extended_allowed': allowances['extended_allowed'],
         'child_tiers': child_tiers,
         'extended_tiers': extended_tiers,
+        'extended_tiers_grouped': extended_tiers_grouped,
+        'main_member_cover': main_cover,
+        'default_tab': default_tab,
         'tiers_json': tiers_json,
     })
     return render(request, 'members/step4_children_info.html', context)

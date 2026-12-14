@@ -161,6 +161,10 @@
             {% if field.errors %}<p class="mt-1 text-xs text-red-600">{{ field.errors|join:", " }}</p>{% endif %}
           </div>
           {% endfor %}
+          <div id="edit-dep-tier-wrap" class="hidden">
+            <label for="id_edit_dep_tier_id" class="block text-xs font-semibold text-gray-700 mb-1">Extended Member Cover Option</label>
+            <select name="tier_id" id="id_edit_dep_tier_id" class="block w-full rounded-md border border-gray-300 py-2 px-3 text-sm"></select>
+          </div>
         </div>
         <div class="px-5 py-3 bg-gray-50 border-t border-gray-200 flex justify-end gap-2">
           <a href="?tab=dependents" class="inline-flex items-center rounded-md border border-gray-300 bg-white px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50">Cancel</a>
@@ -189,6 +193,10 @@
             {% if field.errors %}<p class="mt-1 text-xs text-red-600">{{ field.errors|join:", " }}</p>{% endif %}
           </div>
           {% endfor %}
+          <div id="add-dep-tier-wrap" class="hidden">
+            <label for="id_dep_tier_id" class="block text-xs font-semibold text-gray-700 mb-1">Extended Member Cover Option</label>
+            <select name="tier_id" id="id_dep_tier_id" class="block w-full rounded-md border border-gray-300 py-2 px-3 text-sm"></select>
+          </div>
         </div>
         <div class="px-5 py-3 bg-gray-50 border-t border-gray-200 flex justify-end">
           <button type="submit" name="save_dependent" class="inline-flex items-center rounded-md bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700">
@@ -198,6 +206,67 @@
       </form>
       {% endif %}
     </div>
+    <script>
+      document.addEventListener('DOMContentLoaded', function() {
+        const depTiers = {{ dependent_tiers_json|safe|default:"[]" }};
+        const currentEditCover = "{{ editing_dependent_cover|default:'' }}";
+
+        function calcDepAge(dobStr) {
+          if (!dobStr) return null;
+          const dob = new Date(dobStr);
+          if (isNaN(dob.getTime())) return null;
+          const today = new Date();
+          let age = today.getFullYear() - dob.getFullYear();
+          const m = today.getMonth() - dob.getMonth();
+          if (m < 0 || (m === 0 && today.getDate() < dob.getDate())) age--;
+          return age;
+        }
+
+        function wireExtendedCoverPicker(prefix, wrapId, selectId, preselectCover) {
+          const relSel = document.getElementById('id_' + prefix + '-relationship');
+          const dobInput = document.getElementById('id_' + prefix + '-date_of_birth');
+          const wrap = document.getElementById(wrapId);
+          const tierSel = document.getElementById(selectId);
+          if (!relSel || !dobInput || !wrap || !tierSel) return;
+
+          function refreshOptions() {
+            const rel = (relSel.value || '').trim();
+            const age = calcDepAge(dobInput.value);
+            if (rel !== 'Extended Family' || age === null || age < 0) {
+              tierSel.innerHTML = '';
+              wrap.classList.add('hidden');
+              return;
+            }
+            const extTiers = depTiers.filter(t => t.canonical_role === 'Extended Family');
+            const childMatches = extTiers.filter(t => t.user_type === 'Extended Child' && age >= t.age_from && age <= t.age_to);
+            const otherMatches = extTiers.filter(t => t.user_type !== 'Extended Child' && age >= t.age_from && age <= t.age_to);
+            const matches = (childMatches.length > 0 ? childMatches : otherMatches)
+              .slice()
+              .sort((a, b) => a.cover - b.cover || a.premium - b.premium);
+
+            tierSel.innerHTML = '';
+            matches.forEach(t => {
+              const opt = document.createElement('option');
+              opt.value = t.id != null ? String(t.id) : '';
+              const rateTxt = t.premium > 0 ? `+R${t.premium.toFixed(2)}/mo` : 'Included (R0.00/mo)';
+              opt.textContent = `R${t.cover.toLocaleString('en-ZA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Cover — ${rateTxt}`;
+              if (preselectCover && Number(preselectCover) === Number(t.cover)) {
+                opt.selected = true;
+              }
+              tierSel.appendChild(opt);
+            });
+            wrap.classList.toggle('hidden', matches.length <= 1);
+          }
+
+          relSel.addEventListener('change', refreshOptions);
+          dobInput.addEventListener('change', refreshOptions);
+          refreshOptions();
+        }
+
+        wireExtendedCoverPicker('dep', 'add-dep-tier-wrap', 'id_dep_tier_id', '');
+        wireExtendedCoverPicker('edit_dep', 'edit-dep-tier-wrap', 'id_edit_dep_tier_id', currentEditCover);
+      });
+    </script>
     {% endif %}
   </div>
 {% endif %}

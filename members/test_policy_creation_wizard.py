@@ -874,6 +874,124 @@ class AgentDiyLinksAndRolePermissionsTests(TestCase):
         self.assertContains(addr_tab, 'Durban')
         self.assertContains(addr_tab, '4320')
 
+    def test_step4_extended_cover_option_and_statutory_child_scale_cap(self):
+        rma_fam50 = Plan.objects.create(
+            name='RMA3 Family R50k',
+            template_code='RMA3FAM1864R50K',
+            scheme=self.scheme_a1,
+            underwriter='RAND MUTUAL ASSURANCE',
+            policy_type='service',
+            premium=Decimal('588.00'),
+            main_premium=Decimal('588.00'),
+            main_cover=Decimal('50000.00'),
+            main_uw_cover=Decimal('50000.00'),
+            main_uw_premium=Decimal('413.00'),
+            main_age_from=18,
+            main_age_to=64,
+            spouses_allowed=1,
+            children_allowed=6,
+            extended_allowed=8,
+            dependent_min_age=0,
+            dependent_max_age=85,
+            is_active=True,
+        )
+        t10 = PlanMemberTier.objects.create(
+            plan=rma_fam50, user_type='Extended', age_from=18, age_to=64,
+            cover=Decimal('10000.00'), underwriter_cover=Decimal('10000.00'),
+            underwriter_premium=Decimal('42.00'), premium=Decimal('59.00'),
+        )
+        t20 = PlanMemberTier.objects.create(
+            plan=rma_fam50, user_type='Extended', age_from=18, age_to=64,
+            cover=Decimal('20000.00'), underwriter_cover=Decimal('20000.00'),
+            underwriter_premium=Decimal('83.00'), premium=Decimal('116.00'),
+        )
+        # Artificially high tier (> main cover R50k) must never be selectable
+        t_over = PlanMemberTier.objects.create(
+            plan=rma_fam50, user_type='Extended', age_from=18, age_to=64,
+            cover=Decimal('60000.00'), underwriter_cover=Decimal('60000.00'),
+            underwriter_premium=Decimal('250.00'), premium=Decimal('350.00'),
+        )
+
+        today = timezone.now().date()
+        main_dob = today.replace(year=today.year - 35, month=3, day=15)
+        member = Member.objects.create(
+            first_name='Sibusiso',
+            last_name='Nkosi',
+            id_number=make_sa_id(main_dob, male=True),
+            gender='Male',
+            date_of_birth=main_dob,
+            phone_number='0823334444',
+        )
+        policy = Policy.objects.create(
+            member=member,
+            scheme=self.scheme_a1,
+            plan=rma_fam50,
+            premium_amount=Decimal('588.00'),
+            cover_amount=Decimal('50000.00'),
+        )
+
+        self.client.force_login(self.branch_owner)
+        sess = self.client.session
+        sess['policy_creation_pk'] = policy.pk
+        sess.save()
+
+        step4_url = reverse('members:step4_children_info', args=[policy.pk])
+        get_resp = self.client.get(step4_url)
+        self.assertEqual(get_resp.status_code, 200)
+        self.assertContains(get_resp, 'Capped at Main Member Cover (R50000.00)')
+        self.assertNotContains(get_resp, '60000.00')
+
+        # Statutory SA child scale (12.5%, 25%, 50%, 100%)
+        child_cases = [
+            ('Baby', today - datetime.timedelta(days=90), Decimal('6250.00')),
+            ('Toddler', today.replace(year=today.year - 3, month=4, day=1), Decimal('12500.00')),
+            ('Schooler', today.replace(year=today.year - 10, month=4, day=1), Decimal('25000.00')),
+            ('Teen', today.replace(year=today.year - 16, month=4, day=1), Decimal('50000.00')),
+        ]
+        for fname, dob_val, expected_cover in child_cases:
+            res = self.client.post(step4_url, {
+                'add_child': '1',
+                'first_name': fname,
+                'last_name': 'Nkosi',
+                'date_of_birth': dob_val.isoformat(),
+                'gender': 'Male',
+            })
+            self.assertEqual(res.status_code, 302)
+            dep = Dependent.objects.get(policy=policy, first_name=fname)
+            self.assertEqual(dep.cover_amount, expected_cover)
+            self.assertEqual(dep.premium_amount, Decimal('0.00'))
+
+        # Extended member aged 40 choosing R20,000 tier adds +R116.00/mo
+        ext_dob = today.replace(year=today.year - 40, month=6, day=10)
+        ext_res = self.client.post(step4_url, {
+            'add_extended': '1',
+            'first_name': 'Gogo',
+            'last_name': 'Nkosi',
+            'date_of_birth': ext_dob.isoformat(),
+            'gender': 'Female',
+            'tier_id': str(t20.pk),
+        })
+        self.assertEqual(ext_res.status_code, 302)
+        ext_dep = Dependent.objects.get(policy=policy, first_name='Gogo')
+        self.assertEqual(ext_dep.cover_amount, Decimal('20000.00'))
+        self.assertEqual(ext_dep.premium_amount, Decimal('116.00'))
+        policy.refresh_from_db()
+        self.assertEqual(policy.premium_amount, Decimal('704.00'))
+
+        # Trying to force t_over (> main cover) falls back to allowed <= main_cover tier (R10,000)
+        ext_cap_res = self.client.post(step4_url, {
+            'add_extended': '1',
+            'first_name': 'Uncle',
+            'last_name': 'Nkosi',
+            'date_of_birth': ext_dob.isoformat(),
+            'gender': 'Male',
+            'tier_id': str(t_over.pk),
+        })
+        self.assertEqual(ext_cap_res.status_code, 302)
+        capped_dep = Dependent.objects.get(policy=policy, first_name='Uncle')
+        self.assertEqual(capped_dep.cover_amount, t10.cover)
+        self.assertEqual(capped_dep.premium_amount, Decimal('59.00'))
+
 
 @override_settings(ALLOWED_HOSTS=['*'])
 class PdfFontAndOtpSmsTests(TestCase):

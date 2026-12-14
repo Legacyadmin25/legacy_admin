@@ -208,16 +208,22 @@ def import_executive_master_view(request):
             user=request.user,
             request=request,
         )
+        tier_note = ''
+        if result.get('extended_addon_rows') or result.get('tiers_created'):
+            tier_note = (
+                f' {result.get("extended_addon_rows", 0)} extended rate row(s) applied, '
+                f'{result.get("tiers_created", 0)} member tier(s) built.'
+            )
         if direct_to_scheme:
             msg = (
                 f'Imported into Scheme "{target_scheme.name}": {result["created"]} live plan(s) created, '
-                f'{result["updated"]} updated, {result["rules_matched"]} matched with Plan Rules. '
+                f'{result["updated"]} updated, {result["rules_matched"]} matched with Plan Rules.{tier_note} '
                 f'Plans are now live in Create Policy & Retail Pricing.'
             )
         else:
             msg = (
                 f'Executive Master Import complete: {result["created"]} created, {result["updated"]} updated, '
-                f'{result["rules_matched"]} matched with Plan Rules.'
+                f'{result["rules_matched"]} matched with Plan Rules.{tier_note}'
             )
         messages.success(request, msg)
         for err in result['errors'][:8]:

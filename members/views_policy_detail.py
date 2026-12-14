@@ -1,3 +1,4 @@
+import json
 from datetime import timedelta
 from decimal import Decimal
 from dateutil.relativedelta import relativedelta
@@ -21,7 +22,9 @@ from config.permissions import filter_by_user_scope, get_user_accessible_schemes
 from members.communications.models import EmailLog, SMSLog, WhatsAppLog
 from members.communications.sms_sender import normalize_phone_number, send_bulksms
 from members.services_policy_pricing import (
+    _to_money,
     calculate_age,
+    get_plan_tiers,
     get_remaining_allowances,
     recalculate_policy_pricing,
     resolve_dependent_tier,
@@ -433,6 +436,8 @@ def policy_detail(request, policy_id):
                     policy.plan,
                     dep.relationship,
                     calculate_age(dep.date_of_birth),
+                    selected_tier_id=request.POST.get('tier_id'),
+                    selected_cover=request.POST.get('selected_cover'),
                 )
                 dep.cover_amount = tier_info['cover_amount']
                 dep.premium_amount = tier_info['premium_amount']
@@ -803,6 +808,24 @@ def policy_detail(request, policy_id):
     else:
         referring_agent_rule = "—"
 
+    dependent_tiers_json = '[]'
+    if active_tab == 'dependents' and policy.plan_id:
+        main_cov = _to_money(getattr(policy.plan, 'main_cover', 0) or 0)
+        dep_tiers = [
+            {
+                'id': t['id'],
+                'user_type': t['user_type'],
+                'canonical_role': t['canonical_role'],
+                'age_from': t['age_from'],
+                'age_to': t['age_to'],
+                'cover': t['cover'],
+                'premium': t['premium'],
+            }
+            for t in get_plan_tiers(policy.plan)
+            if t['canonical_role'] != 'Extended Family' or main_cov <= 0 or t['cover_decimal'] <= main_cov
+        ]
+        dependent_tiers_json = json.dumps(dep_tiers)
+
     context = {
         'policy': policy,
         'member': policy.member,
@@ -821,6 +844,8 @@ def policy_detail(request, policy_id):
         'edit_dep_form': edit_dep_form,
         'editing_beneficiary': editing_beneficiary,
         'edit_ben_form': edit_ben_form,
+        'dependent_tiers_json': dependent_tiers_json,
+        'editing_dependent_cover': float(editing_dependent.cover_amount) if editing_dependent and editing_dependent.cover_amount is not None else '',
         'plan_allowances': get_remaining_allowances(policy),
         'referring_agent_commission': referring_agent_commission,
         'referring_agent_rule': referring_agent_rule,
@@ -1232,6 +1257,8 @@ def add_dependent(request, policy_id):
             policy.plan,
             dependent.relationship,
             calculate_age(dependent.date_of_birth),
+            selected_tier_id=request.POST.get('tier_id'),
+            selected_cover=request.POST.get('selected_cover'),
         )
         dependent.cover_amount = tier_info['cover_amount']
         dependent.premium_amount = tier_info['premium_amount']

@@ -477,6 +477,12 @@ _PF_ALIASES = {
     'dep_min_age': ['dependent minimum age', 'dep min age'],
     'dep_max_age': ['dependent holder maximum age', 'dependent maximum age', 'dep max age'],
     'underwriter': ['underwriter', 'insurer'],
+    'enable_extended': [
+        'enable for extended members',
+        'enable extended members',
+        'is extended addon',
+        'extended member addon',
+    ],
     'online_enabled': ['enable for online applications', 'is diy visible', 'diy visible'],
     'terms': ['terms and conditions optional', 'terms and conditions', 'terms text'],
     'admin_fee': ['admin fee'],
@@ -511,6 +517,122 @@ _RULES_ALIASES = {
         'total extended spouse allowed',
     ],
 }
+
+
+_TIER_SHEET_ALIASES = {
+    'plan_code': ['policy type code', 'plan code', 'template code', 'code'],
+    'plan_type': ['plan type', 'plan group', 'plan type group'],
+    'user_type': ['member type', 'user type', 'dependent type', 'relationship'],
+    'age_from': ['age from', 'min age', 'minimum age'],
+    'age_to': ['age to', 'max age', 'maximum age'],
+    'uw_cover': ['underwriter cover', 'underwriter cover amount', 'underwritter cover amount', 'uw cover'],
+    'cover': ['cover amount', 'cover'],
+    'uw_premium': ['underwriter premium', 'net risk rate', 'net risk', 'uw premium'],
+    'binder_rate': ['binder branch rate', 'binder rate', 'branch rate', 'branch buy rate'],
+    'wholesale_rate': ['wholesale rate', 'wholesale cost'],
+    'retail_premium': ['monthly premium', 'retail selling price', 'retail rate', 'retail premium', 'premium'],
+    'underwriter': ['underwriter', 'insurer'],
+}
+
+
+def _extract_age_band_from_name(name):
+    """Extract explicit `(min - max)` age band from a plan or extended row name."""
+    m = re.search(r'\((\d{1,2})\s*(?:-|–|to)\s*(\d{1,2})\)', str(name or ''), flags=re.IGNORECASE)
+    if not m:
+        return None
+    a_min, a_max = int(m.group(1)), int(m.group(2))
+    if a_min <= a_max:
+        return a_min, a_max
+    return None
+
+
+def _infer_rules_from_plan_row(plan_type_group, plan_name, max_members, has_extended_addons):
+    """Infer allowance rules for 1-tab underwriter workbooks (e.g. RMA) lacking a Plan Rules tab."""
+    label = f"{plan_type_group or ''} {plan_name or ''}".upper()
+    if 'FAMILY' in label:
+        spouses_allowed = 1
+        children_allowed = max(0, max_members - 2) if max_members >= 2 else 6
+    elif 'SINGLE PARENT' in label or 'CHILDREN' in label:
+        spouses_allowed = 0
+        children_allowed = max(0, max_members - 1) if max_members >= 2 else 6
+    elif 'SPOUSE' in label:
+        spouses_allowed = 1
+        children_allowed = 0
+    else:
+        spouses_allowed = 0
+        children_allowed = 0
+
+    return {
+        'plan_type_group': str(plan_type_group or '').strip(),
+        'spouses_allowed': spouses_allowed,
+        'children_allowed': children_allowed,
+        'extended_allowed': 8 if has_extended_addons else 0,
+        'spouse_counts_as_extended': False,
+        'total_extended_and_spouse_allowed': 0,
+    }
+
+
+def _canonical_member_tier_type(raw_val, max_age=99):
+    low = str(raw_val or '').strip().lower()
+    if low == 'spouse':
+        return 'Spouse'
+    if low == 'child':
+        return 'Child'
+    if low in ('extended child', 'extended rider 1') or ('extended' in low and int(max_age or 99) <= 17):
+        return 'Extended Child'
+    if low in ('extended', 'extended family', 'adult'):
+        return 'Extended'
+    return 'Extended Child' if int(max_age or 99) <= 17 else 'Extended'
+
+
+def _parse_member_tiers_sheet(ws):
+    """Parse an optional 3rd 'Member Tiers' sheet into tier specification dicts."""
+    rows_iter = ws.iter_rows(values_only=True)
+    header = next(rows_iter, None)
+    if not header:
+        return []
+    col = _map_headers(header, _TIER_SHEET_ALIASES)
+    if 'age_from' not in col or 'age_to' not in col or 'cover' not in col:
+        return []
+
+    parsed = []
+    for row in rows_iter:
+        raw_code = row[col['plan_code']] if 'plan_code' in col and col['plan_code'] < len(row) else 'ALL'
+        code = 'ALL' if str(raw_code or '').strip().upper() in ('', 'ALL', '*') else normalize_plan_code(raw_code)
+
+        def _val(key):
+            idx = col.get(key)
+            return row[idx] if idx is not None and idx < len(row) else None
+
+        age_from = _parse_int(_val('age_from'), 0)
+        age_to = _parse_int(_val('age_to'), 99)
+        cover_amt = _parse_dec(_val('cover'), Decimal('0.00'))
+        if cover_amt <= 0:
+            continue
+        uw_cover_amt = _parse_dec(_val('uw_cover'), cover_amt)
+        uw_prem = _parse_dec(_val('uw_premium'), Decimal('0.00'))
+        raw_binder = _parse_opt_dec(_val('binder_rate'))
+        raw_wholesale = _parse_opt_dec(_val('wholesale_rate'))
+        raw_retail = _parse_opt_dec(_val('retail_premium'))
+        binder_rate = raw_binder if raw_binder is not None else uw_prem
+        wholesale_rate = raw_wholesale if raw_wholesale is not None else binder_rate
+        retail_rate = raw_retail if raw_retail is not None else wholesale_rate
+
+        parsed.append({
+            'plan_code': code,
+            'plan_type_group': str(_val('plan_type') or '').strip(),
+            'underwriter': str(_val('underwriter') or '').strip(),
+            'user_type': _canonical_member_tier_type(_val('user_type'), max_age=age_to),
+            'age_from': age_from,
+            'age_to': age_to,
+            'cover': cover_amt,
+            'underwriter_cover': uw_cover_amt,
+            'underwriter_premium': uw_prem,
+            'binder_rate': binder_rate,
+            'wholesale_rate': wholesale_rate,
+            'premium': retail_rate,
+        })
+    return parsed
 
 
 def _parse_rules_sheet(ws):
@@ -632,13 +754,16 @@ def import_executive_master_workbook(
 
     wb = openpyxl.load_workbook(master_file, data_only=True)
 
-    # Identify Policy Fields sheet and optional embedded Plan Rules sheet
+    # Identify Policy Fields sheet, optional Plan Rules sheet, and optional Member Tiers sheet
     ws_fields = None
     ws_rules = None
+    ws_tiers = None
     for sname in wb.sheetnames:
         low = sname.strip().lower()
         if 'policy field' in low or 'plan setup' in low:
             ws_fields = wb[sname]
+        elif 'tier' in low or 'extended rate' in low:
+            ws_tiers = wb[sname]
         elif 'rule' in low or low == 'sheet1':
             if ws_fields is None and len(wb.sheetnames) == 1:
                 ws_fields = wb[sname]
@@ -661,6 +786,10 @@ def import_executive_master_workbook(
     elif ws_rules is not None and ws_rules != ws_fields:
         rules_by_code = _parse_rules_sheet(ws_rules)
 
+    explicit_sheet_tiers = []
+    if ws_tiers is not None and ws_tiers != ws_fields:
+        explicit_sheet_tiers = _parse_member_tiers_sheet(ws_tiers)
+
     rows_iter = ws_fields.iter_rows(values_only=True)
     header_row = next(rows_iter, None)
     if not header_row:
@@ -672,10 +801,24 @@ def import_executive_master_workbook(
             'Could not find required "Policy Type Code" and "Policy Type Name" columns in the Policy Fields sheet.'
         )
 
-    created_count = 0
-    updated_count = 0
-    rules_matched = 0
+    from members.services_policy_pricing import build_statutory_child_tier_specs
+
+    base_rows = []
+    extended_addon_rows = []
     errors = []
+
+    def _compute_pricing_tiers(uw_prem, raw_binder, raw_wholesale, raw_retail):
+        if raw_binder is not None:
+            b_rate = raw_binder
+        elif spread_type == 'flat' and spread_value:
+            b_rate = (uw_prem + Decimal(spread_value)).quantize(Decimal('0.01'))
+        elif spread_type == 'pct' and spread_value:
+            b_rate = (uw_prem * (Decimal('1') + (Decimal(spread_value) / Decimal('100')))).quantize(Decimal('0.01'))
+        else:
+            b_rate = uw_prem
+        w_rate = raw_wholesale if raw_wholesale is not None else b_rate
+        r_rate = raw_retail if raw_retail is not None else w_rate
+        return b_rate, w_rate, r_rate
 
     for row_idx, row in enumerate(rows_iter, start=2):
         def _val(key):
@@ -692,67 +835,68 @@ def import_executive_master_workbook(
 
         try:
             uw_prem = _parse_dec(_val('uw_premium'), Decimal('0.00'))
-            raw_binder = _parse_opt_dec(_val('binder_rate'))
-            raw_wholesale = _parse_opt_dec(_val('wholesale_rate'))
-            raw_retail = _parse_opt_dec(_val('retail_premium'))
-
-            if raw_binder is not None:
-                binder_rate = raw_binder
-            elif spread_type == 'flat' and spread_value:
-                binder_rate = (uw_prem + Decimal(spread_value)).quantize(Decimal('0.01'))
-            elif spread_type == 'pct' and spread_value:
-                binder_rate = (uw_prem * (Decimal('1') + (Decimal(spread_value) / Decimal('100')))).quantize(Decimal('0.01'))
-            else:
-                binder_rate = uw_prem
-
-            wholesale_rate = raw_wholesale if raw_wholesale is not None else binder_rate
-            retail_rate = raw_retail if raw_retail is not None else wholesale_rate
-
+            binder_rate, wholesale_rate, retail_rate = _compute_pricing_tiers(
+                uw_prem,
+                _parse_opt_dec(_val('binder_rate')),
+                _parse_opt_dec(_val('wholesale_rate')),
+                _parse_opt_dec(_val('retail_premium')),
+            )
             min_age = _parse_int(_val('min_age'), 18)
             max_age = _parse_int(_val('max_age'), 99)
-
             cover_amt = _parse_dec(_val('cover'), Decimal('0.00'))
             uw_cover_amt = _parse_dec(_val('uw_cover'), cover_amt)
             payout_raw = str(_val('payout_type') or '').strip().lower()
             policy_type = 'cash' if 'cash' in payout_raw else 'service'
             underwriter = (underwriter_override or str(_val('underwriter') or '')).strip()
             plan_type_group = str(_val('plan_type') or '').strip()
+            enable_ext_flag = _parse_bool(_val('enable_extended'), default=False)
+            is_ext_group = (
+                'EXTENDED MEMBER' in plan_type_group.upper()
+                and 'MEMBER +' not in plan_type_group.upper()
+            )
 
-            rule = rules_by_code.get(code)
-            if rule:
-                rules_matched += 1
-                if not plan_type_group:
-                    plan_type_group = rule['plan_type_group']
+            if enable_ext_flag or is_ext_group:
+                name_band = _extract_age_band_from_name(plan_name)
+                if name_band and name_band != (min_age, max_age):
+                    min_age, max_age = name_band
+                extended_addon_rows.append({
+                    'plan_code': code,
+                    'plan_type_group': plan_type_group,
+                    'underwriter': underwriter,
+                    'user_type': 'Extended Child' if max_age <= 17 else 'Extended',
+                    'age_from': min_age,
+                    'age_to': max_age,
+                    'cover': cover_amt,
+                    'underwriter_cover': uw_cover_amt,
+                    'underwriter_premium': uw_prem,
+                    'binder_rate': binder_rate,
+                    'wholesale_rate': wholesale_rate,
+                    'premium': retail_rate,
+                })
+                continue
 
-            defaults = {
-                'name': plan_name[:100],
-                'plan_type_group': plan_type_group[:120],
-                'template_code': code[:50],
-                'is_master_template': not direct_to_scheme,
-                'is_wholesale': not direct_to_scheme,
-                'catalog_scope': eff_scope,
-                'master_branch': eff_branch,
-                'scheme': container_scheme,
+            base_rows.append({
+                'row_idx': row_idx,
+                'code': code,
+                'plan_name': plan_name,
+                'plan_type_group': plan_type_group,
                 'policy_type': policy_type,
-                'underwriter': underwriter[:100],
-                'main_cover': cover_amt,
-                'main_uw_cover': uw_cover_amt,
-                'main_uw_premium': uw_prem,
+                'underwriter': underwriter,
+                'cover_amt': cover_amt,
+                'uw_cover_amt': uw_cover_amt,
+                'uw_prem': uw_prem,
                 'binder_rate': binder_rate,
                 'wholesale_rate': wholesale_rate,
-                'main_premium': retail_rate,
-                'premium': retail_rate,
+                'retail_rate': retail_rate,
+                'min_age': min_age,
+                'max_age': max_age,
+                'dep_min_age': _parse_int(_val('dep_min_age'), 0),
+                'dep_max_age': _parse_int(_val('dep_max_age'), 99),
                 'joining_fee': _parse_dec(_val('joining_fee'), Decimal('0.00')),
                 'waiting_period': _parse_int(_val('waiting_period'), 6),
                 'lapse_period': _parse_int(_val('lapse_period'), 2),
                 'max_members': _parse_int(_val('max_members'), 0),
-                'main_age_from': min_age,
-                'main_age_to': max_age,
-                'min_age': min_age,
-                'max_age': max_age,
-                'dependent_min_age': _parse_int(_val('dep_min_age'), 0),
-                'dependent_max_age': _parse_int(_val('dep_max_age'), 99),
-                'is_diy_visible': _parse_bool(_val('online_enabled'), default=True),
+                'online_enabled': _parse_bool(_val('online_enabled'), default=True),
                 'terms_text': str(_val('terms') or '').strip(),
                 'admin_fee': _parse_dec(_val('admin_fee'), Decimal('0.00')),
                 'agent_commission': _parse_dec(_val('agent_commission'), Decimal('0.00')),
@@ -764,6 +908,96 @@ def import_executive_master_workbook(
                 'service_fee': _parse_dec(_val('service_fee'), Decimal('0.00')),
                 'penalty_fee': _parse_dec(_val('penalty_fee'), Decimal('0.00')),
                 'cash_payout': _parse_dec(_val('cash_payout'), Decimal('0.00')),
+            })
+        except Exception as exc:
+            errors.append(f'Row {row_idx} ({code}): {exc}')
+
+    created_count = 0
+    updated_count = 0
+    rules_matched = 0
+    tiers_created = 0
+
+    for item in base_rows:
+        code = item['code']
+        underwriter = item['underwriter']
+        plan_type_group = item['plan_type_group']
+
+        try:
+            matching_ext_addons = [
+                t for t in extended_addon_rows
+                if not underwriter or not t['underwriter'] or t['underwriter'].lower() == underwriter.lower()
+            ]
+            matching_sheet_tiers = [
+                t for t in explicit_sheet_tiers
+                if (
+                    t['plan_code'] == 'ALL'
+                    or t['plan_code'].upper() == code.upper()
+                    or (t['plan_type_group'] and plan_type_group and t['plan_type_group'].lower() == plan_type_group.lower())
+                )
+                and (not underwriter or not t['underwriter'] or t['underwriter'].lower() == underwriter.lower())
+            ]
+            has_ext_addons = bool(matching_ext_addons or any(t['user_type'] in ('Extended', 'Extended Child') for t in matching_sheet_tiers))
+
+            rule = rules_by_code.get(code)
+            if rule:
+                rules_matched += 1
+                if not plan_type_group:
+                    plan_type_group = rule['plan_type_group']
+            elif has_ext_addons or not rules_by_code:
+                rule = _infer_rules_from_plan_row(
+                    plan_type_group,
+                    item['plan_name'],
+                    item['max_members'],
+                    has_ext_addons,
+                )
+
+            dep_max_age = item['dep_max_age']
+            all_ext_candidates = matching_ext_addons + [
+                t for t in matching_sheet_tiers if t['user_type'] in ('Extended', 'Extended Child')
+            ]
+            if all_ext_candidates:
+                dep_max_age = max(dep_max_age, max(t['age_to'] for t in all_ext_candidates))
+
+            defaults = {
+                'name': item['plan_name'][:100],
+                'plan_type_group': plan_type_group[:120],
+                'template_code': code[:50],
+                'is_master_template': not direct_to_scheme,
+                'is_wholesale': not direct_to_scheme,
+                'catalog_scope': eff_scope,
+                'master_branch': eff_branch,
+                'scheme': container_scheme,
+                'policy_type': item['policy_type'],
+                'underwriter': underwriter[:100],
+                'main_cover': item['cover_amt'],
+                'main_uw_cover': item['uw_cover_amt'],
+                'main_uw_premium': item['uw_prem'],
+                'binder_rate': item['binder_rate'],
+                'wholesale_rate': item['wholesale_rate'],
+                'main_premium': item['retail_rate'],
+                'premium': item['retail_rate'],
+                'joining_fee': item['joining_fee'],
+                'waiting_period': item['waiting_period'],
+                'lapse_period': item['lapse_period'],
+                'max_members': item['max_members'],
+                'main_age_from': item['min_age'],
+                'main_age_to': item['max_age'],
+                'min_age': item['min_age'],
+                'max_age': item['max_age'],
+                'dependent_min_age': item['dep_min_age'],
+                'dependent_max_age': dep_max_age,
+                'is_diy_visible': item['online_enabled'],
+                'terms_text': item['terms_text'],
+                'admin_fee': item['admin_fee'],
+                'agent_commission': item['agent_commission'],
+                'scheme_fee': item['scheme_fee'],
+                'manager_fee': item['manager_fee'],
+                'office_fee': item['office_fee'],
+                'loyalty_programme': item['loyalty_programme'],
+                'other_fees': item['other_fees'],
+                'service_fee': item['service_fee'],
+                'penalty_fee': item['penalty_fee'],
+                'cash_payout': item['cash_payout'],
                 'is_active': True,
             }
 
@@ -798,13 +1032,123 @@ def import_executive_master_workbook(
                     for k, v in defaults.items():
                         setattr(existing, k, v)
                     existing.save()
+                    plan_obj = existing
                     updated_count += 1
+                else:
+                    plan_obj = None
             else:
-                Plan.objects.create(**defaults)
+                plan_obj = Plan.objects.create(**defaults)
                 created_count += 1
 
+            if plan_obj is not None:
+                has_imported_tiers = bool(all_ext_candidates or matching_sheet_tiers)
+                if has_imported_tiers:
+                    PlanMemberTier.objects.filter(plan=plan_obj).delete()
+                    tier_objs = []
+                    seen_keys = set()
+
+                    def _queue_tier(user_type, age_from, age_to, cover, uw_cover, uw_prem, b_rate, w_rate, prem):
+                        key = (user_type, int(age_from), int(age_to), Decimal(cover))
+                        if key in seen_keys:
+                            return
+                        seen_keys.add(key)
+                        tier_objs.append(PlanMemberTier(
+                            plan=plan_obj,
+                            user_type=user_type,
+                            age_from=age_from,
+                            age_to=age_to,
+                            cover=cover,
+                            underwriter_cover=uw_cover,
+                            underwriter_premium=uw_prem,
+                            binder_rate=b_rate,
+                            wholesale_rate=w_rate,
+                            premium=prem,
+                        ))
+
+                    for t in matching_sheet_tiers:
+                        if t['user_type'] in ('Extended', 'Extended Child') and item['cover_amt'] > 0 and t['cover'] > item['cover_amt']:
+                            continue
+                        _queue_tier(
+                            t['user_type'],
+                            t['age_from'],
+                            t['age_to'],
+                            t['cover'],
+                            t['underwriter_cover'],
+                            t['underwriter_premium'],
+                            t['binder_rate'],
+                            t['wholesale_rate'],
+                            t['premium'],
+                        )
+
+                    if plan_obj.spouses_allowed > 0 and not any(t.user_type == 'Spouse' for t in tier_objs):
+                        sp_min = max(18, int(plan_obj.dependent_min_age or 18))
+                        sp_max = max(sp_min, int(plan_obj.dependent_max_age or 84))
+                        _queue_tier(
+                            'Spouse',
+                            sp_min,
+                            sp_max,
+                            plan_obj.main_cover,
+                            plan_obj.main_uw_cover,
+                            Decimal('0.00'),
+                            Decimal('0.00'),
+                            Decimal('0.00'),
+                            Decimal('0.00'),
+                        )
+
+                    if plan_obj.children_allowed > 0 and not any(t.user_type == 'Child' for t in tier_objs):
+                        for spec in build_statutory_child_tier_specs(plan_obj.main_cover, plan_obj.main_uw_cover):
+                            _queue_tier(
+                                'Child',
+                                spec['age_from'],
+                                spec['age_to'],
+                                spec['cover_decimal'],
+                                spec['uw_cover_decimal'],
+                                Decimal('0.00'),
+                                Decimal('0.00'),
+                                Decimal('0.00'),
+                                Decimal('0.00'),
+                            )
+
+                    if plan_obj.extended_allowed > 0:
+                        for ext in matching_ext_addons:
+                            if item['cover_amt'] > 0 and ext['cover'] > item['cover_amt']:
+                                continue
+                            _queue_tier(
+                                ext['user_type'],
+                                ext['age_from'],
+                                ext['age_to'],
+                                ext['cover'],
+                                ext['underwriter_cover'],
+                                ext['underwriter_premium'],
+                                ext['binder_rate'],
+                                ext['wholesale_rate'],
+                                ext['premium'],
+                            )
+
+                    if tier_objs:
+                        PlanMemberTier.objects.bulk_create(tier_objs)
+                        tiers_created += len(tier_objs)
+                elif plan_obj.children_allowed > 0 and not PlanMemberTier.objects.filter(plan=plan_obj, user_type='Child').exists():
+                    child_objs = [
+                        PlanMemberTier(
+                            plan=plan_obj,
+                            user_type='Child',
+                            age_from=spec['age_from'],
+                            age_to=spec['age_to'],
+                            cover=spec['cover_decimal'],
+                            underwriter_cover=spec['uw_cover_decimal'],
+                            underwriter_premium=Decimal('0.00'),
+                            binder_rate=Decimal('0.00'),
+                            wholesale_rate=Decimal('0.00'),
+                            premium=Decimal('0.00'),
+                        )
+                        for spec in build_statutory_child_tier_specs(plan_obj.main_cover, plan_obj.main_uw_cover)
+                    ]
+                    PlanMemberTier.objects.bulk_create(child_objs)
+                    tiers_created += len(child_objs)
+
         except Exception as exc:
-            errors.append(f'Row {row_idx} ({code}): {exc}')
+            errors.append(f'Row {item["row_idx"]} ({code}): {exc}')
 
     wb.close()
 
@@ -822,6 +1166,8 @@ def import_executive_master_workbook(
                 'created': created_count,
                 'updated': updated_count,
                 'rules_matched': rules_matched,
+                'extended_addon_rows': len(extended_addon_rows),
+                'tiers_created': tiers_created,
             },
         )
     except Exception:
@@ -831,6 +1177,8 @@ def import_executive_master_workbook(
         'created': created_count,
         'updated': updated_count,
         'rules_matched': rules_matched,
+        'extended_addon_rows': len(extended_addon_rows),
+        'tiers_created': tiers_created,
         'errors': errors,
         'container_scheme': container_scheme,
     }

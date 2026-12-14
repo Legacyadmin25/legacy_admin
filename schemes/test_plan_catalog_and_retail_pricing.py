@@ -868,3 +868,141 @@ class PlanCatalogAndParlourRetailPricingTests(TestCase):
         # 5. Out-of-range page never 404s after deleting items
         clamped_page = self.client.get(f"{reverse('settings:plan')}?scheme={self.parlour_scheme.pk}&page=99")
         self.assertEqual(clamped_page.status_code, 200)
+
+    def test_rma_single_sheet_import_with_extended_addon_rows_and_statutory_child_scale(self):
+        from schemes.services_plan_excel import import_executive_master_workbook
+
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = 'Policy Fields'
+        ws.append([
+            'Plan Type',
+            'Policy Type Name',
+            'Policy Type Code',
+            'Underwriter Premium',
+            'Monthly Premium',
+            'Joining Fee',
+            'Waiting Period (months)',
+            'Maximum Members',
+            'Payout Type',
+            'Underwritter Cover Amount',
+            'Cover Amount',
+            'Policy Holder Minimum Age',
+            'Policy Holder Maximum Age',
+            'Dependent Minimum Age',
+            'Dependent Holder Maximum Age',
+            'Underwriter',
+            'Enable for Extended Members',
+            'Enable for Online Applications',
+            'Lapse Period',
+        ])
+
+        # Extended add-on rows (5 age bands x 5 covers = 25 rows), including Row 2 typo (18/64 instead of 0/17)
+        covers = [
+            ('R10k', 10000),
+            ('R15k', 15000),
+            ('R20k', 20000),
+            ('R25k', 25000),
+            ('R30k', 30000),
+        ]
+        ext_bands = [
+            ('0  - 17', '017', 0, 17, [(8, 11), (11, 15), (15, 21), (19, 27), (23, 32)]),
+            ('18 - 64', '1864', 18, 64, [(42, 59), (63, 88), (83, 116), (104, 146), (125, 175)]),
+            ('65 - 74', '6574', 65, 74, [(114, 160), (170, 238), (227, 318), (284, 398), (341, 477)]),
+            ('75 - 80', '7580', 75, 80, [(259, 363), (389, 545), (518, 725), (648, 907), (778, 1089)]),
+            ('81 - 85', '8185', 81, 85, [(408, 571), (612, 857), (816, 1142), (1020, 1428), (1224, 1714)]),
+        ]
+        for band_label, band_code, a_from, a_to, rates in ext_bands:
+            for idx, (c_code, c_amt) in enumerate(covers):
+                uw_p, ret_p = rates[idx]
+                row_min = 18 if (band_code == '017' and c_code == 'R10k') else a_from
+                row_max = 64 if (band_code == '017' and c_code == 'R10k') else a_to
+                ws.append([
+                    'RMA3 EXTENDED MEMBERS',
+                    f'RMA3 EXTENDED MEMBER ({band_label}) R{c_amt:,}'.replace(',', ' '),
+                    f'RMA3EXT{band_code}{c_code}',
+                    uw_p,
+                    ret_p,
+                    0, 3, 1, 'STANDARD', c_amt, c_amt,
+                    row_min, row_max, 0, 0,
+                    'RAND MUTUAL ASSURANCE', 'YES', 'YES', 2,
+                ])
+
+        # Base plans (R15k & R50k across Family, Single Parent, Member & Spouse, Single)
+        base_specs = [
+            ('RMA3 SINGLE MEMBERS', 'RMA3 SINGLE MEMBER - (18 - 64) - R15 000', 'RMA3SM1864R15K', 52, 83, 1, 15000, 0, 0),
+            ('RMA3 SINGLE PARENT', 'RMA3 SINGLE PARENT PLAN - (18 - 64) - R15 000', 'RMA3SP1864R15K', 78, 119, 7, 15000, 0, 21),
+            ('RMA3 MEMBER & SPOUSE', 'RMA3 MEMBER & SPOUSE PLAN - (18 - 64) - R50 000', 'RMA3MS1864R50K', 276, 396, 2, 50000, 18, 84),
+            ('RMA3 FAMILY', 'RMA3 FAMILY PLAN - (18 - 64) - R15 000', 'RMA3FAM1864R15K', 124, 184, 8, 15000, 0, 84),
+            ('RMA3 FAMILY', 'RMA3 FAMILY PLAN - (18 - 64) - R50 000', 'RMA3FAM1864R50K', 413, 588, 8, 50000, 0, 84),
+        ]
+        for grp, name, code, uw_p, ret_p, max_m, cov, dep_min, dep_max in base_specs:
+            ws.append([
+                grp, name, code, uw_p, ret_p,
+                0, 3, max_m, 'STANDARD', cov, cov,
+                18, 64, dep_min, dep_max,
+                'RAND MUTUAL ASSURANCE', 'NO', 'YES', 2,
+            ])
+
+        buf = io.BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+
+        res1 = import_executive_master_workbook(
+            buf,
+            target_scheme=self.parlour_scheme,
+            direct_to_scheme=True,
+            update_existing=True,
+            user=self.admin_user,
+        )
+        self.assertEqual(res1['created'], 5)
+        self.assertEqual(res1['extended_addon_rows'], 25)
+        self.assertEqual(res1['errors'], [])
+
+        # Extended rows are NOT created as standalone main-member plans
+        self.assertFalse(Plan.objects.filter(scheme=self.parlour_scheme, template_code__startswith='RMA3EXT').exists())
+
+        fam50 = Plan.objects.get(scheme=self.parlour_scheme, template_code='RMA3FAM1864R50K')
+        self.assertEqual(fam50.spouses_allowed, 1)
+        self.assertEqual(fam50.children_allowed, 6)
+        self.assertEqual(fam50.extended_allowed, 8)
+        self.assertEqual(fam50.dependent_max_age, 85)
+
+        # R50k Family gets all 25 extended tiers (5 age bands x R10k..R30k)
+        ext_50 = PlanMemberTier.objects.filter(plan=fam50, user_type__in=['Extended', 'Extended Child'])
+        self.assertEqual(ext_50.count(), 25)
+        # Row 2 (0 - 17) typo auto-corrected from 18-64 to 0-17 Extended Child
+        row2_tier = ext_50.get(user_type='Extended Child', cover=Decimal('10000.00'))
+        self.assertEqual(row2_tier.age_from, 0)
+        self.assertEqual(row2_tier.age_to, 17)
+        self.assertEqual(row2_tier.underwriter_premium, Decimal('8.00'))
+        self.assertEqual(row2_tier.premium, Decimal('11.00'))
+
+        # Statutory SA child scale (12.5% / 25% / 50% / 100% of R50k)
+        child_50 = {
+            (t.age_from, t.age_to): (t.cover, t.premium)
+            for t in PlanMemberTier.objects.filter(plan=fam50, user_type='Child')
+        }
+        self.assertEqual(child_50[(0, 0)], (Decimal('6250.00'), Decimal('0.00')))
+        self.assertEqual(child_50[(1, 5)], (Decimal('12500.00'), Decimal('0.00')))
+        self.assertEqual(child_50[(6, 13)], (Decimal('25000.00'), Decimal('0.00')))
+        self.assertEqual(child_50[(14, 21)], (Decimal('50000.00'), Decimal('0.00')))
+
+        # R15k Family caps extended tiers at main cover (R10k & R15k across 5 age bands = 10 tiers)
+        fam15 = Plan.objects.get(scheme=self.parlour_scheme, template_code='RMA3FAM1864R15K')
+        ext_15 = PlanMemberTier.objects.filter(plan=fam15, user_type__in=['Extended', 'Extended Child'])
+        self.assertEqual(ext_15.count(), 10)
+        self.assertFalse(ext_15.filter(cover__gt=Decimal('15000.00')).exists())
+
+        # Re-importing updates cleanly without duplicating PlanMemberTier rows
+        buf.seek(0)
+        res2 = import_executive_master_workbook(
+            buf,
+            target_scheme=self.parlour_scheme,
+            direct_to_scheme=True,
+            update_existing=True,
+            user=self.admin_user,
+        )
+        self.assertEqual(res2['updated'], 5)
+        self.assertEqual(PlanMemberTier.objects.filter(plan=fam50, user_type__in=['Extended', 'Extended Child']).count(), 25)
+        self.assertEqual(PlanMemberTier.objects.filter(plan=fam15, user_type__in=['Extended', 'Extended Child']).count(), 10)
