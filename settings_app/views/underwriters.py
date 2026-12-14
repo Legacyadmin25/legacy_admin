@@ -117,37 +117,44 @@ class UnderwriterCreateView(LoginRequiredMixin, CreateView):
         
     def form_invalid(self, form):
         is_htmx = self.request.headers.get('HX-Request') == 'true'
-        
+
         if is_htmx:
-            # For HTMX, return the form with errors
             context = self.get_context_data(form=form)
-            
-            # Convert form errors to a structured format for the frontend
             field_errors = {}
+            error_summary = []
             for field_name, error_list in form.errors.items():
-                if field_name != '__all__':  # Skip non-field errors
-                    field_errors[field_name] = error_list[0] if error_list else ''
-            
-            # Check if the client is expecting JSON
+                if not error_list:
+                    continue
+                first_msg = str(error_list[0])
+                if field_name == '__all__':
+                    error_summary.append(first_msg)
+                else:
+                    field_errors[field_name] = first_msg
+                    field_obj = form.fields.get(field_name)
+                    label = (field_obj.label if field_obj and field_obj.label else field_name.replace('_', ' ').title())
+                    error_summary.append(f"{label}: {first_msg}")
+
             content_type = self.request.headers.get('Content-Type', '')
             if 'application/json' in content_type or self.request.headers.get('Accept') == 'application/json':
                 return JsonResponse({
                     'fieldErrors': field_errors,
-                    'nonFieldErrors': [str(e) for e in form.non_field_errors()]
+                    'nonFieldErrors': [str(e) for e in form.non_field_errors()],
+                    'errorSummary': error_summary,
                 }, status=400)
-                
-            # Add errors to context for template rendering
+
             context['field_errors'] = field_errors
-            
-            # Return form with validation errors
-            return render(
+            context['error_summary'] = error_summary
+
+            response = render(
                 self.request,
                 self.template_name,
                 context,
-                status=422  # Unprocessable Entity for validation errors
+                status=422,
             )
-        
-        # For regular form submissions, return the normal form with errors
+            if error_summary:
+                response['X-Form-Errors'] = '; '.join(error_summary)[:300]
+            return response
+
         return super().form_invalid(form)
 
 
@@ -190,37 +197,44 @@ class UnderwriterUpdateView(LoginRequiredMixin, UpdateView):
     
     def form_invalid(self, form):
         is_htmx = self.request.headers.get('HX-Request') == 'true'
-        
+
         if is_htmx:
-            # For HTMX, return the form with errors
             context = self.get_context_data(form=form)
-            
-            # Convert form errors to a structured format for the frontend
             field_errors = {}
+            error_summary = []
             for field_name, error_list in form.errors.items():
-                if field_name != '__all__':  # Skip non-field errors
-                    field_errors[field_name] = error_list[0] if error_list else ''
-            
-            # Check if the client is expecting JSON
+                if not error_list:
+                    continue
+                first_msg = str(error_list[0])
+                if field_name == '__all__':
+                    error_summary.append(first_msg)
+                else:
+                    field_errors[field_name] = first_msg
+                    field_obj = form.fields.get(field_name)
+                    label = (field_obj.label if field_obj and field_obj.label else field_name.replace('_', ' ').title())
+                    error_summary.append(f"{label}: {first_msg}")
+
             content_type = self.request.headers.get('Content-Type', '')
             if 'application/json' in content_type or self.request.headers.get('Accept') == 'application/json':
                 return JsonResponse({
                     'fieldErrors': field_errors,
-                    'nonFieldErrors': [str(e) for e in form.non_field_errors()]
+                    'nonFieldErrors': [str(e) for e in form.non_field_errors()],
+                    'errorSummary': error_summary,
                 }, status=400)
-                
-            # Add errors to context for template rendering
+
             context['field_errors'] = field_errors
-            
-            # Return form with validation errors
-            return render(
+            context['error_summary'] = error_summary
+
+            response = render(
                 self.request,
                 self.template_name,
                 context,
-                status=422  # Unprocessable Entity for validation errors
+                status=422,
             )
-        
-        # For regular form submissions, return the normal form with errors
+            if error_summary:
+                response['X-Form-Errors'] = '; '.join(error_summary)[:300]
+            return response
+
         return super().form_invalid(form)
 
 

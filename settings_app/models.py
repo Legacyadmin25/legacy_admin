@@ -188,9 +188,9 @@ class Agent(models.Model):
 class Underwriter(models.Model):
     name = models.CharField(max_length=255)
     fsp_number = models.CharField(max_length=100)
-    contact_person = models.CharField(max_length=255)
-    contact_number = models.CharField(max_length=20)
-    email = models.EmailField()
+    contact_person = models.CharField(max_length=255, blank=True, default='')
+    contact_number = models.CharField(max_length=20, blank=True, default='')
+    email = models.EmailField(blank=True, default='')
     is_active = models.BooleanField(default=True, help_text="Designates whether this underwriter is active.")
     address1 = models.CharField(max_length=255, blank=True, null=True)
     address2 = models.CharField(max_length=255, blank=True, null=True)

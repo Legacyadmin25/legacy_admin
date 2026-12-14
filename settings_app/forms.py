@@ -199,7 +199,23 @@ class AgentForm(forms.ModelForm):
 class UnderwriterForm(forms.ModelForm):
     class Meta:
         model = Underwriter
-        fields = '__all__'
+        fields = [
+            'name', 'fsp_number', 'contact_person', 'contact_number', 'email',
+            'address1', 'address2', 'address3', 'postal_code', 'disclaimer', 'logo',
+        ]
+        labels = {
+            'name': 'Name',
+            'fsp_number': 'FSP Number',
+            'contact_person': 'Contact Person',
+            'contact_number': 'Contact Number',
+            'email': 'Email',
+            'address1': 'Address Line 1',
+            'address2': 'Address Line 2',
+            'address3': 'Address Line 3',
+            'postal_code': 'Postal Code',
+            'disclaimer': 'Disclaimer',
+            'logo': 'Logo',
+        }
         widgets = {
             'logo': forms.ClearableFileInput(),
         }
