@@ -1,5 +1,5 @@
 import time
-from django.http import HttpResponse
+from django.http import Http404, HttpResponse
 from django.db import connection
 from django.conf import settings
 from prometheus_client import (
@@ -57,8 +57,11 @@ CELERY_TASK_LATENCY = Histogram(
 
 def metrics_view(request):
     """
-    Expose Prometheus metrics.
+    Expose Prometheus metrics (restricted to authenticated superusers/staff).
     """
+    user = getattr(request, 'user', None)
+    if not (user and user.is_authenticated and (user.is_superuser or user.is_staff)):
+        raise Http404('Not found.')
     # Update active users metric (example of how you'd update a gauge)
     try:
         from django.contrib.auth.models import User

@@ -4,11 +4,11 @@ from django.contrib.auth import views as auth_views
 from django.conf import settings
 from django.conf.urls.static import static
 from django.views.generic import RedirectView, TemplateView
-from django.views.static import serve
 from dashboard.views import index as dashboard_home
 from members.views_short_links import diy_join_redirect
 from .health import health_check, readiness_probe, liveness_probe
 from .metrics import metrics_view
+from .security import protected_media_serve
 
 urlpatterns = [
     # Health checks and monitoring
@@ -64,5 +64,5 @@ if settings.FEATURE_FLAGS.get('SCHEME_SELF_ONBOARDING', False):
 # Serve uploaded media files. Shared hosting does not provide a separate media
 # alias, so Django needs to expose MEDIA_URL in production as well.
 urlpatterns += [
-    re_path(r'^media/(?P<path>.*)$', serve, {'document_root': settings.MEDIA_ROOT}),
+    re_path(r'^media/(?P<path>.*)$', protected_media_serve),
 ]

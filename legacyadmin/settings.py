@@ -1,4 +1,5 @@
 import os
+import sys
 from pathlib import Path
 
 # cPanel injects environment variables directly. Locally, `.env` values can be
@@ -129,11 +130,13 @@ INSTALLED_APPS = [
 # ─── Middleware (WhiteNoise right after SecurityMiddleware) ────────────────────
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'legacyadmin.security.SecurityHeadersMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'legacyadmin.security.LoginBruteForceMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     # Audit logging middleware - captures request context for audit trail
@@ -301,6 +304,37 @@ SHORT_LINK_TIMEOUT = env_int('SHORT_LINK_TIMEOUT', 10)
 BITLY_ACCESS_TOKEN = env('BITLY_ACCESS_TOKEN', '')
 TINYURL_API_TOKEN = env('TINYURL_API_TOKEN', '')
 REDIS_URL = env('REDIS_URL', '')
+
+# ─── Cache & Rate-Limiting / Brute-Force Protection ──────────────────────────
+if REDIS_URL:
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+            'LOCATION': REDIS_URL,
+        }
+    }
+elif 'test' in sys.argv or should_use_local_sqlite():
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+            'LOCATION': 'legacyadmin-local-cache',
+        }
+    }
+else:
+    _file_cache_dir = BASE_DIR / 'tmp' / 'django_cache'
+    _file_cache_dir.mkdir(parents=True, exist_ok=True)
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.filebased.FileBasedCache',
+            'LOCATION': str(_file_cache_dir),
+        }
+    }
+
+LOGIN_MAX_ATTEMPTS = env_int('LOGIN_MAX_ATTEMPTS', 5)
+LOGIN_IP_MAX_ATTEMPTS = env_int('LOGIN_IP_MAX_ATTEMPTS', 15)
+LOGIN_LOCKOUT_SECONDS = env_int('LOGIN_LOCKOUT_SECONDS', 900)
+PUBLIC_SIGNUP_RATE_LIMIT = env_int('PUBLIC_SIGNUP_RATE_LIMIT', 15)
+OTP_SEND_RATE_LIMIT = env_int('OTP_SEND_RATE_LIMIT', 5)
 
 # ─── OpenAI API Configuration ───────────────────────────────────────────────
 # Set a default OpenAI model if not specified in environment

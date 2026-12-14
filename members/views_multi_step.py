@@ -10,7 +10,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.exceptions import PermissionDenied
 from django.core.mail import send_mail
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
 from django.urls import reverse
@@ -21,6 +21,7 @@ from django.views.generic import ListView
 
 from branches.models import Bank
 from config.permissions import filter_by_user_scope, get_user_schemes, is_read_only_user, user_has_role
+from legacyadmin.security import check_rate_limit, get_client_ip, is_honeypot_tripped
 from schemes.models import Plan, Scheme
 from settings_app.models import Agent
 from utils.easypay import ensure_valid_easypay_number
@@ -201,6 +202,24 @@ def step1_personal(request):
     member = policy.member if policy else None
 
     if request.method == 'POST':
+        if not request.user.is_authenticated:
+            if is_honeypot_tripped(request):
+                logger.warning('Honeypot tripped on public step1_personal from IP %s', get_client_ip(request))
+                return HttpResponse('Invalid submission.', status=400)
+            allowed, _, retry_after = check_rate_limit(
+                'public_step1',
+                get_client_ip(request),
+                int(getattr(settings, 'PUBLIC_SIGNUP_RATE_LIMIT', 15)),
+                900,
+            )
+            if not allowed:
+                resp = HttpResponse(
+                    'Too many application attempts from your network. Please wait a few minutes and try again.',
+                    status=429,
+                )
+                resp['Retry-After'] = str(retry_after)
+                return resp
+
         form = PersonalDetailsForm(request.POST, instance=member)
         if form.is_valid():
             member = form.save(commit=False)
@@ -676,23 +695,39 @@ def step7_otp_verification(request, policy):
     if request.method == 'POST':
         form = OTPConfirmForm(request.POST)
         if form.is_valid():
-            if otp_verification.check_code(form.cleaned_data['otp_code']):
+            verify_allowed, _, _ = check_rate_limit(
+                'otp_verify',
+                f'{get_client_ip(request)}:{policy.pk}',
+                10,
+                900,
+            )
+            if not verify_allowed:
+                messages.error(request, 'Too many OTP verification attempts. Please wait a few minutes and try again.')
+            elif otp_verification.check_code(form.cleaned_data['otp_code']):
                 policy.otp_confirmed = True
                 policy.save(update_fields=['otp_confirmed', 'updated_at'])
                 return redirect('members:step8_policy_summary', pk=policy.pk)
-            messages.error(request, 'Invalid or expired OTP code. Please try again.')
+            else:
+                messages.error(request, 'Invalid or expired OTP code. Please try again.')
     else:
         form = OTPConfirmForm()
 
         if created or _otp_has_expired(otp_verification):
-            otp_sent, sms_log, otp_code_plain = _send_policy_otp(policy, otp_verification)
-            if otp_sent:
-                messages.success(request, 'A verification code has been sent.')
-            else:
-                otp_delivery_error = sms_log.detail or 'We could not send the verification code right now.'
+            otp_limit = 25 if request.user.is_authenticated else int(getattr(settings, 'OTP_SEND_RATE_LIMIT', 5))
+            send_allowed, _, _ = check_rate_limit('otp_send', get_client_ip(request), otp_limit, 900)
+            if not send_allowed:
+                otp_sent = False
+                otp_delivery_error = 'Too many OTP requests. Please wait a few minutes before requesting another code.'
                 messages.error(request, otp_delivery_error)
-                if settings.DEBUG:
-                    debug_otp = otp_code_plain
+            else:
+                otp_sent, sms_log, otp_code_plain = _send_policy_otp(policy, otp_verification)
+                if otp_sent:
+                    messages.success(request, 'A verification code has been sent.')
+                else:
+                    otp_delivery_error = sms_log.detail or 'We could not send the verification code right now.'
+                    messages.error(request, otp_delivery_error)
+                    if settings.DEBUG:
+                        debug_otp = otp_code_plain
 
     context = _base_wizard_context(request, policy, 7)
     context.update({
@@ -709,6 +744,16 @@ def step7_otp_verification(request, policy):
 def resend_policy_otp(request, policy):
     if request.method != 'POST':
         return JsonResponse({'success': False, 'error': 'Method not allowed.'}, status=405)
+
+    otp_limit = 25 if request.user.is_authenticated else int(getattr(settings, 'OTP_SEND_RATE_LIMIT', 5))
+    send_allowed, _, retry_after = check_rate_limit('otp_send', get_client_ip(request), otp_limit, 900)
+    if not send_allowed:
+        resp = JsonResponse({
+            'success': False,
+            'error': 'Too many OTP requests. Please wait a few minutes before trying again.',
+        }, status=429)
+        resp['Retry-After'] = str(retry_after)
+        return resp
 
     otp_verification, _ = OtpVerification.objects.get_or_create(
         policy=policy,
