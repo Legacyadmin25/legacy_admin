@@ -835,6 +835,45 @@ class AgentDiyLinksAndRolePermissionsTests(TestCase):
         self.assertEqual(client_b.session.get('enrollment_scheme_id'), self.scheme_b1.pk)
         self.assertEqual(client_b.session.get('enrollment_agent_id'), dup_agent_b.pk)
 
+    def test_step1_diy_physical_address_persists_to_member_and_policy_detail(self):
+        # Enter via Agent DIY short link and submit Step 1 with real physical address fields
+        self.client.get(reverse('members:diy_short', args=[self.agent_a1.pk]), follow=True)
+        step1_resp = self.client.post(
+            reverse('members:step1_personal'),
+            data={
+                'title': 'Mr',
+                'first_name': 'Jacques',
+                'last_name': 'Tester',
+                'id_number': '9001015009086',
+                'date_of_birth': '1990-01-01',
+                'gender': 'Male',
+                'phone_number': '0825551234',
+                'whatsapp_number': '0825551234',
+                'email': 'jacques@example.com',
+                'marital_status': 'Single',
+                'physical_address_line_1': '45 Nelson Mandela Drive',
+                'physical_address_line_2': 'Umhlanga Ridge',
+                'physical_address_city': 'Durban',
+                'physical_address_postal_code': '4320',
+            },
+        )
+        self.assertEqual(step1_resp.status_code, 302)
+
+        saved_policy = Policy.objects.select_related('member').order_by('-id').first()
+        self.assertEqual(saved_policy.member.physical_address_line_1, '45 Nelson Mandela Drive')
+        self.assertEqual(saved_policy.member.physical_address_line_2, 'Umhlanga Ridge')
+        self.assertEqual(saved_policy.member.physical_address_city, 'Durban')
+        self.assertEqual(saved_policy.member.physical_address_postal_code, '4320')
+
+        # Verify saved physical address renders cleanly on Policy Detail -> Address tab
+        self.client.force_login(self.branch_owner)
+        addr_tab = self.client.get(f"{reverse('members:policy_detail', args=[saved_policy.pk])}?tab=address")
+        self.assertEqual(addr_tab.status_code, 200)
+        self.assertContains(addr_tab, '45 Nelson Mandela Drive')
+        self.assertContains(addr_tab, 'Umhlanga Ridge')
+        self.assertContains(addr_tab, 'Durban')
+        self.assertContains(addr_tab, '4320')
+
 
 @override_settings(ALLOWED_HOSTS=['*'])
 class PdfFontAndOtpSmsTests(TestCase):

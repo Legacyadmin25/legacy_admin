@@ -593,50 +593,51 @@ document.addEventListener('DOMContentLoaded', function() {
             <h3 class="text-xl font-semibold text-gray-900 border-b pb-2 mb-6">Address Information</h3>
             
             <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <!-- Street Address -->
+              <!-- Street Address (Line 1) -->
               <div class="form-group md:col-span-2">
-                <label for="{{ form.street_address.id_for_label }}" class="block text-sm font-medium text-gray-700 mb-1">Street Address</label>
-                <input type="text" name="street_address" id="{{ form.street_address.id_for_label }}" value="{{ form.street_address.value|default:'' }}" class="mt-1 block w-full pl-3 pr-10 py-2 text-base border-gray-300 bg-gray-50 focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm rounded-md" required>
-                {% if form.street_address.errors %}
-                <p class="mt-1 text-sm text-red-600">{{ form.street_address.errors.0 }}</p>
+                <label for="{{ form.physical_address_line_1.id_for_label }}" class="block text-sm font-medium text-gray-700 mb-1">Street Address (Line 1) <span class="text-red-500">*</span></label>
+                <input type="text" name="physical_address_line_1" id="{{ form.physical_address_line_1.id_for_label }}"
+                       value="{{ form.physical_address_line_1.value|default:'' }}"
+                       placeholder="e.g. 123 Main Road"
+                       class="mt-1 block w-full pl-3 pr-10 py-2 text-base border-gray-300 bg-gray-50 focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm rounded-md {% if form.physical_address_line_1.errors %}border-red-500{% endif %}" required>
+                {% if form.physical_address_line_1.errors %}
+                <p class="mt-1 text-sm text-red-600">{{ form.physical_address_line_1.errors.0 }}</p>
+                {% endif %}
+              </div>
+
+              <!-- Suburb / Complex / Unit (Line 2) -->
+              <div class="form-group md:col-span-2">
+                <label for="{{ form.physical_address_line_2.id_for_label }}" class="block text-sm font-medium text-gray-700 mb-1">Suburb / Complex / Unit (Line 2)</label>
+                <input type="text" name="physical_address_line_2" id="{{ form.physical_address_line_2.id_for_label }}"
+                       value="{{ form.physical_address_line_2.value|default:'' }}"
+                       placeholder="Optional apartment, complex, or suburb"
+                       class="mt-1 block w-full pl-3 pr-10 py-2 text-base border-gray-300 bg-gray-50 focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm rounded-md {% if form.physical_address_line_2.errors %}border-red-500{% endif %}">
+                {% if form.physical_address_line_2.errors %}
+                <p class="mt-1 text-sm text-red-600">{{ form.physical_address_line_2.errors.0 }}</p>
                 {% endif %}
               </div>
               
-              <!-- City -->
+              <!-- City / Town -->
               <div class="form-group">
-                <label for="{{ form.city.id_for_label }}" class="block text-sm font-medium text-gray-700 mb-1">City</label>
-                <input type="text" name="city" id="{{ form.city.id_for_label }}" value="{{ form.city.value|default:'' }}" class="mt-1 block w-full pl-3 pr-10 py-2 text-base border-gray-300 bg-gray-50 focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm rounded-md" required>
-                {% if form.city.errors %}
-                <p class="mt-1 text-sm text-red-600">{{ form.city.errors.0 }}</p>
-                {% endif %}
-              </div>
-              
-              <!-- Province -->
-              <div class="form-group">
-                <label for="{{ form.province.id_for_label }}" class="block text-sm font-medium text-gray-700 mb-1">Province</label>
-                <select name="province" id="{{ form.province.id_for_label }}" class="mt-1 block w-full pl-3 pr-10 py-2 text-base border-gray-300 bg-gray-50 focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm rounded-md" required>
-                  <option value="">Select province</option>
-                  <option value="Eastern Cape" {% if form.province.value == 'Eastern Cape' %}selected{% endif %}>Eastern Cape</option>
-                  <option value="Free State" {% if form.province.value == 'Free State' %}selected{% endif %}>Free State</option>
-                  <option value="Gauteng" {% if form.province.value == 'Gauteng' %}selected{% endif %}>Gauteng</option>
-                  <option value="KwaZulu-Natal" {% if form.province.value == 'KwaZulu-Natal' %}selected{% endif %}>KwaZulu-Natal</option>
-                  <option value="Limpopo" {% if form.province.value == 'Limpopo' %}selected{% endif %}>Limpopo</option>
-                  <option value="Mpumalanga" {% if form.province.value == 'Mpumalanga' %}selected{% endif %}>Mpumalanga</option>
-                  <option value="North West" {% if form.province.value == 'North West' %}selected{% endif %}>North West</option>
-                  <option value="Northern Cape" {% if form.province.value == 'Northern Cape' %}selected{% endif %}>Northern Cape</option>
-                  <option value="Western Cape" {% if form.province.value == 'Western Cape' %}selected{% endif %}>Western Cape</option>
-                </select>
-                {% if form.province.errors %}
-                <p class="mt-1 text-sm text-red-600">{{ form.province.errors.0 }}</p>
+                <label for="{{ form.physical_address_city.id_for_label }}" class="block text-sm font-medium text-gray-700 mb-1">City / Town <span class="text-red-500">*</span></label>
+                <input type="text" name="physical_address_city" id="{{ form.physical_address_city.id_for_label }}"
+                       value="{{ form.physical_address_city.value|default:'' }}"
+                       placeholder="e.g. Durban"
+                       class="mt-1 block w-full pl-3 pr-10 py-2 text-base border-gray-300 bg-gray-50 focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm rounded-md {% if form.physical_address_city.errors %}border-red-500{% endif %}" required>
+                {% if form.physical_address_city.errors %}
+                <p class="mt-1 text-sm text-red-600">{{ form.physical_address_city.errors.0 }}</p>
                 {% endif %}
               </div>
               
               <!-- Postal Code -->
               <div class="form-group">
-                <label for="{{ form.postal_code.id_for_label }}" class="block text-sm font-medium text-gray-700 mb-1">Postal Code</label>
-                <input type="text" inputmode="numeric" name="postal_code" id="{{ form.postal_code.id_for_label }}" value="{{ form.postal_code.value|default:'' }}" class="mt-1 block w-full pl-3 pr-10 py-2 text-base border-gray-300 bg-gray-50 focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm rounded-md" required>
-                {% if form.postal_code.errors %}
-                <p class="mt-1 text-sm text-red-600">{{ form.postal_code.errors.0 }}</p>
+                <label for="{{ form.physical_address_postal_code.id_for_label }}" class="block text-sm font-medium text-gray-700 mb-1">Postal Code <span class="text-red-500">*</span></label>
+                <input type="text" inputmode="numeric" name="physical_address_postal_code" id="{{ form.physical_address_postal_code.id_for_label }}"
+                       value="{{ form.physical_address_postal_code.value|default:'' }}"
+                       placeholder="e.g. 4001"
+                       class="mt-1 block w-full pl-3 pr-10 py-2 text-base border-gray-300 bg-gray-50 focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm rounded-md {% if form.physical_address_postal_code.errors %}border-red-500{% endif %}" required>
+                {% if form.physical_address_postal_code.errors %}
+                <p class="mt-1 text-sm text-red-600">{{ form.physical_address_postal_code.errors.0 }}</p>
                 {% endif %}
               </div>
             </div>

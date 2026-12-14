@@ -220,7 +220,17 @@ def step1_personal(request):
                 resp['Retry-After'] = str(retry_after)
                 return resp
 
-        form = PersonalDetailsForm(request.POST, instance=member)
+        post_data = request.POST.copy()
+        if not (post_data.get('physical_address_line_1') or '').strip() and (post_data.get('street_address') or '').strip():
+            post_data['physical_address_line_1'] = post_data.get('street_address', '').strip()
+        if not (post_data.get('physical_address_line_2') or '').strip() and (post_data.get('province') or '').strip():
+            post_data['physical_address_line_2'] = post_data.get('province', '').strip()
+        if not (post_data.get('physical_address_city') or '').strip() and (post_data.get('city') or '').strip():
+            post_data['physical_address_city'] = post_data.get('city', '').strip()
+        if not (post_data.get('physical_address_postal_code') or '').strip() and (post_data.get('postal_code') or '').strip():
+            post_data['physical_address_postal_code'] = post_data.get('postal_code', '').strip()
+
+        form = PersonalDetailsForm(post_data, instance=member)
         if form.is_valid():
             member = form.save(commit=False)
             member.save()

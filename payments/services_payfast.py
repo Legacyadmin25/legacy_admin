@@ -81,13 +81,42 @@ def generate_checkout_signature(ordered_pairs, passphrase=''):
     return hashlib.md5(param_string.encode('utf-8')).hexdigest().lower()
 
 
-def verify_itn_signature(raw_items, received_signature, passphrase=''):
+def verify_itn_signature(raw_items, received_signature, passphrase='', raw_body=''):
     """
-    Verify incoming PayFast ITN MD5 signature preserving incoming parameter order.
+    Verify incoming PayFast ITN MD5 signature.
+    PayFast ITNs include ALL fields (even blank ones like custom_str4=) in exact
+    incoming order. Checks official ITN formula (with blank keys), raw body minus
+    signature, and non-empty-only checkout formula for full compatibility.
     """
     sig = (received_signature or '').strip().lower()
     if not sig:
         return False
+
+    clean_pass = (passphrase or '').strip()
+
+    # 1. Official PayFast ITN spec: keep ALL keys in incoming order (including empty '')
+    all_parts = []
+    for key, value in raw_items:
+        if key == 'signature':
+            continue
+        cleaned = str(value if value is not None else '').strip()
+        all_parts.append(f'{key}={quote_plus(cleaned)}')
+    if clean_pass:
+        all_parts.append(f'passphrase={quote_plus(clean_pass)}')
+    itn_all_sig = hashlib.md5('&'.join(all_parts).encode('utf-8')).hexdigest().lower()
+    if hmac.compare_digest(itn_all_sig, sig):
+        return True
+
+    # 2. Exact raw POST body (preserving original percent-encoding) with signature removed
+    if raw_body:
+        raw_parts = [p for p in raw_body.split('&') if p and not p.startswith('signature=')]
+        if clean_pass:
+            raw_parts.append(f'passphrase={quote_plus(clean_pass)}')
+        raw_sig = hashlib.md5('&'.join(raw_parts).encode('utf-8')).hexdigest().lower()
+        if hmac.compare_digest(raw_sig, sig):
+            return True
+
+    # 3. Non-empty fields only (fallback for simplified webhook tests)
     expected = generate_checkout_signature(raw_items, passphrase=passphrase)
     return hmac.compare_digest(expected, sig)
 
@@ -116,20 +145,40 @@ def generate_api_signature(params_dict, passphrase=''):
 def validate_itn_with_payfast(raw_body):
     """
     Server-to-server ITN confirmation against PayFast /eng/query/validate.
+    Strips the signature parameter per PayFast spec (with raw-body fallback).
     """
     if not getattr(settings, 'PAYFAST_VALIDATE_REMOTE', True):
         return True
-    try:
-        resp = requests.post(
-            get_payfast_validate_url(),
-            data=raw_body.encode('utf-8') if isinstance(raw_body, str) else raw_body,
-            headers={'Content-Type': 'application/x-www-form-urlencoded'},
-            timeout=10,
-        )
-        return resp.status_code == 200 and resp.text.strip().upper() == 'VALID'
-    except Exception as exc:
-        logger.warning('PayFast remote ITN validation error: %s', exc)
-        return False
+
+    raw_text = raw_body.decode('utf-8', errors='replace') if isinstance(raw_body, bytes) else str(raw_body or '')
+    stripped_text = '&'.join(p for p in raw_text.split('&') if p and not p.startswith('signature='))
+    candidates = [stripped_text] if stripped_text else []
+    if raw_text and raw_text not in candidates:
+        candidates.append(raw_text)
+
+    headers = {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'User-Agent': 'LegacyAdmin-PayFast/1.0',
+    }
+    validate_url = get_payfast_validate_url()
+    last_resp = ''
+    for payload_body in candidates:
+        try:
+            resp = requests.post(
+                validate_url,
+                data=payload_body.encode('utf-8'),
+                headers=headers,
+                timeout=10,
+            )
+            txt = (resp.text or '').strip()
+            if resp.status_code == 200 and txt.upper() == 'VALID':
+                return True
+            last_resp = f'HTTP {resp.status_code}: {txt[:120]}'
+        except Exception as exc:
+            last_resp = str(exc)
+
+    logger.warning('PayFast remote ITN validation rejected (%s)', last_resp or 'no response')
+    return False
 
 
 def make_payfast_checkout_token(policy):

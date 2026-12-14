@@ -103,7 +103,7 @@ def payfast_itn(request):
         logger.warning('PayFast ITN merchant_id mismatch: %s', post_data.get('merchant_id'))
         return HttpResponseBadRequest('Invalid merchant_id.')
 
-    if not verify_itn_signature(raw_items, post_data.get('signature', ''), passphrase=passphrase):
+    if not verify_itn_signature(raw_items, post_data.get('signature', ''), passphrase=passphrase, raw_body=raw_body):
         logger.warning('PayFast ITN invalid signature for pf_payment_id=%s', post_data.get('pf_payment_id'))
         return HttpResponseBadRequest('Invalid PayFast signature.')
 
@@ -141,6 +141,13 @@ def payfast_itn(request):
                 logger.warning('PayFast ITN amount mismatch for policy %s: got %s expected %s', policy.pk, gross, expected)
                 return HttpResponseBadRequest('Payment amount mismatch.')
 
+    logger.info(
+        'PayFast ITN received: pf_payment_id=%s status=%s policy=%s onceoff=%s',
+        post_data.get('pf_payment_id'),
+        payment_status,
+        policy.pk,
+        is_onceoff,
+    )
     process_payfast_itn(policy, post_data)
     return HttpResponse('OK', status=200)
 

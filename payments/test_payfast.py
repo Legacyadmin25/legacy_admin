@@ -430,3 +430,63 @@ class PayFastRecurringTests(TestCase):
             f"{reverse('members:step9_policy_confirmation', args=[self.policy.pk])}?pf_token={other_token}"
         )
         self.assertRedirects(denied_resp, reverse('members:step1_personal'))
+
+    def test_live_payfast_itn_with_blank_fields_and_remote_validate_signature_strip(self):
+        import hashlib
+        from urllib.parse import quote_plus
+
+        # Official PayFast live ITNs include blank custom fields in exact incoming order
+        live_pairs = [
+            ('m_payment_id', f'PFB00001-{self.policy.pk}'),
+            ('pf_payment_id', '20261214168001'),
+            ('payment_status', 'COMPLETE'),
+            ('item_name', 'PF Burial Society - PFB00001'),
+            ('item_description', 'Monthly funeral cover (PF Gold Plan)'),
+            ('amount_gross', '195.00'),
+            ('amount_fee', '-4.49'),
+            ('amount_net', '190.51'),
+            ('custom_str1', str(self.policy.pk)),
+            ('custom_str2', 'PFB00001'),
+            ('custom_str3', 'PF Burial Society'),
+            ('custom_str4', ''),
+            ('custom_str5', ''),
+            ('custom_int1', ''),
+            ('custom_int2', ''),
+            ('custom_int3', ''),
+            ('custom_int4', ''),
+            ('custom_int5', ''),
+            ('name_first', 'Sipho'),
+            ('name_last', ''),
+            ('email_address', 'sipho@example.com'),
+            ('merchant_id', '10000100'),
+            ('token', 'pf-live-tok-999'),
+            ('billing_date', '2027-01-01'),
+        ]
+        param_parts = [f'{k}={quote_plus(v)}' for k, v in live_pairs]
+        param_parts.append(f'passphrase={quote_plus("TestPassphrase123")}')
+        live_sig = hashlib.md5('&'.join(param_parts).encode('utf-8')).hexdigest().lower()
+        live_body = urlencode(live_pairs + [('signature', live_sig)])
+
+        mock_valid = MagicMock(status_code=200, text='VALID')
+        with override_settings(PAYFAST_VALIDATE_REMOTE=True), patch(
+            'payments.services_payfast.requests.post', return_value=mock_valid
+        ) as mock_post:
+            resp = self.client.post(
+                reverse('payments:payfast_itn'),
+                data=live_body,
+                content_type='application/x-www-form-urlencoded',
+            )
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(mock_post.called)
+        sent_validate_body = mock_post.call_args.kwargs['data'].decode('utf-8')
+        self.assertNotIn('signature=', sent_validate_body)
+
+        self.policy.refresh_from_db()
+        self.assertEqual(self.policy.payfast_status, 'ACTIVE')
+        self.assertEqual(self.policy.payfast_token, 'pf-live-tok-999')
+        self.assertTrue(
+            Payment.objects.filter(
+                policy=self.policy, reference_number='PF-20261214168001', status='COMPLETED'
+            ).exists()
+        )
