@@ -51,11 +51,15 @@ urlpatterns = [
     path('paid-policies/<int:batch_id>/', views_paid_policies.paid_policies_input, name='paid_policies_batch'),
     path('paid-policies/<int:batch_id>/apply/', views_paid_policies.apply_paid_policy_batch, name='apply_paid_policy_batch'),
 
-    # PayFast Recurring Card Subscriptions
+    # PayFast Recurring Card Subscriptions & Once-Off Payment Links
     path('payfast/itn/', views_payfast.payfast_itn, name='payfast_itn'),
     path('payfast/start/<int:policy_id>/', views_payfast.payfast_start_for_policy, name='payfast_start'),
     path('payfast/checkout/<str:signed_token>/', views_payfast.payfast_checkout, name='payfast_checkout'),
     path('payfast/return/<str:signed_token>/', views_payfast.payfast_return, name='payfast_return'),
     path('payfast/cancel/<str:signed_token>/', views_payfast.payfast_cancel, name='payfast_cancel'),
+    path('payfast/once-off/create/<int:policy_id>/', views_payfast.payfast_create_onceoff_link, name='payfast_create_onceoff_link'),
+    path('payfast/once-off/<str:signed_token>/', views_payfast.payfast_onceoff_checkout, name='payfast_onceoff_checkout'),
+    path('payfast/once-off/return/<str:signed_token>/', views_payfast.payfast_onceoff_return, name='payfast_onceoff_return'),
+    path('payfast/once-off/cancel/<str:signed_token>/', views_payfast.payfast_onceoff_cancel, name='payfast_onceoff_cancel'),
     path('payfast/policy/<int:policy_id>/<str:action>/', views_payfast.payfast_manage_subscription, name='payfast_manage_subscription'),
 ]

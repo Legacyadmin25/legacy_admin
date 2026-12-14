@@ -4,17 +4,20 @@ from unittest.mock import MagicMock, patch
 from urllib.parse import urlencode
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from branches.models import Bank, Branch
-from members.models import Member, Policy
+from members.models import Member, Policy, PolicyNote
 from payments.models import Payment, PaymentAllocation
 from payments.services_payfast import (
+    build_payfast_onceoff_payload,
     build_payfast_subscription_payload,
     generate_api_signature,
     generate_checkout_signature,
     make_payfast_checkout_token,
+    make_payfast_onceoff_token,
 )
 from schemes.models import Plan, Scheme
 
@@ -254,3 +257,115 @@ class PayFastRecurringTests(TestCase):
         self.assertEqual(r_tab.status_code, 200)
         self.assertContains(r_tab, 'PayFast Recurring Card')
         self.assertContains(r_tab, 'Copy Client Card Link')
+        self.assertContains(r_tab, 'PayFast Once-Off Payment Link')
+
+    def test_onceoff_payload_link_creation_checkout_and_itn_preserve_policy_method(self):
+        # EFT policy with an existing PAUSED recurring PayFast token must NOT have its method/status altered
+        eft_policy = Policy.objects.create(
+            member=self.member,
+            scheme=self.scheme,
+            plan=self.plan,
+            policy_number='PFB00003',
+            membership_number='PFB00003',
+            payment_method='EFT',
+            payfast_token='pf-existing-tok',
+            payfast_status='PAUSED',
+            cover_amount=Decimal('25000.00'),
+            premium_amount=Decimal('195.00'),
+            is_complete=True,
+            otp_confirmed=True,
+        )
+
+        # 1. Payload omits subscription fields, sets ONCEOFF markers, and signs accurately
+        payload = build_payfast_onceoff_payload(eft_policy, amount=Decimal('390.00'), note='2 months arrears')
+        fields_dict = dict(payload['fields'])
+        self.assertNotIn('subscription_type', fields_dict)
+        self.assertNotIn('frequency', fields_dict)
+        self.assertNotIn('cycles', fields_dict)
+        self.assertNotIn('recurring_amount', fields_dict)
+        self.assertEqual(fields_dict['amount'], '390.00')
+        self.assertEqual(fields_dict['custom_str1'], str(eft_policy.pk))
+        self.assertEqual(fields_dict['custom_str4'], 'ONCEOFF')
+        self.assertEqual(fields_dict['custom_str5'], '2 months arrears')
+        expected_sig = generate_checkout_signature(payload['fields'][:-1], passphrase='TestPassphrase123')
+        self.assertEqual(fields_dict['signature'], expected_sig)
+
+        # 2. Read-only Compliance Auditor receives 403 on link generation endpoint
+        User = get_user_model()
+        g_auditor, _ = Group.objects.get_or_create(name='Compliance Auditor')
+        auditor = User.objects.create_user(username='pf_auditor', password='Password!123')
+        auditor.groups.add(g_auditor)
+        create_url = reverse('payments:payfast_create_onceoff_link', args=[eft_policy.pk])
+
+        self.client.force_login(auditor)
+        r_denied = self.client.post(create_url, {'amount': '390.00', 'note': 'Arrears'})
+        self.assertEqual(r_denied.status_code, 403)
+
+        # 3. Superuser validates invalid < R5 amount (400) and generates valid custom arrears link + WhatsApp URL
+        self.client.force_login(self.superuser)
+        r_low = self.client.post(create_url, {'amount': '4.00', 'note': 'Too small'})
+        self.assertEqual(r_low.status_code, 400)
+
+        r_ok = self.client.post(create_url, {'amount': '390.00', 'note': '2 months arrears'})
+        self.assertEqual(r_ok.status_code, 200)
+        data = r_ok.json()
+        self.assertTrue(data['ok'])
+        self.assertEqual(data['amount'], '390.00')
+        self.assertIn('/payments/payfast/once-off/', data['checkout_url'])
+        self.assertIn('https://wa.me/27821234567?text=', data['whatsapp_url'])
+
+        # 4. Public checkout renders 200 with once-off copy and leaves payfast_status='PAUSED' untouched
+        token = make_payfast_onceoff_token(eft_policy, amount=Decimal('390.00'), note='2 months arrears')
+        r_checkout = self.client.get(reverse('payments:payfast_onceoff_checkout', args=[token]))
+        self.assertEqual(r_checkout.status_code, 200)
+        self.assertContains(r_checkout, 'Once-Off Policy Payment')
+        self.assertContains(r_checkout, 'Pay R390.00 on PayFast')
+        self.assertContains(r_checkout, '2 months arrears')
+        eft_policy.refresh_from_db()
+        self.assertEqual(eft_policy.payfast_status, 'PAUSED')
+
+        # 5. Policy Detail ?tab=payment displays Once-Off PayFast card even for EFT policies
+        r_eft_tab = self.client.get(f"{reverse('members:policy_detail', args=[eft_policy.pk])}?tab=payment")
+        self.assertEqual(r_eft_tab.status_code, 200)
+        self.assertContains(r_eft_tab, 'PayFast Once-Off Payment Link')
+        self.assertContains(r_eft_tab, 'Send via WhatsApp')
+
+        # 6. Once-off ITN accepts custom arrears amount (390.00 != 195.00), creates Payment + Allocation + Note,
+        # is idempotent, and preserves payment_method='EFT' and payfast_status='PAUSED'
+        itn_url = reverse('payments:payfast_itn')
+        onceoff_pairs = [
+            ('m_payment_id', f'ONCE-PFB00003-{eft_policy.pk}'),
+            ('pf_payment_id', '555444333'),
+            ('payment_status', 'COMPLETE'),
+            ('item_name', 'PF Burial Society - PFB00003'),
+            ('amount_gross', '390.00'),
+            ('amount_fee', '-9.00'),
+            ('amount_net', '381.00'),
+            ('custom_str1', str(eft_policy.pk)),
+            ('custom_str2', 'PFB00003'),
+            ('custom_str3', 'PF Burial Society'),
+            ('custom_str4', 'ONCEOFF'),
+            ('custom_str5', '2 months arrears'),
+            ('merchant_id', '10000100'),
+        ]
+        body = self._signed_itn_body(onceoff_pairs)
+        r_itn = self.client.post(itn_url, data=body, content_type='application/x-www-form-urlencoded')
+        self.assertEqual(r_itn.status_code, 200)
+
+        r_itn_dup = self.client.post(itn_url, data=body, content_type='application/x-www-form-urlencoded')
+        self.assertEqual(r_itn_dup.status_code, 200)
+
+        eft_policy.refresh_from_db()
+        self.assertEqual(eft_policy.payment_method, 'EFT')
+        self.assertEqual(eft_policy.payfast_token, 'pf-existing-tok')
+        self.assertEqual(eft_policy.payfast_status, 'PAUSED')
+
+        payments = Payment.objects.filter(policy=eft_policy, status='COMPLETED')
+        self.assertEqual(payments.count(), 1)
+        p = payments.first()
+        self.assertEqual(p.amount, Decimal('390.00'))
+        self.assertEqual(p.reference_number, 'PF-555444333')
+        self.assertEqual(PaymentAllocation.objects.filter(payment=p).count(), 1)
+        self.assertTrue(
+            PolicyNote.objects.filter(policy=eft_policy, tags='payfast,once-off,payment-received').exists()
+        )

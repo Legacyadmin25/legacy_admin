@@ -3,7 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>{% if outcome == 'success' %}Card Payment Authorized{% else %}Checkout Cancelled{% endif %}</title>
+  <title>
+    {% if outcome == 'success' %}
+      {% if mode == 'onceoff' %}Payment Received{% else %}Card Payment Authorized{% endif %}
+    {% else %}
+      Checkout Cancelled
+    {% endif %}
+  </title>
   <script src="https://cdn.tailwindcss.com"></script>
 </head>
 <body class="bg-slate-50 text-slate-900 min-h-screen flex items-center justify-center p-4">
@@ -13,24 +19,42 @@
         &#10003;
       </div>
       <div>
+        {% if mode == 'onceoff' %}
+        <h1 class="text-2xl font-bold text-slate-900">Once-Off Payment Received</h1>
+        <p class="text-sm text-slate-600 mt-2">
+          Thank you! Your payment of <span class="font-semibold">R{{ amount|floatformat:2 }}</span> for policy
+          <span class="font-mono font-semibold">{{ policy.membership_number|default:policy.policy_number }}</span>
+          has been received and will allocate automatically once PayFast confirms the notification.
+        </p>
+        {% else %}
         <h1 class="text-2xl font-bold text-slate-900">Card Authorization Received</h1>
         <p class="text-sm text-slate-600 mt-2">
           Thank you! PayFast has received your authorization for policy
           <span class="font-mono font-semibold">{{ policy.membership_number|default:policy.policy_number }}</span>.
           Your policy billing status updates automatically once PayFast confirms the notification.
         </p>
+        {% endif %}
       </div>
     {% else %}
       <div class="mx-auto w-14 h-14 rounded-full bg-amber-100 text-amber-700 flex items-center justify-center text-2xl font-bold">
         !
       </div>
       <div>
+        {% if mode == 'onceoff' %}
+        <h1 class="text-2xl font-bold text-slate-900">Payment Cancelled</h1>
+        <p class="text-sm text-slate-600 mt-2">
+          No payment was taken for policy
+          <span class="font-mono font-semibold">{{ policy.membership_number|default:policy.policy_number }}</span>.
+          You can try again below or pay using your EasyPay reference instead.
+        </p>
+        {% else %}
         <h1 class="text-2xl font-bold text-slate-900">Card Setup Cancelled</h1>
         <p class="text-sm text-slate-600 mt-2">
           No card was charged for policy
           <span class="font-mono font-semibold">{{ policy.membership_number|default:policy.policy_number }}</span>.
           You can try again below or use your EasyPay reference instead.
         </p>
+        {% endif %}
       </div>
     {% endif %}
 
@@ -38,7 +62,7 @@
       {% if outcome != 'success' %}
         <a href="{{ retry_checkout_url|default:'' }}"
            class="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm">
-          Try PayFast Card Setup Again
+          {% if mode == 'onceoff' %}Try Once-Off Payment Again{% else %}Try PayFast Card Setup Again{% endif %}
         </a>
       {% endif %}
       {% if request.user.is_authenticated %}

@@ -113,6 +113,122 @@
         <div class="text-xs text-gray-500">Pay at Pick n Pay, Checkers, Shoprite, Boxer, Woolworths &amp; any EasyPay outlet.</div>
       </div>
 
+      <!-- PayFast Once-Off Payment Link (Arrears / Failed Debit / Single Month — all payment methods) -->
+      <div x-data="{
+             amount: '{{ payfast_onceoff_default_amount|default:0|floatformat:2 }}',
+             note: '',
+             onceoffUrl: '{{ payfast_onceoff_url|escapejs }}',
+             onceoffWaUrl: '{{ payfast_onceoff_whatsapp_url|escapejs }}',
+             onceoffAmount: '{{ payfast_onceoff_default_amount|default:0|floatformat:2 }}',
+             loading: false,
+             copied: false,
+             statusMsg: '',
+             errorMsg: '',
+             async generateOnceOff() {
+               this.loading = true;
+               this.statusMsg = '';
+               this.errorMsg = '';
+               this.copied = false;
+               try {
+                 const formData = new FormData();
+                 formData.append('amount', this.amount);
+                 formData.append('note', this.note);
+                 const csrfEl = document.querySelector('#payfast-onceoff-csrf input[name=csrfmiddlewaretoken]') || document.querySelector('[name=csrfmiddlewaretoken]');
+                 const csrfToken = csrfEl ? csrfEl.value : '';
+                 const resp = await fetch('{{ payfast_onceoff_create_url|escapejs }}', {
+                   method: 'POST',
+                   headers: { 'X-CSRFToken': csrfToken },
+                   body: formData,
+                 });
+                 const data = await resp.json();
+                 if (!resp.ok || !data.ok) {
+                   this.errorMsg = data.error || 'Could not generate PayFast payment link.';
+                 } else {
+                   this.onceoffUrl = data.checkout_url;
+                   this.onceoffWaUrl = data.whatsapp_url || '';
+                   this.onceoffAmount = data.amount;
+                   this.statusMsg = 'Once-off PayFast link updated for R' + data.amount + '.';
+                 }
+               } catch (err) {
+                 this.errorMsg = 'Network error while generating PayFast link.';
+               } finally {
+                 this.loading = false;
+               }
+             }
+           }"
+           class="rounded-lg border border-sky-200 bg-sky-50/40 p-4 space-y-3 text-sm">
+        <div id="payfast-onceoff-csrf" class="hidden">{% csrf_token %}</div>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div class="text-xs font-medium uppercase tracking-wide text-sky-900">
+              PayFast Once-Off Payment Link (Arrears / Failed Debit / Single Month)
+            </div>
+            <p class="text-xs text-gray-600 mt-0.5">
+              Works for <strong>any policy</strong> (EFT, EasyPay, Debit Order, or Card). Supports Instant EFT, Capitec Pay, Card, SnapScan, Zapper &amp; Apple Pay without altering monthly billing setup.
+            </p>
+          </div>
+          {% if payfast_sandbox %}
+            <span class="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">Sandbox</span>
+          {% endif %}
+        </div>
+
+        {% if not payfast_configured %}
+        <div class="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          PayFast merchant credentials are not configured yet on this server.
+        </div>
+        {% else %}
+          {% if can_edit_policy %}
+          <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+            <div class="sm:col-span-3">
+              <label class="block text-xs font-semibold text-gray-700 mb-1">Amount (R)</label>
+              <input type="number" step="0.01" min="5" max="250000" x-model="amount"
+                     class="block w-full rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-sm font-mono text-gray-900">
+            </div>
+            <div class="sm:col-span-6">
+              <label class="block text-xs font-semibold text-gray-700 mb-1">Reason / Note (Optional)</label>
+              <input type="text" maxlength="80" x-model="note"
+                     placeholder="e.g. Arrears catch-up / Failed debit / Jan premium"
+                     class="block w-full rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-sm text-gray-900">
+            </div>
+            <div class="sm:col-span-3">
+              <button type="button" @click="generateOnceOff()" :disabled="loading"
+                      class="w-full inline-flex items-center justify-center rounded-md border border-sky-400 bg-white px-3 py-1.5 text-xs font-semibold text-sky-900 hover:bg-sky-50 disabled:opacity-50">
+                <i class="fa-solid fa-wand-magic-sparkles mr-1.5"></i>
+                <span x-text="loading ? 'Updating...' : 'Update Link Amount'"></span>
+              </button>
+            </div>
+          </div>
+          {% endif %}
+
+          <template x-if="statusMsg">
+            <div class="text-xs font-medium text-emerald-700" x-text="statusMsg"></div>
+          </template>
+          <template x-if="errorMsg">
+            <div class="text-xs font-medium text-rose-700" x-text="errorMsg"></div>
+          </template>
+
+          <div class="flex flex-wrap items-center gap-2 pt-1" x-show="onceoffUrl">
+            <a :href="onceoffUrl" target="_blank"
+               class="inline-flex items-center rounded-md bg-sky-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-800">
+              <i class="fa-solid fa-bolt mr-1.5"></i>
+              <span>Pay Once-Off (R<span x-text="onceoffAmount"></span>)</span>
+            </a>
+            <button type="button"
+                    @click="if (navigator.clipboard) { navigator.clipboard.writeText(onceoffUrl).then(() => { copied = true; }); }"
+                    class="inline-flex items-center rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50">
+              <i class="fa-regular fa-copy mr-1.5"></i>
+              <span x-text="copied ? 'Copied!' : 'Copy Payment Link'"></span>
+            </button>
+            <template x-if="onceoffWaUrl">
+              <a :href="onceoffWaUrl" target="_blank"
+                 class="inline-flex items-center rounded-md bg-green-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-green-700">
+                <i class="fa-brands fa-whatsapp mr-1.5"></i> Send via WhatsApp
+              </a>
+            </template>
+          </div>
+        {% endif %}
+      </div>
+
       {% if policy.payment_method == 'PAYFAST' or policy.payfast_token %}
       <!-- PayFast Recurring Card Subscription Box -->
       <div class="rounded-lg border border-teal-200 bg-teal-50/40 p-4 space-y-3 text-sm">

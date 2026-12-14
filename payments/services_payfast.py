@@ -27,6 +27,8 @@ logger = logging.getLogger(__name__)
 
 _CHECKOUT_SIGNER = TimestampSigner(salt='payfast-policy-checkout')
 CHECKOUT_TOKEN_MAX_AGE = 14 * 86400  # 14 days
+_ONCEOFF_SIGNER = TimestampSigner(salt='payfast-policy-onceoff')
+ONCEOFF_TOKEN_MAX_AGE = 14 * 86400  # 14 days
 
 
 def is_payfast_configured():
@@ -142,6 +144,45 @@ def resolve_payfast_checkout_token(signed_token, max_age=CHECKOUT_TOKEN_MAX_AGE)
         return None
 
 
+def _normalize_onceoff_amount(policy, amount=None):
+    if amount is None or str(amount).strip() == '':
+        amount_dec = get_policy_monthly_amount(policy)
+    else:
+        amount_dec = Decimal(str(amount).strip()).quantize(Decimal('0.01'))
+    if amount_dec < Decimal('5.00'):
+        raise ValueError('PayFast once-off amount must be at least R5.00.')
+    if amount_dec > Decimal('250000.00'):
+        raise ValueError('PayFast once-off amount cannot exceed R250,000.00.')
+    return amount_dec
+
+
+def make_payfast_onceoff_token(policy, amount=None, note=''):
+    amount_dec = _normalize_onceoff_amount(policy, amount=amount)
+    clean_note = (note or '').strip()[:80]
+    return _ONCEOFF_SIGNER.sign_object({'p': policy.pk, 'a': f'{amount_dec:.2f}', 'n': clean_note})
+
+
+def resolve_payfast_onceoff_token(signed_token, max_age=ONCEOFF_TOKEN_MAX_AGE):
+    try:
+        data = _ONCEOFF_SIGNER.unsign_object(signed_token, max_age=max_age)
+        if not isinstance(data, dict):
+            return None
+        policy_pk = int(data['p'])
+        amount_dec = Decimal(str(data['a'])).quantize(Decimal('0.01'))
+        if amount_dec < Decimal('5.00') or amount_dec > Decimal('250000.00'):
+            return None
+        policy = Policy.objects.select_related('member', 'scheme', 'plan').filter(pk=policy_pk).first()
+        if not policy:
+            return None
+        return {
+            'policy': policy,
+            'amount': amount_dec,
+            'note': str(data.get('n') or '').strip()[:80],
+        }
+    except (BadSignature, SignatureExpired, ValueError, TypeError, KeyError, InvalidOperation):
+        return None
+
+
 def get_policy_monthly_amount(policy):
     if not policy:
         return Decimal('0.00')
@@ -234,6 +275,67 @@ def build_payfast_subscription_payload(policy, request=None):
     }
 
 
+def build_payfast_onceoff_payload(policy, amount=None, note='', request=None, signed_token=None):
+    """
+    Build signed ordered form fields for a PayFast once-off payment
+    (Instant EFT, Capitec Pay, Card, SnapScan, Zapper, Apple Pay, etc.).
+    """
+    merchant_id = (getattr(settings, 'PAYFAST_MERCHANT_ID', '') or '').strip()
+    merchant_key = (getattr(settings, 'PAYFAST_MERCHANT_KEY', '') or '').strip()
+    passphrase = (getattr(settings, 'PAYFAST_PASSPHRASE', '') or '').strip()
+
+    amount_dec = _normalize_onceoff_amount(policy, amount=amount)
+    clean_note = (note or '').strip()[:80]
+    signed_token = signed_token or make_payfast_onceoff_token(policy, amount=amount_dec, note=clean_note)
+
+    base_url = _site_base_url(request)
+    return_url = f"{base_url}{reverse('payments:payfast_onceoff_return', args=[signed_token])}"
+    cancel_url = f"{base_url}{reverse('payments:payfast_onceoff_cancel', args=[signed_token])}"
+    notify_url = f"{base_url}{reverse('payments:payfast_itn')}"
+
+    member = getattr(policy, 'member', None)
+    policy_ref = (policy.membership_number or policy.policy_number or f'POL-{policy.pk}')[:80]
+    scheme_name = (policy.scheme.name if policy.scheme_id else 'Legacy Admin')[:80]
+    plan_name = (policy.plan.name if policy.plan_id else 'Funeral Policy')[:80]
+
+    amount_str = f'{amount_dec:.2f}'
+    email = (getattr(member, 'email', '') or '').strip()
+    phone = (getattr(member, 'phone_number', '') or '').strip()
+
+    raw_pairs = [
+        ('merchant_id', merchant_id),
+        ('merchant_key', merchant_key),
+        ('return_url', return_url),
+        ('cancel_url', cancel_url),
+        ('notify_url', notify_url),
+        ('name_first', (getattr(member, 'first_name', '') or '')[:100]),
+        ('name_last', (getattr(member, 'last_name', '') or '')[:100]),
+        ('email_address', email[:100]),
+        ('cell_number', phone[:20]),
+        ('m_payment_id', f'ONCE-{policy_ref}-{policy.pk}'[:100]),
+        ('amount', amount_str),
+        ('item_name', f'{scheme_name} - {policy_ref}'[:100]),
+        ('item_description', f'Once-off payment ({clean_note or plan_name})'[:255]),
+        ('custom_str1', str(policy.pk)),
+        ('custom_str2', policy_ref),
+        ('custom_str3', scheme_name),
+        ('custom_str4', 'ONCEOFF'),
+        ('custom_str5', clean_note),
+    ]
+
+    ordered_pairs = [(k, str(v).strip()) for k, v in raw_pairs if v is not None and str(v).strip() != '']
+    signature = generate_checkout_signature(ordered_pairs, passphrase=passphrase)
+    ordered_pairs.append(('signature', signature))
+
+    return {
+        'process_url': get_payfast_process_url(),
+        'fields': ordered_pairs,
+        'amount': amount_dec,
+        'note': clean_note,
+        'signed_token': signed_token,
+    }
+
+
 def call_payfast_subscription_api(token, action, payload=None):
     """
     Call PayFast Subscriptions REST API v1 for an existing subscription token:
@@ -314,6 +416,7 @@ def cancel_payfast_subscription(policy):
 def process_payfast_itn(policy, post_data):
     """
     Process a verified PayFast ITN payload atomically and idempotently.
+    Handles both recurring subscription ITNs and once-off payment ITNs (custom_str4='ONCEOFF').
     Returns (handled_status: str, payment_obj_or_None).
     """
     pf_payment_id = (post_data.get('pf_payment_id') or '').strip()
@@ -321,6 +424,8 @@ def process_payfast_itn(policy, post_data):
     token = (post_data.get('token') or '').strip()
     raw_amount = (post_data.get('amount_gross') or post_data.get('amount') or '0').strip()
     raw_billing_date = (post_data.get('billing_date') or '').strip()
+    is_onceoff = (post_data.get('custom_str4') or '').strip().upper() == 'ONCEOFF'
+    onceoff_note = (post_data.get('custom_str5') or '').strip()
 
     try:
         amount_dec = Decimal(raw_amount).quantize(Decimal('0.01'))
@@ -335,6 +440,78 @@ def process_payfast_itn(policy, post_data):
             parsed_billing = None
 
     with transaction.atomic():
+        if is_onceoff:
+            if payment_status == 'COMPLETE':
+                ref_num = f'PF-{pf_payment_id}' if pf_payment_id else ''
+                existing = (
+                    Payment.objects.filter(policy=policy, reference_number=ref_num).first()
+                    if ref_num
+                    else None
+                )
+                if existing:
+                    return 'DUPLICATE', existing
+
+                pay_date = timezone.now().date()
+                note_suffix = onceoff_note or pf_payment_id or 'ITN'
+                payment = Payment.objects.create(
+                    member=policy.member,
+                    policy=policy,
+                    amount=amount_dec,
+                    date=pay_date,
+                    payment_method='PAYFAST',
+                    status='COMPLETED',
+                    reference_number=ref_num or f'PF-ONCE-{policy.pk}-{pay_date.isoformat()}',
+                    notes=f'PayFast once-off payment ({note_suffix})',
+                )
+                payment.create_default_allocation(coverage_month=normalize_coverage_month(pay_date))
+                try:
+                    policy.check_lapse_risk()
+                except Exception:
+                    pass
+
+                reason_desc = f' ({onceoff_note})' if onceoff_note else ''
+                PolicyNote.objects.create(
+                    policy=policy,
+                    content=f'PayFast once-off payment R{amount_dec:.2f} received{reason_desc} (Ref: {payment.reference_number}).',
+                    category='billing',
+                    priority='low',
+                    tags='payfast,once-off,payment-received',
+                )
+                return 'COMPLETE', payment
+
+            if payment_status == 'CANCELLED':
+                PolicyNote.objects.create(
+                    policy=policy,
+                    content=f'PayFast once-off payment was cancelled by payer (ITN ref: {pf_payment_id or "N/A"}).',
+                    category='billing',
+                    priority='medium',
+                    tags='payfast,once-off,payment-cancelled',
+                )
+                return 'CANCELLED', None
+
+            failed_ref = f'PF-FAIL-{pf_payment_id}' if pf_payment_id else ''
+            failed_payment = None
+            if not (failed_ref and Payment.objects.filter(policy=policy, reference_number=failed_ref).exists()):
+                failed_payment = Payment.objects.create(
+                    member=policy.member,
+                    policy=policy,
+                    amount=amount_dec,
+                    date=timezone.now().date(),
+                    payment_method='PAYFAST',
+                    status='FAILED',
+                    reference_number=failed_ref or f'PF-ONCE-FAIL-{policy.pk}',
+                    notes=f'PayFast once-off payment failed ({payment_status or "FAILED"})',
+                )
+            PolicyNote.objects.create(
+                policy=policy,
+                content=f'PayFast once-off payment failed ({payment_status or "FAILED"}, Ref: {pf_payment_id or "N/A"}).',
+                category='billing',
+                priority='high',
+                is_important=True,
+                tags='payfast,once-off,payment-failed',
+            )
+            return payment_status or 'FAILED', failed_payment
+
         if token and policy.payfast_token != token:
             policy.payfast_token = token
 

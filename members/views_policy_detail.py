@@ -1,4 +1,5 @@
 from datetime import timedelta
+from decimal import Decimal
 from dateutil.relativedelta import relativedelta
 
 from urllib.parse import quote
@@ -692,9 +693,18 @@ def policy_detail(request, policy_id):
     payfast_configured = False
     payfast_checkout_url = ''
     payfast_whatsapp_url = ''
+    payfast_onceoff_url = ''
+    payfast_onceoff_whatsapp_url = ''
+    payfast_onceoff_default_amount = Decimal('0.00')
+    payfast_onceoff_create_url = ''
     payfast_sandbox = False
     if active_tab == 'payment':
-        from payments.services_payfast import is_payfast_configured, make_payfast_checkout_token
+        from payments.services_payfast import (
+            get_policy_monthly_amount,
+            is_payfast_configured,
+            make_payfast_checkout_token,
+            make_payfast_onceoff_token,
+        )
 
         easypay_number = ensure_valid_easypay_number(policy, save=True)
         easypay_display = format_easypay_display(easypay_number)
@@ -713,6 +723,21 @@ def policy_detail(request, policy_id):
             f"via our secure PayFast link: {payfast_checkout_url}"
         )
         payfast_whatsapp_url = f"https://wa.me/{wa_digits}?text={quote(wa_msg)}" if wa_digits else ''
+
+        payfast_onceoff_create_url = reverse('payments:payfast_create_onceoff_link', args=[policy.pk])
+        payfast_onceoff_default_amount = get_policy_monthly_amount(policy)
+        if payfast_onceoff_default_amount >= Decimal('5.00'):
+            onceoff_token = make_payfast_onceoff_token(policy, amount=payfast_onceoff_default_amount)
+            payfast_onceoff_url = request.build_absolute_uri(
+                reverse('payments:payfast_onceoff_checkout', args=[onceoff_token])
+            )
+            policy_ref = policy.membership_number or policy.policy_number or f'POL-{policy.pk}'
+            onceoff_wa_msg = (
+                f"Hi {policy.member.first_name}, please use this secure PayFast link to make your "
+                f"once-off payment of R{payfast_onceoff_default_amount:.2f} for policy {policy_ref} "
+                f"(Instant EFT, Capitec Pay, Card, SnapScan or Zapper): {payfast_onceoff_url}"
+            )
+            payfast_onceoff_whatsapp_url = f"https://wa.me/{wa_digits}?text={quote(onceoff_wa_msg)}" if wa_digits else ''
         scheme = getattr(policy, 'scheme', None)
         if scheme and (getattr(scheme, 'account_no', '') or '').strip():
             scheme_bank_details = {
@@ -810,6 +835,10 @@ def policy_detail(request, policy_id):
         'payfast_configured': payfast_configured,
         'payfast_checkout_url': payfast_checkout_url,
         'payfast_whatsapp_url': payfast_whatsapp_url,
+        'payfast_onceoff_url': payfast_onceoff_url,
+        'payfast_onceoff_whatsapp_url': payfast_onceoff_whatsapp_url,
+        'payfast_onceoff_default_amount': payfast_onceoff_default_amount,
+        'payfast_onceoff_create_url': payfast_onceoff_create_url,
         'payfast_sandbox': payfast_sandbox,
         'dependents': dependents,
         'beneficiaries': beneficiaries,

@@ -1,12 +1,12 @@
 from decimal import Decimal, InvalidOperation
 import logging
-from urllib.parse import parse_qsl, urlencode
+from urllib.parse import parse_qsl, quote, urlencode
 
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
-from django.http import HttpResponse, HttpResponseBadRequest
+from django.http import HttpResponse, HttpResponseBadRequest, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -15,15 +15,19 @@ from django.views.decorators.http import require_POST
 
 from audit.models import AuditLog
 from config.permissions import filter_by_user_scope, is_read_only_user
+from members.communications.sms_sender import normalize_phone_number
 from members.models import Policy, PolicyNote
 from payments.services_payfast import (
+    build_payfast_onceoff_payload,
     build_payfast_subscription_payload,
     call_payfast_subscription_api,
     get_policy_monthly_amount,
     is_payfast_configured,
     make_payfast_checkout_token,
+    make_payfast_onceoff_token,
     process_payfast_itn,
     resolve_payfast_checkout_token,
+    resolve_payfast_onceoff_token,
     validate_itn_with_payfast,
     verify_itn_signature,
 )
@@ -121,15 +125,21 @@ def payfast_itn(request):
         return HttpResponseBadRequest('Policy not found.')
 
     payment_status = (post_data.get('payment_status') or '').strip().upper()
+    is_onceoff = (post_data.get('custom_str4') or '').strip().upper() == 'ONCEOFF'
     if payment_status == 'COMPLETE':
         try:
             gross = Decimal((post_data.get('amount_gross') or '0').strip()).quantize(Decimal('0.01'))
         except (InvalidOperation, ValueError):
             return HttpResponseBadRequest('Invalid gross amount.')
-        expected = get_policy_monthly_amount(policy)
-        if expected > Decimal('0.00') and abs(gross - expected) > Decimal('0.01'):
-            logger.warning('PayFast ITN amount mismatch for policy %s: got %s expected %s', policy.pk, gross, expected)
-            return HttpResponseBadRequest('Payment amount mismatch.')
+        if is_onceoff:
+            if gross <= Decimal('0.00'):
+                logger.warning('PayFast once-off ITN invalid gross amount for policy %s: %s', policy.pk, gross)
+                return HttpResponseBadRequest('Invalid payment amount.')
+        else:
+            expected = get_policy_monthly_amount(policy)
+            if expected > Decimal('0.00') and abs(gross - expected) > Decimal('0.01'):
+                logger.warning('PayFast ITN amount mismatch for policy %s: got %s expected %s', policy.pk, gross, expected)
+                return HttpResponseBadRequest('Payment amount mismatch.')
 
     process_payfast_itn(policy, post_data)
     return HttpResponse('OK', status=200)
@@ -230,3 +240,112 @@ def payfast_manage_subscription(request, policy_id, action):
         messages.error(request, f'PayFast API request failed: {resp_data}')
 
     return redirect(redirect_url)
+
+
+def _build_onceoff_whatsapp_url(policy, checkout_url, amount_dec, note=''):
+    wa_digits = normalize_phone_number(
+        policy.member.whatsapp_number or policy.member.phone_number or ''
+    ).lstrip('+')
+    if not wa_digits:
+        return ''
+    policy_ref = policy.membership_number or policy.policy_number or f'POL-{policy.pk}'
+    reason_part = f' ({note})' if note else ''
+    wa_msg = (
+        f"Hi {policy.member.first_name}, please use this secure PayFast link to make your "
+        f"once-off payment of R{amount_dec:.2f} for policy {policy_ref}{reason_part} "
+        f"(Instant EFT, Capitec Pay, Card, SnapScan or Zapper): {checkout_url}"
+    )
+    return f"https://wa.me/{wa_digits}?text={quote(wa_msg)}"
+
+
+@login_required
+@require_POST
+def payfast_create_onceoff_link(request, policy_id):
+    """Generate a signed PayFast once-off payment link (with optional custom arrears amount) & WhatsApp URL."""
+    if is_read_only_user(request.user):
+        raise PermissionDenied('Read-only users cannot create PayFast payment links.')
+
+    qs = filter_by_user_scope(Policy.objects.select_related('member', 'scheme', 'plan'), request.user, Policy)
+    policy = get_object_or_404(qs, pk=policy_id)
+
+    raw_amount = (request.POST.get('amount') or '').strip()
+    note = (request.POST.get('note') or '').strip()[:80]
+    try:
+        token = make_payfast_onceoff_token(policy, amount=raw_amount or None, note=note)
+        parsed = resolve_payfast_onceoff_token(token)
+        amount_dec = parsed['amount']
+    except (ValueError, InvalidOperation) as exc:
+        return JsonResponse({'ok': False, 'error': str(exc) or 'Enter a valid Rand amount (minimum R5.00).'}, status=400)
+
+    checkout_url = request.build_absolute_uri(reverse('payments:payfast_onceoff_checkout', args=[token]))
+    whatsapp_url = _build_onceoff_whatsapp_url(policy, checkout_url, amount_dec, note=note)
+    return JsonResponse({
+        'ok': True,
+        'checkout_url': checkout_url,
+        'whatsapp_url': whatsapp_url,
+        'amount': f'{amount_dec:.2f}',
+        'note': note,
+    })
+
+
+def payfast_onceoff_checkout(request, signed_token):
+    """Public signed checkout page for a PayFast once-off payment (Instant EFT, Capitec Pay, Card, etc.)."""
+    resolved = resolve_payfast_onceoff_token(signed_token)
+    if not resolved:
+        return HttpResponseBadRequest('This PayFast payment link is invalid or has expired.')
+
+    policy = resolved['policy']
+    amount_dec = resolved['amount']
+    note = resolved['note']
+
+    if not is_payfast_configured():
+        return render(request, 'payments/payfast_checkout.html', {
+            'mode': 'onceoff',
+            'policy': policy,
+            'amount': amount_dec,
+            'payment_note': note,
+            'payfast_configured': False,
+        }, status=503)
+
+    checkout = build_payfast_onceoff_payload(
+        policy, amount=amount_dec, note=note, request=request, signed_token=signed_token
+    )
+    return render(request, 'payments/payfast_checkout.html', {
+        'mode': 'onceoff',
+        'policy': policy,
+        'member': policy.member,
+        'scheme': policy.scheme,
+        'payfast_configured': True,
+        'process_url': checkout['process_url'],
+        'fields': checkout['fields'],
+        'amount': checkout['amount'],
+        'payment_note': note,
+        'sandbox_mode': bool(getattr(settings, 'PAYFAST_SANDBOX', False)),
+    })
+
+
+def payfast_onceoff_return(request, signed_token):
+    resolved = resolve_payfast_onceoff_token(signed_token)
+    if not resolved:
+        return HttpResponseBadRequest('Invalid return token.')
+    return render(request, 'payments/payfast_result.html', {
+        'mode': 'onceoff',
+        'policy': resolved['policy'],
+        'amount': resolved['amount'],
+        'payment_note': resolved['note'],
+        'outcome': 'success',
+    })
+
+
+def payfast_onceoff_cancel(request, signed_token):
+    resolved = resolve_payfast_onceoff_token(signed_token)
+    if not resolved:
+        return HttpResponseBadRequest('Invalid cancel token.')
+    return render(request, 'payments/payfast_result.html', {
+        'mode': 'onceoff',
+        'policy': resolved['policy'],
+        'amount': resolved['amount'],
+        'payment_note': resolved['note'],
+        'outcome': 'cancelled',
+        'retry_checkout_url': reverse('payments:payfast_onceoff_checkout', args=[signed_token]),
+    })
