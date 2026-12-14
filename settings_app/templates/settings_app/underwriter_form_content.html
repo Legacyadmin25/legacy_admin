@@ -3,18 +3,7 @@
 <!-- Form content to be loaded via HTMX -->
 <script>
   // Update modal title
-  document.getElementById('modal-title-text').textContent = '{% if form.instance.pk %}Edit Underwriter: {{ form.instance.name }}{% else %}Add New Underwriter{% endif %}';
-  
-  // Focus management
-  document.addEventListener('DOMContentLoaded', function() {
-    // Focus the first input field when the modal opens
-    setTimeout(function() {
-      const firstInput = document.querySelector('#underwriterForm input:not([type="hidden"])');
-      if (firstInput) {
-        firstInput.focus();
-      }
-    }, 100);
-  });
+  document.getElementById('modal-title-text').textContent = '{% if form.instance.pk %}Edit Underwriter: {{ form.instance.name|escapejs }}{% else %}Add New Underwriter{% endif %}';
 </script>
 
 <form id="underwriterForm" 
@@ -42,7 +31,7 @@
             console.error('Error parsing validation response', e);
           }
         }"
-      class="space-y-6" 
+      class="space-y-4" 
       x-data="{ 
         formErrors: {}, 
         validateName: function(value) {
@@ -91,9 +80,9 @@
     </div>
   {% endif %}
   
-  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
     <!-- LEFT -->
-    <div class="space-y-6">
+    <div class="space-y-3">
       <div x-data="{ value: '{{ form.name.value|default:"" }}', error: '{{ form.name.errors.0|default:"" }}' }" x-init="$watch('value', () => { error = validateName(value) })">
         <label for="id_name" class="block font-semibold mb-1">Name*</label>
         <input type="text" name="name" id="id_name" 
@@ -176,10 +165,10 @@
     </div>
 
     <!-- RIGHT -->
-    <div class="space-y-6">
+    <div class="space-y-3">
       <div>
         <label for="id_disclaimer" class="block font-semibold mb-1">Disclaimer</label>
-        {% render_field form.disclaimer class="w-full px-4 py-2 border rounded h-48 focus:ring" %}
+        {% render_field form.disclaimer class="w-full px-4 py-2 border rounded h-32 focus:ring" %}
         {% if form.disclaimer.errors %}
           <div class="text-red-600 text-sm mt-1">{{ form.disclaimer.errors.0 }}</div>
         {% endif %}
@@ -204,7 +193,7 @@
     </div>
   </div>
 
-  <div class="flex justify-end space-x-2 mt-6">
+  <div class="flex justify-end space-x-2 mt-4 pt-2 border-t">
     <button type="button" class="px-4 py-2 bg-gray-500 text-white rounded hover:bg-gray-600" data-micromodal-close>Cancel</button>
     <button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 flex items-center">
       <span>Save</span>
@@ -215,9 +204,9 @@
   </div>
 </form>
 
-<!-- Logo preview script -->
+<!-- Logo preview script (runs immediately when swapped in by HTMX) -->
 <script>
-  document.addEventListener('DOMContentLoaded', function() {
+  (function() {
     const logoInput = document.getElementById('logo-input');
     const previewContainer = document.getElementById('logo-preview-container');
     const preview = document.getElementById('logo-preview-dynamic');
@@ -234,5 +223,5 @@
         }
       });
     }
-  });
+  })();
 </script>
