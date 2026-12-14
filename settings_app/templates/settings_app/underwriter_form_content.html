@@ -14,10 +14,7 @@
       hx-indicator=".htmx-indicator"
       hx-trigger="submit"
       hx-on::after-request="
-        if(event.detail.successful && event.detail.xhr.status < 300) { 
-          MicroModal.close('underwriter-modal'); 
-          document.body.dispatchEvent(new CustomEvent('underwriterSaved')); 
-        } else if(event.detail.xhr.status === 400) {
+        if(event.detail.xhr && event.detail.xhr.status === 400) {
           // Handle validation errors from the server
           try {
             const response = JSON.parse(event.detail.xhr.responseText);

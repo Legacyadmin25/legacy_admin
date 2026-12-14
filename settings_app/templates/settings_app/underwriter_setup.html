@@ -58,12 +58,13 @@
     <div class="flex justify-between items-center border-b pb-2">
       <h2 class="text-2xl font-bold">Underwriter Setup</h2>
       <button 
+        type="button"
         class="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700 flex items-center"
         hx-get="{% url 'settings:underwriter_add' %}"
         hx-target="#underwriter-modal-content"
         hx-trigger="click"
         hx-indicator=".htmx-indicator"
-        data-micromodal-trigger="underwriter-modal">
+        data-open-underwriter-modal="underwriter-modal">
         <i class="fas fa-plus mr-2"></i> New Underwriter
       </button>
     </div>
@@ -124,6 +125,7 @@
             hx-get="{% url 'settings:underwriter' %}"
             hx-trigger="keyup changed delay:500ms, search"
             hx-target="#underwriter-table-container"
+            hx-swap="outerHTML"
             hx-indicator=".htmx-indicator">
           <div class="absolute right-3 top-2.5 text-gray-400">
             <i class="fas fa-search"></i>
@@ -213,16 +215,83 @@
       }
     });
 
-    // Initialize MicroModal after teleporting modals to document.body
-    MicroModal.init({
-      onShow: modal => console.log(`${modal.id} is shown`),
-      onClose: modal => console.log(`${modal.id} is hidden`),
-      openTrigger: 'data-micromodal-trigger',
-      closeTrigger: 'data-micromodal-close',
-      disableFocus: false,
-      disableScroll: true,
-      awaitOpenAnimation: false,
-      awaitCloseAnimation: false
+    const SPINNER_HTML = '<div class="flex justify-center items-center p-8"><div class="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div></div>';
+
+    function openUnderwriterModal(modalId) {
+      const modal = document.getElementById(modalId);
+      if (!modal) return;
+      modal.setAttribute('aria-hidden', 'false');
+      modal.classList.add('is-open');
+      document.body.style.overflow = 'hidden';
+      if (typeof MicroModal !== 'undefined' && typeof MicroModal.show === 'function') {
+        try {
+          MicroModal.show(modalId, {
+            disableFocus: false,
+            disableScroll: true,
+            awaitOpenAnimation: false,
+            awaitCloseAnimation: false
+          });
+        } catch (err) {
+          // Class & aria-hidden fallback already keeps modal visible
+        }
+      }
+    }
+
+    function closeUnderwriterModal(modalId) {
+      const modal = document.getElementById(modalId);
+      if (!modal) return;
+      if (typeof MicroModal !== 'undefined' && typeof MicroModal.close === 'function' && modal.classList.contains('is-open')) {
+        try {
+          MicroModal.close(modalId);
+        } catch (err) {
+          // Fall through to explicit DOM cleanup
+        }
+      }
+      modal.classList.remove('is-open');
+      modal.setAttribute('aria-hidden', 'true');
+      const anyOpen = document.querySelector('.modal.is-open');
+      if (!anyOpen) {
+        document.body.style.overflow = '';
+      }
+    }
+
+    window.openUnderwriterModal = openUnderwriterModal;
+    window.closeUnderwriterModal = closeUnderwriterModal;
+
+    // Delegated open trigger so dynamic HTMX-swapped Edit/Delete buttons always open their modal
+    document.addEventListener('click', function(evt) {
+      const trigger = evt.target.closest('[data-open-underwriter-modal]');
+      if (!trigger) return;
+      const modalId = trigger.getAttribute('data-open-underwriter-modal');
+      if (!modalId) return;
+      const contentId = modalId === 'delete-modal' ? 'delete-modal-content' : 'underwriter-modal-content';
+      const contentEl = document.getElementById(contentId);
+      if (contentEl) {
+        contentEl.innerHTML = SPINNER_HTML;
+      }
+      openUnderwriterModal(modalId);
+    });
+
+    // Delegated close trigger for dynamically swapped Cancel/X buttons and overlay clicks
+    document.addEventListener('click', function(evt) {
+      const closeEl = evt.target.closest('[data-micromodal-close]');
+      if (!closeEl) return;
+      if (closeEl.classList.contains('modal__overlay') && evt.target !== closeEl) return;
+      const modal = closeEl.closest('.modal');
+      if (modal && (modal.id === 'underwriter-modal' || modal.id === 'delete-modal')) {
+        closeUnderwriterModal(modal.id);
+      }
+    });
+
+    // Close open modal on Escape key
+    document.addEventListener('keydown', function(evt) {
+      if (evt.key !== 'Escape') return;
+      ['underwriter-modal', 'delete-modal'].forEach(function(id) {
+        const modal = document.getElementById(id);
+        if (modal && modal.classList.contains('is-open')) {
+          closeUnderwriterModal(id);
+        }
+      });
     });
 
     // Allow HTMX to swap 422 validation error responses cleanly into #underwriter-modal-content
@@ -236,8 +305,12 @@
 
     // Reset modal scroll position & focus Name field (or announce validation errors) after HTMX loads
     document.body.addEventListener('htmx:afterSwap', function(evt) {
-      if (evt.detail && evt.detail.target && evt.detail.target.id === 'underwriter-modal-content') {
-        evt.detail.target.scrollTop = 0;
+      const target = evt.detail && evt.detail.target;
+      if (!target) return;
+
+      if (target.id === 'underwriter-modal-content') {
+        openUnderwriterModal('underwriter-modal');
+        target.scrollTop = 0;
         const overlay = document.querySelector('#underwriter-modal .modal__overlay');
         if (overlay) overlay.scrollTop = 0;
         if (evt.detail.xhr && evt.detail.xhr.status === 422) {
@@ -250,25 +323,10 @@
             if (nameInput) nameInput.focus();
           }, 50);
         }
+      } else if (target.id === 'delete-modal-content') {
+        openUnderwriterModal('delete-modal');
       }
     });
-    
-    // Logo preview handling
-    const logoInput = document.getElementById('logo-input');
-    const preview = document.getElementById('logo-preview-dynamic');
-
-    if (logoInput && preview) {
-      logoInput.addEventListener('change', function(e) {
-        if (e.target.files && e.target.files[0]) {
-          const reader = new FileReader();
-          reader.onload = function(evt) {
-            preview.src = evt.target.result;
-            preview.classList.remove('hidden');
-          };
-          reader.readAsDataURL(e.target.files[0]);
-        }
-      });
-    }
     
     // Initialize Notyf globally
     const notyf = new Notyf({
@@ -306,38 +364,40 @@
       let message = 'Underwriter saved successfully';
       let type = 'success';
       
-      // Check if we have detail from the event
       if (event.detail && event.detail.message) {
         message = event.detail.message;
         type = event.detail.type || 'success';
       }
       
-      // Show notification
+      closeUnderwriterModal('underwriter-modal');
       showNotification(type, message);
       
-      // Refresh the page to show updated data
-      setTimeout(() => { 
-        htmx.ajax('GET', window.location.href, '#underwriter-table-container');
-      }, 300);
+      setTimeout(() => {
+        htmx.ajax('GET', window.location.href, {
+          target: '#underwriter-table-container',
+          swap: 'outerHTML'
+        });
+      }, 200);
     });
     
     document.body.addEventListener('underwriterDeleted', function(event) {
       let message = 'Underwriter deleted successfully';
       let type = 'success';
       
-      // Check if we have detail from the event
       if (event.detail && event.detail.message) {
         message = event.detail.message;
         type = event.detail.type || 'success';
       }
       
-      // Show notification
+      closeUnderwriterModal('delete-modal');
       showNotification(type, message);
       
-      // Refresh the page to show updated data
-      setTimeout(() => { 
-        htmx.ajax('GET', window.location.href, '#underwriter-table-container');
-      }, 300);
+      setTimeout(() => {
+        htmx.ajax('GET', window.location.href, {
+          target: '#underwriter-table-container',
+          swap: 'outerHTML'
+        });
+      }, 200);
     });
     
     // Listen for HTMX response errors

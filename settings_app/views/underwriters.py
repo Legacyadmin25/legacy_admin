@@ -94,14 +94,7 @@ class UnderwriterCreateView(LoginRequiredMixin, CreateView):
         is_htmx = self.request.headers.get('HX-Request') == 'true'
         
         if is_htmx:
-            # For HTMX, return a partial response
-            response = render(
-                self.request,
-                'settings_app/underwriter_form_content.html',
-                self.get_context_data(form=form, success=True)
-            )
-            
-            # Trigger an event to refresh the underwriter list with additional details
+            response = HttpResponse(status=204)
             response['HX-Trigger'] = json.dumps({
                 'underwriterSaved': {
                     'message': success_message,
@@ -183,13 +176,19 @@ class UnderwriterUpdateView(LoginRequiredMixin, UpdateView):
         # Save the form
         self.object = form.save()
         
-        # Add success message
-        messages.success(self.request, "Underwriter updated successfully.")
+        success_message = f"Underwriter '{self.object.name}' updated successfully."
+        messages.success(self.request, success_message)
         
         if is_htmx:
-            # Return a success response for HTMX
-            response = HttpResponse(status=204)  # No content, success
-            response['HX-Trigger'] = 'underwriterSaved'
+            response = HttpResponse(status=204)
+            response['HX-Trigger'] = json.dumps({
+                'underwriterSaved': {
+                    'message': success_message,
+                    'type': 'success',
+                    'title': 'Success',
+                    'underwriterId': self.object.id,
+                }
+            })
             return response
         
         # For regular form submissions, return the normal redirect
@@ -244,7 +243,12 @@ class UnderwriterDeleteView(LoginRequiredMixin, DeleteView):
     template_name = 'settings_app/underwriter_confirm_delete.html'
     success_url = reverse_lazy('settings:underwriter')
 
-    def delete(self, request, *args, **kwargs):
+    def get_template_names(self):
+        if self.request.headers.get('HX-Request') == 'true':
+            return ['settings_app/partials/underwriter_confirm_delete_modal.html']
+        return [self.template_name]
+
+    def _perform_delete(self, request):
         is_htmx = request.headers.get('HX-Request') == 'true'
         
         try:
@@ -253,7 +257,7 @@ class UnderwriterDeleteView(LoginRequiredMixin, DeleteView):
             
             # Check if underwriter is referenced by any plans before deleting
             from schemes.models import Plan
-            plan_count = Plan.objects.filter(underwriter=self.object).count()
+            plan_count = Plan.objects.filter(underwriter__iexact=underwriter_name).count()
             
             if plan_count > 0:
                 error_message = f"Cannot delete underwriter '{underwriter_name}' because it is used by {plan_count} plan(s)."
@@ -276,13 +280,14 @@ class UnderwriterDeleteView(LoginRequiredMixin, DeleteView):
             messages.success(self.request, success_message)
             
             if is_htmx:
-                # Return a success response for HTMX
-                response = JsonResponse({
-                    'message': success_message,
-                    'title': 'Success',
-                    'type': 'success'
-                }, status=200)
-                response['HX-Trigger'] = 'underwriterDeleted'
+                response = HttpResponse(status=204)
+                response['HX-Trigger'] = json.dumps({
+                    'underwriterDeleted': {
+                        'message': success_message,
+                        'title': 'Success',
+                        'type': 'success',
+                    }
+                })
                 return response
             
             # For regular requests, redirect to success URL
@@ -311,6 +316,12 @@ class UnderwriterDeleteView(LoginRequiredMixin, DeleteView):
             # For regular requests, show error message and redirect
             messages.error(self.request, error_message)
             return redirect(self.success_url)
+
+    def form_valid(self, form):
+        return self._perform_delete(self.request)
+
+    def delete(self, request, *args, **kwargs):
+        return self._perform_delete(request)
 
 
 # ─── Export Underwriters to CSV ─────────────────────────────────────

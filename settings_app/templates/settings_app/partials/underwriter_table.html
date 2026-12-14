@@ -6,6 +6,7 @@
           <div class="flex items-center cursor-pointer"
                hx-get="{% url 'settings:underwriter' %}?sort=name&dir={% if current_sort == 'name' and current_sort_dir == 'asc' %}desc{% else %}asc{% endif %}{% if search_query %}&q={{ search_query }}{% endif %}"
                hx-target="#underwriter-table-container"
+               hx-swap="outerHTML"
                hx-indicator=".htmx-indicator">
             Name
             {% if current_sort == 'name' %}
@@ -19,6 +20,7 @@
           <div class="flex items-center cursor-pointer"
                hx-get="{% url 'settings:underwriter' %}?sort=fsp_number&dir={% if current_sort == 'fsp_number' and current_sort_dir == 'asc' %}desc{% else %}asc{% endif %}{% if search_query %}&q={{ search_query }}{% endif %}"
                hx-target="#underwriter-table-container"
+               hx-swap="outerHTML"
                hx-indicator=".htmx-indicator">
             FSP Number
             {% if current_sort == 'fsp_number' %}
@@ -32,6 +34,7 @@
           <div class="flex items-center cursor-pointer"
                hx-get="{% url 'settings:underwriter' %}?sort=email&dir={% if current_sort == 'email' and current_sort_dir == 'asc' %}desc{% else %}asc{% endif %}{% if search_query %}&q={{ search_query }}{% endif %}"
                hx-target="#underwriter-table-container"
+               hx-swap="outerHTML"
                hx-indicator=".htmx-indicator">
             Email
             {% if current_sort == 'email' %}
@@ -45,6 +48,7 @@
           <div class="flex items-center cursor-pointer"
                hx-get="{% url 'settings:underwriter' %}?sort=contact_person&dir={% if current_sort == 'contact_person' and current_sort_dir == 'asc' %}desc{% else %}asc{% endif %}{% if search_query %}&q={{ search_query }}{% endif %}"
                hx-target="#underwriter-table-container"
+               hx-swap="outerHTML"
                hx-indicator=".htmx-indicator">
             Contact Person
             {% if current_sort == 'contact_person' %}
@@ -65,20 +69,24 @@
         <td class="px-4 py-2">{{ underwriter.email }}</td>
         <td class="px-4 py-2">{{ underwriter.contact_person }}</td>
         <td class="px-4 py-2 space-x-2">
-          <button 
+          <button
+            type="button"
             class="text-blue-600 hover:underline bg-transparent border-0 cursor-pointer"
             hx-get="{% url 'settings:underwriter_edit' underwriter.pk %}"
             hx-target="#underwriter-modal-content"
             hx-trigger="click"
-            data-micromodal-trigger="underwriter-modal">
+            hx-indicator=".htmx-indicator"
+            data-open-underwriter-modal="underwriter-modal">
             Edit
           </button>
-          <button 
+          <button
+            type="button"
             class="text-red-600 hover:underline bg-transparent border-0 cursor-pointer"
             hx-get="{% url 'settings:underwriter_delete' underwriter.pk %}"
             hx-target="#delete-modal-content"
             hx-trigger="click"
-            data-micromodal-trigger="delete-modal">
+            hx-indicator=".htmx-indicator"
+            data-open-underwriter-modal="delete-modal">
             Delete
           </button>
         </td>
@@ -97,6 +105,7 @@
          class="px-3 py-2 bg-white border border-gray-300 rounded-l-md text-sm font-medium text-gray-700 hover:bg-gray-50"
          hx-get="{% url 'settings:underwriter' %}?page={{ page_obj.previous_page_number }}{% if search_query %}&q={{ search_query }}{% endif %}{% if current_sort %}&sort={{ current_sort }}&dir={{ current_sort_dir }}{% endif %}"
          hx-target="#underwriter-table-container"
+         hx-swap="outerHTML"
          hx-indicator=".htmx-indicator">
         Previous
       </a>
@@ -107,6 +116,7 @@
          class="px-3 py-2 border border-gray-300 bg-{% if page_obj.number == i %}blue-500 text-white{% else %}white text-gray-700 hover:bg-gray-50{% endif %} text-sm font-medium"
          hx-get="{% url 'settings:underwriter' %}?page={{ i }}{% if search_query %}&q={{ search_query }}{% endif %}{% if current_sort %}&sort={{ current_sort }}&dir={{ current_sort_dir }}{% endif %}"
          hx-target="#underwriter-table-container"
+         hx-swap="outerHTML"
          hx-indicator=".htmx-indicator">
         {{ i }}
       </a>
@@ -117,6 +127,7 @@
          class="px-3 py-2 bg-white border border-gray-300 rounded-r-md text-sm font-medium text-gray-700 hover:bg-gray-50"
          hx-get="{% url 'settings:underwriter' %}?page={{ page_obj.next_page_number }}{% if search_query %}&q={{ search_query }}{% endif %}{% if current_sort %}&sort={{ current_sort }}&dir={{ current_sort_dir }}{% endif %}"
          hx-target="#underwriter-table-container"
+         hx-swap="outerHTML"
          hx-indicator=".htmx-indicator">
         Next
       </a>
