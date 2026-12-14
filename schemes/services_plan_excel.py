@@ -589,6 +589,7 @@ def import_executive_master_workbook(
     target_branch=None,
     target_scheme=None,
     catalog_scope='branch',
+    direct_to_scheme=False,
     underwriter_override='',
     spread_type='none',
     spread_value=Decimal('0.00'),
@@ -597,18 +598,29 @@ def import_executive_master_workbook(
     request=None,
 ):
     """
-    Executive / Admin ONLY: Import a 1-tab or 2-tab Master Plan & Rules workbook
-    (or two separate Policy Fields + Plan Rules files) into the Central Plan Catalog.
+    Executive / Admin ONLY: Import a 1-tab or 2-tab Plan & Rules workbook
+    (or two separate Policy Fields + Plan Rules files) into the Central Plan Catalog
+    or directly into a specific Scheme / Funeral Parlour as live sellable plans.
     """
     if user is not None and not (user.is_superuser or user_has_role(user, 'Administrator')):
         raise PermissionDenied('Only Administrators / Executives may import Master Underwriter rate sheets.')
 
+    if catalog_scope == 'scheme':
+        direct_to_scheme = True
+        catalog_scope = 'branch'
     if catalog_scope not in ('branch', 'global'):
         catalog_scope = 'branch'
 
-    if target_scheme is not None:
+    if direct_to_scheme:
+        if target_scheme is None:
+            raise ValidationError('Please select a Target Scheme / Funeral Parlour.')
+        container_scheme = target_scheme
+        eff_branch = target_scheme.branch
+        eff_scope = 'branch'
+    elif target_scheme is not None:
         container_scheme = target_scheme
         eff_branch = None if catalog_scope == 'global' else target_scheme.branch
+        eff_scope = catalog_scope
     else:
         if target_branch is None:
             target_branch = Branch.objects.order_by('id').first()
@@ -616,6 +628,7 @@ def import_executive_master_workbook(
             raise ValidationError('Please create at least one Branch before importing master plans.')
         container_scheme = _get_or_create_branch_master_scheme(target_branch)
         eff_branch = None if catalog_scope == 'global' else target_branch
+        eff_scope = catalog_scope
 
     wb = openpyxl.load_workbook(master_file, data_only=True)
 
@@ -715,9 +728,9 @@ def import_executive_master_workbook(
                 'name': plan_name[:100],
                 'plan_type_group': plan_type_group[:120],
                 'template_code': code[:50],
-                'is_master_template': True,
-                'is_wholesale': True,
-                'catalog_scope': catalog_scope,
+                'is_master_template': not direct_to_scheme,
+                'is_wholesale': not direct_to_scheme,
+                'catalog_scope': eff_scope,
                 'master_branch': eff_branch,
                 'scheme': container_scheme,
                 'policy_type': policy_type,
@@ -763,12 +776,19 @@ def import_executive_master_workbook(
                     'total_extended_and_spouse_allowed': rule['total_extended_and_spouse_allowed'],
                 })
 
-            existing_qs = Plan.objects.filter(
-                template_code__iexact=code,
-                is_master_template=True,
-                catalog_scope=catalog_scope,
-                master_branch=eff_branch,
-            )
+            if direct_to_scheme:
+                existing_qs = Plan.objects.filter(
+                    scheme=container_scheme,
+                    template_code__iexact=code,
+                    is_master_template=False,
+                )
+            else:
+                existing_qs = Plan.objects.filter(
+                    template_code__iexact=code,
+                    is_master_template=True,
+                    catalog_scope=eff_scope,
+                    master_branch=eff_branch,
+                )
             if underwriter:
                 existing_qs = existing_qs.filter(underwriter__iexact=underwriter)
             existing = existing_qs.first()
@@ -795,8 +815,9 @@ def import_executive_master_workbook(
             user=user,
             request=request,
             changes={
-                'action': 'executive_master_plan_import',
-                'catalog_scope': catalog_scope,
+                'action': 'direct_scheme_plan_import' if direct_to_scheme else 'executive_master_plan_import',
+                'catalog_scope': eff_scope,
+                'scheme': container_scheme.name if direct_to_scheme else '',
                 'branch': eff_branch.name if eff_branch else 'Global',
                 'created': created_count,
                 'updated': updated_count,

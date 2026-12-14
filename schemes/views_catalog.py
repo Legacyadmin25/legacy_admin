@@ -20,7 +20,7 @@ from django.views.decorators.http import require_POST
 
 from branches.models import Branch
 from config.permissions import get_user_branches, get_user_schemes, is_read_only_user, user_has_role
-from schemes.models import Plan
+from schemes.models import Plan, Scheme
 from schemes.services_plan_catalog import (
     get_central_catalog_plans,
     pull_plan_from_code,
@@ -177,8 +177,17 @@ def import_executive_master_view(request):
         return redirect('schemes:plan_catalog')
 
     catalog_scope = (request.POST.get('catalog_scope') or 'branch').strip().lower()
+    direct_to_scheme = catalog_scope == 'scheme'
     branch_id = (request.POST.get('target_branch') or '').strip()
     target_branch = Branch.objects.filter(pk=branch_id).first() if branch_id.isdigit() else None
+    scheme_id = (request.POST.get('target_scheme') or '').strip()
+    target_scheme = None
+    if direct_to_scheme:
+        target_scheme = Scheme.objects.select_related('branch').filter(pk=scheme_id).first() if scheme_id.isdigit() else None
+        if target_scheme is None:
+            messages.error(request, 'Please select a Target Scheme / Funeral Parlour to import plans into.')
+            return redirect('schemes:plan_catalog')
+        target_branch = target_scheme.branch
     underwriter_override = (request.POST.get('underwriter_override') or '').strip()
     spread_type = (request.POST.get('spread_type') or 'none').strip().lower()
     update_existing = request.POST.get('update_existing') == 'on'
@@ -189,7 +198,9 @@ def import_executive_master_view(request):
             master_file,
             rules_file=rules_file,
             target_branch=target_branch,
-            catalog_scope=catalog_scope,
+            target_scheme=target_scheme,
+            catalog_scope='branch' if direct_to_scheme else catalog_scope,
+            direct_to_scheme=direct_to_scheme,
             underwriter_override=underwriter_override,
             spread_type=spread_type,
             spread_value=spread_value,
@@ -197,10 +208,17 @@ def import_executive_master_view(request):
             user=request.user,
             request=request,
         )
-        msg = (
-            f'Executive Master Import complete: {result["created"]} created, {result["updated"]} updated, '
-            f'{result["rules_matched"]} matched with Plan Rules.'
-        )
+        if direct_to_scheme:
+            msg = (
+                f'Imported into Scheme "{target_scheme.name}": {result["created"]} live plan(s) created, '
+                f'{result["updated"]} updated, {result["rules_matched"]} matched with Plan Rules. '
+                f'Plans are now live in Create Policy & Retail Pricing.'
+            )
+        else:
+            msg = (
+                f'Executive Master Import complete: {result["created"]} created, {result["updated"]} updated, '
+                f'{result["rules_matched"]} matched with Plan Rules.'
+            )
         messages.success(request, msg)
         for err in result['errors'][:8]:
             messages.warning(request, err)

@@ -696,3 +696,94 @@ class PlanCatalogAndParlourRetailPricingTests(TestCase):
         )
         self.assertRedirects(legacy_create, reverse('schemes:scheme_list'))
         self.assertContains(legacy_create, 'Second KZN Parlour')
+
+    def test_direct_to_scheme_2tab_import_creates_live_sellable_plans(self):
+        self.client.force_login(self.admin_user)
+
+        dl_resp = self.client.get(reverse('schemes:download_master_template'), {'mode': 'blank'})
+        self.assertEqual(dl_resp.status_code, 200)
+        tpl_bytes = dl_resp.content
+
+        # 1. Missing target_scheme with catalog_scope='scheme' creates 0 plans and warns clearly
+        missing_scheme_file = SimpleUploadedFile(
+            'direct_scheme_missing.xlsx',
+            tpl_bytes,
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+        missing_resp = self.client.post(
+            reverse('schemes:import_master_plans'),
+            {
+                'master_file': missing_scheme_file,
+                'catalog_scope': 'scheme',
+                'target_scheme': '',
+                'update_existing': 'on',
+            },
+            follow=True,
+        )
+        self.assertRedirects(missing_resp, reverse('schemes:plan_catalog'))
+        self.assertContains(missing_resp, 'Please select a Target Scheme')
+        self.assertEqual(Plan.objects.filter(scheme=self.parlour_scheme, is_master_template=False).count(), 0)
+
+        # 2. Importing with catalog_scope='scheme' & target_scheme imports live sellable plans directly
+        upload_1 = SimpleUploadedFile(
+            'direct_scheme_1.xlsx',
+            tpl_bytes,
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+        ok_resp = self.client.post(
+            reverse('schemes:import_master_plans'),
+            {
+                'master_file': upload_1,
+                'catalog_scope': 'scheme',
+                'target_scheme': self.parlour_scheme.pk,
+                'update_existing': 'on',
+            },
+            follow=True,
+        )
+        self.assertRedirects(ok_resp, reverse('schemes:plan_catalog'))
+        self.assertContains(ok_resp, f'Imported into Scheme &quot;{self.parlour_scheme.name}&quot;')
+
+        live_plans = Plan.objects.filter(scheme=self.parlour_scheme, is_master_template=False)
+        self.assertEqual(live_plans.count(), 2)
+        for lp in live_plans:
+            self.assertFalse(lp.is_master_template)
+            self.assertFalse(lp.is_wholesale)
+            self.assertTrue(lp.is_active)
+            self.assertEqual(lp.catalog_scope, 'branch')
+            self.assertEqual(lp.master_branch_id, self.branch.pk)
+
+        fam_plan = live_plans.get(template_code='UWFAM1864R10K')
+        self.assertEqual(fam_plan.spouses_allowed, 1)
+        self.assertEqual(fam_plan.children_allowed, 6)
+        self.assertEqual(fam_plan.extended_allowed, 0)
+        self.assertEqual(fam_plan.main_age_from, 18)
+        self.assertEqual(fam_plan.main_age_to, 64)
+
+        m6_plan = live_plans.get(template_code='UWM67584R10K')
+        self.assertEqual(m6_plan.spouses_allowed, 1)
+        self.assertEqual(m6_plan.children_allowed, 6)
+        self.assertEqual(m6_plan.extended_allowed, 6)
+        self.assertTrue(m6_plan.spouse_counts_as_extended)
+        self.assertEqual(m6_plan.total_extended_and_spouse_allowed, 6)
+        self.assertEqual(m6_plan.main_age_from, 75)
+        self.assertEqual(m6_plan.main_age_to, 99)
+
+        # 3. Re-importing same workbook with update_existing='on' updates in place (no duplicate plans)
+        upload_2 = SimpleUploadedFile(
+            'direct_scheme_2.xlsx',
+            tpl_bytes,
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+        reimp_resp = self.client.post(
+            reverse('schemes:import_master_plans'),
+            {
+                'master_file': upload_2,
+                'catalog_scope': 'scheme',
+                'target_scheme': self.parlour_scheme.pk,
+                'update_existing': 'on',
+            },
+            follow=True,
+        )
+        self.assertRedirects(reimp_resp, reverse('schemes:plan_catalog'))
+        self.assertContains(reimp_resp, '2 updated')
+        self.assertEqual(Plan.objects.filter(scheme=self.parlour_scheme, is_master_template=False).count(), 2)
