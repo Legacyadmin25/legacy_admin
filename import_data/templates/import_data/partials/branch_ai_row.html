@@ -21,7 +21,7 @@
     <select name="matched_plan" form="row-form-{{ row.pk }}" class="!py-1 !px-2 !text-xs !rounded min-w-[140px]">
       <option value="">{{ row.plan_name|default:'-- Unmatched --' }}</option>
       {% for p in branch_plans %}
-        <option value="{{ p.pk }}" {% if row.matched_plan_id == p.pk %}selected{% endif %}>{{ p.name }}</option>
+        <option value="{{ p.pk }}" {% if row.matched_plan_id == p.pk %}selected{% endif %}>{% if show_scheme_in_plan_label %}{{ p.scheme.name }} — {% endif %}{{ p.name }}</option>
       {% endfor %}
     </select>
   </td>

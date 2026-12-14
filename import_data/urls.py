@@ -20,6 +20,8 @@ from import_data.views.plan_import import PlanImportUploadView, PlanImportPrevie
 from import_data.views.ai_branch_import import (
     branch_ai_import_upload,
     branch_ai_import_preview,
+    branch_ai_import_autoclean,
+    branch_ai_import_bulk_map_plans,
     branch_ai_import_row_update,
     branch_ai_import_commit,
 )
@@ -70,6 +72,8 @@ urlpatterns = [
     path('branch/ai-import/', branch_ai_import_upload, name='branch_ai_import'),
     path('ai-branch-import/', branch_ai_import_upload),
     path('branch/ai-import/<int:batch_id>/', branch_ai_import_preview, name='branch_ai_import_preview'),
+    path('branch/ai-import/<int:batch_id>/autoclean/', branch_ai_import_autoclean, name='branch_ai_import_autoclean'),
+    path('branch/ai-import/<int:batch_id>/bulk-map-plans/', branch_ai_import_bulk_map_plans, name='branch_ai_import_bulk_map_plans'),
     path('branch/ai-import/row/<int:row_id>/update/', branch_ai_import_row_update, name='branch_ai_import_row_update'),
     path('branch/ai-import/<int:batch_id>/commit/', branch_ai_import_commit, name='branch_ai_import_commit'),
 

@@ -42,7 +42,7 @@ from config.permissions import (
 from import_data.models import BranchAIImportBatch, BranchAIImportRow, ImportLog
 from members.models import Dependent, Member, Policy
 from members.utils_public_enrollment import extract_dob_from_id, extract_gender_from_id
-from reports.services import normalize_relationship, validate_insured_life
+from reports.services import luhn_sa_id_valid, normalize_relationship, validate_insured_life
 from schemes.models import Plan, Scheme
 from schemes.services_plan_catalog import resolve_plan_by_code
 from settings_app.models import AISettings
@@ -76,6 +76,10 @@ def _is_utility_sheet(sheet_name):
     return any(k in low for k in UTILITY_SHEET_KEYWORDS)
 
 
+_EXCEL_PREFIX_RE = re.compile(r"^['‘’`\"=\ufeff\u200b]+")
+_ID_NOISE_RE = re.compile(r"[\s\-_'`‘’\"\u00a0\u200b\ufeff]+")
+
+
 def _clean_cell(val):
     if val is None:
         return ''
@@ -83,10 +87,145 @@ def _clean_cell(val):
         return val.date().isoformat()
     if isinstance(val, date):
         return val.isoformat()
-    s = str(val).strip()
+    s = str(val).replace('\ufeff', '').replace('\u200b', '').strip()
+    s = _EXCEL_PREFIX_RE.sub('', s).strip()
     if s.endswith('.0') and s[:-2].isdigit():
         s = s[:-2]
     return s
+
+
+def _clean_sa_id(value):
+    """Clean Excel apostrophes, spaces, dashes, scientific notation, and restore valid leading zeros."""
+    raw = _clean_cell(value)
+    if not raw:
+        return ''
+    cleaned = _ID_NOISE_RE.sub('', raw)
+    if re.fullmatch(r'\d+(?:\.\d+)?[eE]\+\d+', cleaned):
+        try:
+            cleaned = f'{Decimal(cleaned):.0f}'
+        except (InvalidOperation, ValueError):
+            pass
+    if len(cleaned) == 12 and cleaned.isdigit():
+        candidate = '0' + cleaned
+        if extract_dob_from_id(candidate) and luhn_sa_id_valid(candidate):
+            return candidate
+    return cleaned
+
+
+def _clean_phone(value):
+    """Clean Excel apostrophes/formatting from phone numbers and restore missing leading zero on 9-digit SA mobile numbers."""
+    raw = _clean_cell(value)
+    if not raw:
+        return ''
+    cleaned = re.sub(r"[\s\-_'`‘’\"()\u00a0\u200b\ufeff]+", '', raw)
+    if len(cleaned) == 9 and cleaned.isdigit() and cleaned[0] in ('6', '7', '8'):
+        return '0' + cleaned
+    return cleaned
+
+
+def _clean_policy_no(value):
+    """Strip Excel apostrophes and whitespace from policy numbers."""
+    raw = _clean_cell(value)
+    return raw.strip("'‘’`\" ").strip()
+
+
+def _normalize_plan_text(text):
+    """Normalize currency/thousands (R10 000 / 10k -> 10000) and punctuation for plan matching."""
+    low = str(text or '').lower().strip()
+    if not low:
+        return ''
+    low = re.sub(r'\br\s*(\d{1,3})\s+(\d{3})\b', r'\1\2', low)
+    low = re.sub(r'\b(\d{1,3})[, ](\d{3})\b', r'\1\2', low)
+    low = re.sub(r'\br\s*(\d+)\b', r'\1', low)
+    low = re.sub(r'\b(\d+(?:\.\d+)?)\s*k\b', lambda m: str(int(float(m.group(1)) * 1000)), low)
+    low = re.sub(r'[^a-z0-9]+', ' ', low)
+    return re.sub(r'\s+', ' ', low).strip()
+
+
+def _extract_plan_hints(text):
+    """Extract structured attributes (cover amount, family category, underwriter, age band) from plan text."""
+    raw = str(text or '').strip()
+    norm = _normalize_plan_text(raw)
+
+    age_band = None
+    age_match = re.search(r'\((\d{1,2})\s*(?:-|–|to)\s*(\d{1,2})\)', raw, flags=re.IGNORECASE)
+    if age_match:
+        age_band = (int(age_match.group(1)), int(age_match.group(2)))
+
+    cover = None
+    for tok in re.findall(r'\b\d{4,6}\b', norm):
+        val = int(tok)
+        if 1000 <= val <= 250000 and val % 500 == 0:
+            cover = Decimal(val)
+            break
+
+    family_type = ''
+    plus_match = re.search(r'member\s*\+\s*(\d+)', raw.lower()) or re.search(r'\bmember\s+(\d+)\b', norm)
+    if plus_match:
+        family_type = f'member_{plus_match.group(1)}'
+    elif 'single parent' in norm or 'children' in norm:
+        family_type = 'single_parent'
+    elif 'spouse' in norm:
+        family_type = 'spouse'
+    elif 'family' in norm:
+        family_type = 'family'
+    elif 'single' in norm:
+        family_type = 'single'
+
+    underwriter = ''
+    for key, label in (
+        ('clientele', 'clientele'),
+        ('cnt', 'clientele'),
+        ('rma', 'rma'),
+        ('rand mutual', 'rma'),
+        ('hollard', 'hollard'),
+        ('guardrisk', 'guardrisk'),
+        ('sanlam', 'sanlam'),
+    ):
+        if key in norm:
+            underwriter = label
+            break
+
+    return {
+        'norm': norm,
+        'cover': cover,
+        'age_band': age_band,
+        'family_type': family_type,
+        'underwriter': underwriter,
+    }
+
+
+def _get_live_branch_plans(branch, default_scheme=None):
+    """
+    Return ordered live plans for a branch (prioritizing `default_scheme` and excluding master
+    templates whenever live sellable plans exist), plus lowercase name and uppercase code dicts.
+    """
+    live_qs = Plan.objects.filter(
+        scheme__branch=branch,
+        is_active=True,
+        is_master_template=False,
+    ).select_related('scheme').order_by('scheme__name', 'name')
+    branch_plans = list(live_qs)
+    if not branch_plans:
+        branch_plans = list(
+            Plan.objects.filter(scheme__branch=branch, is_active=True)
+            .select_related('scheme')
+            .order_by('scheme__name', 'name')
+        )
+
+    if default_scheme is not None:
+        preferred = [p for p in branch_plans if p.scheme_id == default_scheme.pk]
+        others = [p for p in branch_plans if p.scheme_id != default_scheme.pk]
+        branch_plans = preferred + others
+
+    plans_by_lower = {}
+    plans_by_code = {}
+    for p in branch_plans:
+        plans_by_lower.setdefault(p.name.strip().lower(), p)
+        if p.template_code:
+            plans_by_code.setdefault(p.template_code.strip().upper(), p)
+
+    return branch_plans, plans_by_lower, plans_by_code
 
 
 def _parse_date_str(value):
@@ -135,13 +274,24 @@ def _normalize_policy_status(value):
     return 'active'
 
 
-def _fuzzy_match_plan(plan_name, plans_by_lower, plan_keys, plan_code='', plans_by_code=None, branch=None):
+def _fuzzy_match_plan(
+    plan_name,
+    plans_by_lower,
+    plan_keys,
+    plan_code='',
+    plans_by_code=None,
+    branch=None,
+    member_age=None,
+    cover_amount=None,
+    candidate_plans=None,
+):
     """
     Match a policy row against existing Plans:
       1. Exact Plan Code (`template_code`) in the branch or central catalog
       2. Exact Plan Code entered directly into the `plan_name` cell
-      3. Exact Plan Name (case-insensitive)
-      4. Fuzzy Plan Name (rapidfuzz / difflib)
+      3. Exact Plan Name (case-insensitive) or normalized plan text match
+      4. Structured score match (Cover + Plan Family + Underwriter + Member Age)
+      5. Fuzzy normalized Plan Name (rapidfuzz / difflib)
     """
     code_lookup = plans_by_code or {}
     clean_code = (plan_code or '').strip().upper()
@@ -153,30 +303,113 @@ def _fuzzy_match_plan(plan_name, plans_by_lower, plan_keys, plan_code='', plans_
             return central
 
     raw = (plan_name or '').strip()
-    if not raw:
+    if not raw and cover_amount is None:
         return None
-    raw_upper = raw.upper()
-    if raw_upper in code_lookup:
-        return code_lookup[raw_upper]
+    if raw:
+        raw_upper = raw.upper()
+        if raw_upper in code_lookup:
+            return code_lookup[raw_upper]
 
-    raw_lower = raw.lower()
-    if raw_lower in plans_by_lower:
-        return plans_by_lower[raw_lower]
+        raw_lower = raw.lower()
+        if raw_lower in plans_by_lower:
+            return plans_by_lower[raw_lower]
 
-    # Try rapidfuzz if installed, otherwise stdlib difflib
+    plans_pool = list(candidate_plans) if candidate_plans is not None else list(plans_by_lower.values())
+    norm_map = {}
+    for p in plans_pool:
+        nkey = _normalize_plan_text(p.name)
+        if nkey:
+            norm_map.setdefault(nkey, p)
+
+    raw_hints = _extract_plan_hints(raw)
+    if raw_hints['norm'] and raw_hints['norm'] in norm_map:
+        return norm_map[raw_hints['norm']]
+
+    eff_cover = cover_amount if cover_amount is not None else raw_hints['cover']
+    if plans_pool and (eff_cover is not None or raw_hints['family_type'] or raw_hints['underwriter']):
+        best_plan = None
+        best_score = 0
+        for p in plans_pool:
+            p_hints = _extract_plan_hints(f"{p.plan_type_group} {p.name} {p.underwriter}")
+            score = 0
+            p_cov = Decimal(p.main_cover or 0).quantize(Decimal('1'))
+            if eff_cover is not None and p_cov > 0:
+                if Decimal(eff_cover).quantize(Decimal('1')) == p_cov:
+                    score += 40
+                else:
+                    continue  # Wrong cover amount should never match structured cover hint
+            if raw_hints['family_type'] and p_hints['family_type']:
+                if raw_hints['family_type'] == p_hints['family_type']:
+                    score += 35
+                else:
+                    score -= 20
+            if raw_hints['underwriter'] and p_hints['underwriter']:
+                if raw_hints['underwriter'] == p_hints['underwriter']:
+                    score += 20
+                else:
+                    score -= 15
+            if member_age is not None and p.main_age_from <= member_age <= p.main_age_to:
+                score += 20
+            elif raw_hints['age_band'] and p_hints['age_band'] == raw_hints['age_band']:
+                score += 20
+            if score > best_score:
+                best_score = score
+                best_plan = p
+        if best_plan and best_score >= 65:
+            return best_plan
+
+    if not raw_hints['norm']:
+        return None
+
+    # Normalized fuzzy fallback (rapidfuzz or difflib)
+    norm_keys = list(norm_map.keys())
     try:
-        from rapidfuzz import process as rf_process
-        match = rf_process.extractOne(raw_lower, plan_keys, score_cutoff=78)
-        if match:
-            return plans_by_lower[match[0]]
+        from rapidfuzz import fuzz as rf_fuzz, process as rf_process
+        results = rf_process.extract(raw_hints['norm'], norm_keys, scorer=rf_fuzz.token_sort_ratio, limit=5)
+        viable = [(k, sc) for k, sc, _ in results if sc >= 76]
+        if viable:
+            if member_age is not None:
+                for k, sc in viable:
+                    cand = norm_map[k]
+                    if cand.main_age_from <= member_age <= cand.main_age_to:
+                        return cand
+            return norm_map[viable[0][0]]
     except ImportError:
-        matches = get_close_matches(raw_lower, plan_keys, n=1, cutoff=0.72)
+        matches = get_close_matches(raw_hints['norm'], norm_keys, n=3, cutoff=0.72)
         if matches:
-            return plans_by_lower[matches[0]]
+            if member_age is not None:
+                for k in matches:
+                    cand = norm_map[k]
+                    if cand.main_age_from <= member_age <= cand.main_age_to:
+                        return cand
+            return norm_map[matches[0]]
     return None
 
 
-def _read_excel_sheets(uploaded_file, max_rows_per_sheet=500):
+def _inherit_main_member_plans(rows):
+    """Attach the main member's matched plan to dependent rows sharing the same policy when unmatched."""
+    policy_plan_map = {}
+    for r in rows:
+        if (r.relationship_type or '').lower().startswith('main') and r.matched_plan_id and r.policy_number:
+            pol_key = r.policy_number.strip().upper()
+            scheme_key = (r.scheme_name or '').strip().lower()
+            policy_plan_map.setdefault((scheme_key, pol_key), r.matched_plan)
+            policy_plan_map.setdefault(('', pol_key), r.matched_plan)
+
+    inherited = 0
+    for r in rows:
+        if not (r.relationship_type or '').lower().startswith('main') and not r.matched_plan_id and r.policy_number:
+            pol_key = r.policy_number.strip().upper()
+            scheme_key = (r.scheme_name or '').strip().lower()
+            parent_plan = policy_plan_map.get((scheme_key, pol_key)) or policy_plan_map.get(('', pol_key))
+            if parent_plan:
+                r.matched_plan = parent_plan
+                r.plan_name = parent_plan.name
+                inherited += 1
+    return inherited
+
+
+def _read_excel_sheets(uploaded_file, max_rows_per_sheet=2500):
     """Read member-schedule tabs from an uploaded .xlsx workbook."""
     wb = load_workbook(uploaded_file, data_only=True, read_only=True)
     sheets_data = []
@@ -222,48 +455,68 @@ def _read_excel_sheets(uploaded_file, max_rows_per_sheet=500):
     return sheets_data
 
 
-def _read_csv_file(uploaded_file, max_rows=1000):
+def _read_csv_file(uploaded_file, max_rows=5000):
     text = uploaded_file.read().decode('utf-8-sig', errors='replace')
     reader = csv.DictReader(io.StringIO(text))
-    headers = [h.strip() for h in (reader.fieldnames or []) if h and h.strip()]
+    headers = [_clean_cell(h) for h in (reader.fieldnames or []) if _clean_cell(h)]
     records = []
     for idx, row in enumerate(reader, start=2):
         if len(records) >= max_rows:
             break
-        if not any((v or '').strip() for v in row.values()):
+        if not any(_clean_cell(v) for v in row.values()):
             continue
-        cleaned = {k.strip(): (v or '').strip() for k, v in row.items() if k}
+        cleaned = {_clean_cell(k): _clean_cell(v) for k, v in row.items() if k and _clean_cell(k)}
         cleaned['__row_number__'] = idx
         records.append(cleaned)
     return [{'sheet_name': uploaded_file.name or 'CSV', 'headers': headers, 'records': records}] if records else []
 
 
-def _stage_normalized_row(batch, sheet_name, row_number, mapped_vals, plans_by_lower, plan_keys, default_scheme_name='', plans_by_code=None):
+def _stage_normalized_row(
+    batch,
+    sheet_name,
+    row_number,
+    mapped_vals,
+    plans_by_lower,
+    plan_keys,
+    default_scheme_name='',
+    plans_by_code=None,
+    candidate_plans=None,
+):
     """Validate and create a BranchAIImportRow instance (unsaved, for bulk_create)."""
     rel = normalize_relationship(mapped_vals.get('relationship_type', 'Main member'))
-    first_name = (mapped_vals.get('first_name') or '').strip()
-    last_name = (mapped_vals.get('last_name') or '').strip()
+    first_name = _clean_cell(mapped_vals.get('first_name'))
+    last_name = _clean_cell(mapped_vals.get('last_name'))
     # Handle single combined "Full Name" when surname column is absent
     if first_name and not last_name and ' ' in first_name:
         parts = first_name.split()
         first_name, last_name = ' '.join(parts[:-1]), parts[-1]
 
-    id_number = (mapped_vals.get('id_number') or '').strip()
-    passport_number = (mapped_vals.get('passport_number') or '').strip()
-    dob_str = (mapped_vals.get('date_of_birth') or '').strip()
+    id_number = _clean_sa_id(mapped_vals.get('id_number'))
+    passport_number = _clean_cell(mapped_vals.get('passport_number'))
+    dob_str = _clean_cell(mapped_vals.get('date_of_birth'))
     dob_obj = _parse_date_str(dob_str)
     if not dob_obj and id_number and len(id_number) == 13 and id_number.isdigit():
         dob_obj = extract_dob_from_id(id_number)
         if dob_obj:
             dob_str = dob_obj.isoformat()
 
-    gender = (mapped_vals.get('gender') or '').strip()
+    gender = _clean_cell(mapped_vals.get('gender'))
     if not gender and id_number and len(id_number) == 13 and id_number.isdigit():
         g_code = extract_gender_from_id(id_number)
         gender = 'Male' if g_code == 'M' else ('Female' if g_code == 'F' else '')
 
-    plan_code = (mapped_vals.get('plan_code') or '').strip().upper()
-    plan_name = (mapped_vals.get('plan_name') or '').strip()
+    member_age = None
+    if dob_obj:
+        today = timezone.now().date()
+        member_age = today.year - dob_obj.year - ((today.month, today.day) < (dob_obj.month, dob_obj.day))
+
+    uw_cover = _parse_decimal_opt(mapped_vals.get('underwriter_cover'))
+    uw_prem = _parse_decimal_opt(mapped_vals.get('underwriter_premium'))
+    retail_prem = _parse_decimal_opt(mapped_vals.get('retail_premium'))
+
+    plan_code = _clean_cell(mapped_vals.get('plan_code')).upper()
+    raw_plan_name = _clean_cell(mapped_vals.get('plan_name'))
+    plan_name = raw_plan_name
     matched_plan = _fuzzy_match_plan(
         plan_name,
         plans_by_lower,
@@ -271,13 +524,13 @@ def _stage_normalized_row(batch, sheet_name, row_number, mapped_vals, plans_by_l
         plan_code=plan_code,
         plans_by_code=plans_by_code,
         branch=batch.branch,
+        member_age=member_age,
+        cover_amount=uw_cover,
+        candidate_plans=candidate_plans,
     )
     if matched_plan and not plan_name:
         plan_name = matched_plan.name
 
-    uw_cover = _parse_decimal_opt(mapped_vals.get('underwriter_cover'))
-    uw_prem = _parse_decimal_opt(mapped_vals.get('underwriter_premium'))
-    retail_prem = _parse_decimal_opt(mapped_vals.get('retail_premium'))
     if matched_plan:
         if uw_cover is None:
             uw_cover = matched_plan.main_uw_cover
@@ -296,11 +549,14 @@ def _stage_normalized_row(batch, sheet_name, row_number, mapped_vals, plans_by_l
         plan_name=plan_name or (matched_plan.name if matched_plan else ''),
     )
 
-    scheme_name = (mapped_vals.get('scheme_name') or '').strip() or default_scheme_name
-    policy_no = (mapped_vals.get('policy_number') or '').strip()
+    scheme_name = _clean_cell(mapped_vals.get('scheme_name')) or default_scheme_name
+    policy_no = _clean_policy_no(mapped_vals.get('policy_number'))
     if not policy_no:
         val_status = 'ERROR'
         val_notes = (val_notes + '; ' if val_notes != 'OK' else '') + 'Missing Policy Number'
+
+    raw_payload = {k: v for k, v in mapped_vals.items() if k != '__row_number__'}
+    raw_payload['__raw_plan_name__'] = raw_plan_name
 
     return BranchAIImportRow(
         batch=batch,
@@ -308,9 +564,9 @@ def _stage_normalized_row(batch, sheet_name, row_number, mapped_vals, plans_by_l
         row_number=row_number,
         include_in_import=(val_status != 'ERROR'),
         scheme_name=scheme_name[:200],
-        member_branch=(mapped_vals.get('member_branch') or '')[:120],
+        member_branch=_clean_cell(mapped_vals.get('member_branch'))[:120],
         policy_number=policy_no[:80],
-        underwriter_policy_number=(mapped_vals.get('underwriter_policy_number') or '').strip()[:100],
+        underwriter_policy_number=_clean_policy_no(mapped_vals.get('underwriter_policy_number'))[:100],
         relationship_type=rel[:50],
         first_name=first_name[:255],
         last_name=last_name[:255],
@@ -318,15 +574,15 @@ def _stage_normalized_row(batch, sheet_name, row_number, mapped_vals, plans_by_l
         passport_number=passport_number[:50],
         date_of_birth=dob_str[:30],
         gender=gender[:20],
-        phone_number=(mapped_vals.get('phone_number') or '')[:30],
-        email=(mapped_vals.get('email') or '')[:255],
-        address=(mapped_vals.get('address') or '')[:255],
-        city=(mapped_vals.get('city') or '')[:100],
-        province=(mapped_vals.get('province') or '')[:100],
-        postal_code=(mapped_vals.get('postal_code') or '')[:20],
-        inception_date=(mapped_vals.get('inception_date') or '')[:30],
-        start_date=(mapped_vals.get('start_date') or '')[:30],
-        cover_date=(mapped_vals.get('cover_date') or '')[:30],
+        phone_number=_clean_phone(mapped_vals.get('phone_number'))[:30],
+        email=_clean_cell(mapped_vals.get('email'))[:255],
+        address=_clean_cell(mapped_vals.get('address'))[:255],
+        city=_clean_cell(mapped_vals.get('city'))[:100],
+        province=_clean_cell(mapped_vals.get('province'))[:100],
+        postal_code=_clean_cell(mapped_vals.get('postal_code'))[:20],
+        inception_date=_clean_cell(mapped_vals.get('inception_date'))[:30],
+        start_date=_clean_cell(mapped_vals.get('start_date'))[:30],
+        cover_date=_clean_cell(mapped_vals.get('cover_date'))[:30],
         policy_status=_normalize_policy_status(mapped_vals.get('policy_status')),
         plan_name=plan_name[:200],
         matched_plan=matched_plan,
@@ -335,7 +591,7 @@ def _stage_normalized_row(batch, sheet_name, row_number, mapped_vals, plans_by_l
         retail_premium=retail_prem,
         validation_status=val_status,
         validation_notes=val_notes,
-        raw_payload={k: v for k, v in mapped_vals.items() if k != '__row_number__'},
+        raw_payload=raw_payload,
     )
 
 
@@ -372,9 +628,7 @@ def branch_ai_import_upload(request):
             return redirect('import_data:branch_ai_import')
 
         default_scheme = schemes.filter(pk=default_scheme_id, branch=branch).first() if default_scheme_id else None
-        branch_plans = list(Plan.objects.filter(scheme__branch=branch, is_active=True).select_related('scheme'))
-        plans_by_lower = {p.name.strip().lower(): p for p in branch_plans}
-        plans_by_code = {p.template_code.strip().upper(): p for p in branch_plans if p.template_code}
+        branch_plans, plans_by_lower, plans_by_code = _get_live_branch_plans(branch, default_scheme=default_scheme)
         plan_keys = list(plans_by_lower.keys())
         plan_names = [f'{p.template_code} - {p.name}' if p.template_code else p.name for p in branch_plans]
 
@@ -418,9 +672,11 @@ def branch_ai_import_upload(request):
                             plans_by_lower, plan_keys,
                             default_scheme_name=extracted.detected_scheme_name or (default_scheme.name if default_scheme else ''),
                             plans_by_code=plans_by_code,
+                            candidate_plans=branch_plans,
                         )
                         for idx, r in enumerate(extracted.rows, start=1)
                     ]
+                    _inherit_main_member_plans(staged)
                     BranchAIImportRow.objects.bulk_create(staged)
                     _recompute_batch_counts(batch)
                     messages.success(request, f'Extracted {len(staged)} row(s) from PDF using {provider_used} ({model_used}).')
@@ -484,9 +740,11 @@ def branch_ai_import_upload(request):
                                 plans_by_lower, plan_keys,
                                 default_scheme_name=guessed_scheme,
                                 plans_by_code=plans_by_code,
+                                candidate_plans=branch_plans,
                             )
                         )
 
+                _inherit_main_member_plans(staged_rows)
                 BranchAIImportRow.objects.bulk_create(staged_rows, batch_size=500)
                 _recompute_batch_counts(batch)
                 messages.success(
@@ -501,11 +759,11 @@ def branch_ai_import_upload(request):
                 delimiter = '\t' if ('\t' in lines[0]) else (',' if ',' in lines[0] else None)
                 if delimiter and len(lines) >= 2:
                     reader = csv.DictReader(io.StringIO(pasted_text), delimiter=delimiter)
-                    headers = [h.strip() for h in (reader.fieldnames or []) if h and h.strip()]
+                    headers = [_clean_cell(h) for h in (reader.fieldnames or []) if _clean_cell(h)]
                     records = [
-                        {**{k.strip(): (v or '').strip() for k, v in r.items() if k}, '__row_number__': idx}
+                        {**{_clean_cell(k): _clean_cell(v) for k, v in r.items() if k and _clean_cell(k)}, '__row_number__': idx}
                         for idx, r in enumerate(reader, start=2)
-                        if any((v or '').strip() for v in r.values())
+                        if any(_clean_cell(v) for v in r.values())
                     ]
                     mapping_obj, provider_used, model_used = ai_map_branch_columns(
                         headers=headers,
@@ -535,6 +793,7 @@ def branch_ai_import_upload(request):
                             plans_by_lower, plan_keys,
                             default_scheme_name=default_scheme.name if default_scheme else mapping_obj.detected_scheme_name,
                             plans_by_code=plans_by_code,
+                            candidate_plans=branch_plans,
                         )
                         for rec in records
                     ]
@@ -567,10 +826,12 @@ def branch_ai_import_upload(request):
                             plans_by_lower, plan_keys,
                             default_scheme_name=extracted.detected_scheme_name or (default_scheme.name if default_scheme else ''),
                             plans_by_code=plans_by_code,
+                            candidate_plans=branch_plans,
                         )
                         for idx, r in enumerate(extracted.rows, start=1)
                     ]
 
+                _inherit_main_member_plans(staged_rows)
                 BranchAIImportRow.objects.bulk_create(staged_rows, batch_size=500)
                 _recompute_batch_counts(batch)
                 messages.success(request, f'Staged {len(staged_rows)} row(s) for review.')
@@ -603,14 +864,237 @@ def branch_ai_import_preview(request, batch_id):
     if status_filter in ('OK', 'WARNING', 'ERROR'):
         rows_qs = rows_qs.filter(validation_status=status_filter)
 
-    branch_plans = Plan.objects.filter(scheme__branch=batch.branch, is_active=True).select_related('scheme').order_by('scheme__name', 'name')
+    branch_plans, _, _ = _get_live_branch_plans(batch.branch, default_scheme=batch.default_scheme)
+
+    unmatched_counts = {}
+    for pname in batch.rows.filter(matched_plan__isnull=True).values_list('plan_name', flat=True):
+        label = (pname or '').strip()
+        unmatched_counts[label] = unmatched_counts.get(label, 0) + 1
+    unmatched_plan_groups = [
+        {
+            'raw_label': label,
+            'key': label or '__BLANK__',
+            'display_label': label or '(No Plan Name)',
+            'count': cnt,
+        }
+        for label, cnt in sorted(unmatched_counts.items(), key=lambda kv: (-kv[1], kv[0].lower()))
+    ]
+    unmatched_rows_count = sum(unmatched_counts.values())
+
+    dirty_id_count = 0
+    for raw_id in batch.rows.values_list('id_number', flat=True):
+        s = (raw_id or '').strip()
+        if not s:
+            continue
+        if _clean_sa_id(s) != s:
+            dirty_id_count += 1
+
+    scheme_count = len({p.scheme_id for p in branch_plans})
     return render(request, 'import_data/branch_ai_import_preview.html', {
         'batch': batch,
         'rows': rows_qs[:300],
         'total_filtered': rows_qs.count(),
         'status_filter': status_filter,
         'branch_plans': branch_plans,
+        'show_scheme_in_plan_label': scheme_count > 1,
+        'unmatched_plan_groups': unmatched_plan_groups,
+        'unmatched_rows_count': unmatched_rows_count,
+        'dirty_id_count': dirty_id_count,
     })
+
+
+def _revalidate_staged_row(row):
+    """Extract missing DOB/gender, run Col-Y validation, and fill missing pricing from matched_plan."""
+    dob_obj = _parse_date_str(row.date_of_birth)
+    if not dob_obj and row.id_number and len(row.id_number) == 13 and row.id_number.isdigit():
+        dob_obj = extract_dob_from_id(row.id_number)
+        if dob_obj:
+            row.date_of_birth = dob_obj.isoformat()
+
+    if not (row.gender or '').strip() and row.id_number and len(row.id_number) == 13 and row.id_number.isdigit():
+        g_code = extract_gender_from_id(row.id_number)
+        if g_code in ('M', 'F'):
+            row.gender = 'Male' if g_code == 'M' else 'Female'
+
+    if row.matched_plan:
+        if row.underwriter_cover is None:
+            row.underwriter_cover = row.matched_plan.main_uw_cover
+        if row.underwriter_premium is None:
+            row.underwriter_premium = row.matched_plan.main_uw_premium
+        if row.retail_premium is None:
+            row.retail_premium = row.matched_plan.premium or row.matched_plan.main_premium
+
+    val_status, val_notes = validate_insured_life(
+        relationship=row.relationship_type,
+        first_name=row.first_name,
+        last_name=row.last_name,
+        id_number=row.id_number,
+        passport_number=row.passport_number,
+        dob=dob_obj,
+        plan_name=row.plan_name or (row.matched_plan.name if row.matched_plan else ''),
+    )
+    if not row.policy_number:
+        val_status = 'ERROR'
+        val_notes = (val_notes + '; ' if val_notes != 'OK' else '') + 'Missing Policy Number'
+
+    row.validation_status = val_status
+    row.validation_notes = val_notes
+    row.include_in_import = (val_status != 'ERROR')
+
+
+@login_required
+@require_POST
+def branch_ai_import_autoclean(request, batch_id):
+    """Auto-clean IDs/phones/policy numbers, re-match plans, inherit main-member plans, and re-validate."""
+    if not can_use_ai_branch_import(request.user):
+        raise PermissionDenied('Permission denied.')
+
+    branches = get_user_branches(request.user)
+    batch = get_object_or_404(
+        BranchAIImportBatch.objects.select_related('branch', 'default_scheme'),
+        pk=batch_id,
+        branch__in=branches,
+    )
+    if batch.status == 'COMMITTED':
+        messages.info(request, f'Batch #{batch.pk} has already been committed.')
+        return redirect('import_data:branch_ai_import_preview', batch_id=batch.pk)
+
+    branch_plans, plans_by_lower, plans_by_code = _get_live_branch_plans(
+        batch.branch, default_scheme=batch.default_scheme
+    )
+    plan_keys = list(plans_by_lower.keys())
+
+    rows = list(batch.rows.select_related('matched_plan').all())
+    cleaned_ids = 0
+    matched_plans = 0
+
+    for row in rows:
+        new_id = _clean_sa_id(row.id_number)
+        if new_id != (row.id_number or ''):
+            row.id_number = new_id[:30]
+            cleaned_ids += 1
+        row.phone_number = _clean_phone(row.phone_number)[:30]
+        row.policy_number = _clean_policy_no(row.policy_number)[:80]
+        row.underwriter_policy_number = _clean_policy_no(row.underwriter_policy_number)[:100]
+
+        if not row.matched_plan_id:
+            dob_obj = _parse_date_str(row.date_of_birth)
+            if not dob_obj and row.id_number and len(row.id_number) == 13 and row.id_number.isdigit():
+                dob_obj = extract_dob_from_id(row.id_number)
+            member_age = None
+            if dob_obj:
+                today = timezone.now().date()
+                member_age = today.year - dob_obj.year - ((today.month, today.day) < (dob_obj.month, dob_obj.day))
+            raw_code = ''
+            if isinstance(row.raw_payload, dict):
+                raw_code = _clean_cell(row.raw_payload.get('plan_code', ''))
+            found_plan = _fuzzy_match_plan(
+                row.plan_name,
+                plans_by_lower,
+                plan_keys,
+                plan_code=raw_code,
+                plans_by_code=plans_by_code,
+                branch=batch.branch,
+                member_age=member_age,
+                cover_amount=row.underwriter_cover,
+                candidate_plans=branch_plans,
+            )
+            if found_plan:
+                row.matched_plan = found_plan
+                if not row.plan_name:
+                    row.plan_name = found_plan.name[:200]
+                matched_plans += 1
+
+    inherited_count = _inherit_main_member_plans(rows)
+    matched_plans += inherited_count
+
+    with transaction.atomic():
+        for row in rows:
+            _revalidate_staged_row(row)
+        BranchAIImportRow.objects.bulk_update(
+            rows,
+            [
+                'id_number', 'phone_number', 'policy_number', 'underwriter_policy_number',
+                'date_of_birth', 'gender', 'matched_plan', 'plan_name',
+                'underwriter_cover', 'underwriter_premium', 'retail_premium',
+                'validation_status', 'validation_notes', 'include_in_import',
+            ],
+            batch_size=500,
+        )
+        _recompute_batch_counts(batch)
+
+    messages.success(
+        request,
+        f'Auto-cleaned {cleaned_ids} ID number(s), matched {matched_plans} plan(s), and re-validated {len(rows)} row(s).',
+    )
+    return redirect('import_data:branch_ai_import_preview', batch_id=batch.pk)
+
+
+@login_required
+@require_POST
+def branch_ai_import_bulk_map_plans(request, batch_id):
+    """Map an entire group of unmatched legacy plan names (or all unmatched rows) to a live Plan in one click."""
+    if not can_use_ai_branch_import(request.user):
+        raise PermissionDenied('Permission denied.')
+
+    branches = get_user_branches(request.user)
+    batch = get_object_or_404(
+        BranchAIImportBatch.objects.select_related('branch', 'default_scheme'),
+        pk=batch_id,
+        branch__in=branches,
+    )
+    if batch.status == 'COMMITTED':
+        messages.info(request, f'Batch #{batch.pk} has already been committed.')
+        return redirect('import_data:branch_ai_import_preview', batch_id=batch.pk)
+
+    branch_plans, _, _ = _get_live_branch_plans(batch.branch, default_scheme=batch.default_scheme)
+    plan_by_id = {p.pk: p for p in branch_plans}
+
+    group_assignments = {}
+    for key in request.POST:
+        if key.startswith('raw_plan_key_'):
+            suffix = key[len('raw_plan_key_'):]
+            raw_key = request.POST.get(key, '')
+            target_id = (request.POST.get(f'target_plan_{suffix}') or '').strip()
+            if target_id.isdigit() and int(target_id) in plan_by_id:
+                group_assignments[raw_key] = plan_by_id[int(target_id)]
+
+    apply_all_id = (request.POST.get('apply_all_unmatched_plan') or '').strip()
+    apply_all_plan = plan_by_id.get(int(apply_all_id)) if apply_all_id.isdigit() else None
+
+    if not group_assignments and not apply_all_plan:
+        messages.warning(request, 'Please choose at least one Target Plan before applying bulk mapping.')
+        return redirect('import_data:branch_ai_import_preview', batch_id=batch.pk)
+
+    unmatched_rows = list(batch.rows.filter(matched_plan__isnull=True))
+    updated_rows = []
+    for row in unmatched_rows:
+        row_key = (row.plan_name or '').strip() or '__BLANK__'
+        chosen_plan = group_assignments.get(row_key) or apply_all_plan
+        if not chosen_plan:
+            continue
+        row.matched_plan = chosen_plan
+        row.plan_name = chosen_plan.name[:200]
+        _revalidate_staged_row(row)
+        updated_rows.append(row)
+
+    if updated_rows:
+        with transaction.atomic():
+            BranchAIImportRow.objects.bulk_update(
+                updated_rows,
+                [
+                    'matched_plan', 'plan_name', 'date_of_birth', 'gender',
+                    'underwriter_cover', 'underwriter_premium', 'retail_premium',
+                    'validation_status', 'validation_notes', 'include_in_import',
+                ],
+                batch_size=500,
+            )
+            _recompute_batch_counts(batch)
+        messages.success(request, f'Bulk-mapped {len(updated_rows)} row(s) to selected plan(s).')
+    else:
+        messages.info(request, 'No unmatched rows matched your selected plan assignments.')
+
+    return redirect('import_data:branch_ai_import_preview', batch_id=batch.pk)
 
 
 @login_required
@@ -621,49 +1105,34 @@ def branch_ai_import_row_update(request, row_id):
         raise PermissionDenied('Permission denied.')
 
     branches = get_user_branches(request.user)
-    row = get_object_or_404(BranchAIImportRow.objects.select_related('batch__branch'), pk=row_id, batch__branch__in=branches)
+    row = get_object_or_404(
+        BranchAIImportRow.objects.select_related('batch__branch', 'batch__default_scheme'),
+        pk=row_id,
+        batch__branch__in=branches,
+    )
 
     row.include_in_import = request.POST.get('include_in_import') == 'on'
-    row.policy_number = (request.POST.get('policy_number') or row.policy_number).strip()
-    row.first_name = (request.POST.get('first_name') or row.first_name).strip()
-    row.last_name = (request.POST.get('last_name') or row.last_name).strip()
-    row.id_number = (request.POST.get('id_number') or '').strip()
-    row.plan_name = (request.POST.get('plan_name') or row.plan_name).strip()
+    row.policy_number = _clean_policy_no(request.POST.get('policy_number') or row.policy_number)[:80]
+    row.first_name = _clean_cell(request.POST.get('first_name') or row.first_name)[:255]
+    row.last_name = _clean_cell(request.POST.get('last_name') or row.last_name)[:255]
+    row.id_number = _clean_sa_id(request.POST.get('id_number') or '')[:30]
+    row.plan_name = _clean_cell(request.POST.get('plan_name') or row.plan_name)[:200]
     plan_id = request.POST.get('matched_plan')
     if plan_id:
         row.matched_plan = Plan.objects.filter(pk=plan_id, scheme__branch=row.batch.branch).first()
         if row.matched_plan:
-            row.plan_name = row.matched_plan.name
+            row.plan_name = row.matched_plan.name[:200]
 
-    dob_obj = _parse_date_str(row.date_of_birth)
-    if not dob_obj and row.id_number and len(row.id_number) == 13 and row.id_number.isdigit():
-        dob_obj = extract_dob_from_id(row.id_number)
-        if dob_obj:
-            row.date_of_birth = dob_obj.isoformat()
-
-    val_status, val_notes = validate_insured_life(
-        relationship=row.relationship_type,
-        first_name=row.first_name,
-        last_name=row.last_name,
-        id_number=row.id_number,
-        passport_number=row.passport_number,
-        dob=dob_obj,
-        plan_name=row.plan_name,
-    )
-    if not row.policy_number:
-        val_status = 'ERROR'
-        val_notes = (val_notes + '; ' if val_notes != 'OK' else '') + 'Missing Policy Number'
-
-    row.validation_status = val_status
-    row.validation_notes = val_notes
+    _revalidate_staged_row(row)
     row.save()
     _recompute_batch_counts(row.batch)
 
     if request.headers.get('HX-Request') == 'true':
-        branch_plans = Plan.objects.filter(scheme__branch=row.batch.branch, is_active=True).order_by('name')
+        branch_plans, _, _ = _get_live_branch_plans(row.batch.branch, default_scheme=row.batch.default_scheme)
         return render(request, 'import_data/partials/branch_ai_row.html', {
             'row': row,
             'branch_plans': branch_plans,
+            'show_scheme_in_plan_label': len({p.scheme_id for p in branch_plans}) > 1,
         })
     return redirect('import_data:branch_ai_import_preview', batch_id=row.batch_id)
 

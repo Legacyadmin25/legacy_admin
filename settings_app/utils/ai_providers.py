@@ -69,7 +69,10 @@ HEADER_ALIASES = {
     'relationship_type': ['relationship type', 'relationship', 'member type', 'life type', 'dependant type', 'dependent type', 'role'],
     'first_name': ['full names', 'first name', 'first_name', 'names', 'name', 'client name', 'given name'],
     'last_name': ['surname', 'last name', 'last_name', 'client surname', 'family name'],
-    'id_number': ['id number', 'id_number', 'sa id', 'identity number', 'id no'],
+    'id_number': [
+        'id number', 'id_number', 'sa id', 'identity number', 'id no',
+        'id', 'id no.', 'member id', 'identity no', 'sa id number', 'sa id no',
+    ],
     'passport_number': ['passport', 'passport no', 'passport number', 'passport_number'],
     'date_of_birth': ['date of birth', 'dob', 'birth date', 'date_of_birth', 'birthdate'],
     'gender': ['gender', 'sex'],
@@ -83,8 +86,14 @@ HEADER_ALIASES = {
     'start_date': ['start date', 'start_date', 'effective date'],
     'cover_date': ['cover date', 'cover_date', 'benefit date'],
     'policy_status': ['policy status', 'status', 'state'],
-    'plan_code': ['plan code', 'plan_code', 'template code', 'template_code', 'product code', 'benefit code'],
-    'plan_name': ['plan name', 'plan', 'plan_name', 'policy type', 'product', 'option', 'package'],
+    'plan_code': [
+        'plan code', 'plan_code', 'template code', 'template_code', 'product code', 'benefit code',
+        'policy type code', 'policy code', 'plan_type_code',
+    ],
+    'plan_name': [
+        'plan name', 'plan', 'plan_name', 'policy type', 'product', 'option', 'package',
+        'policy type name', 'plan type', 'benefit option', 'cover option', 'funeral plan', 'scheme plan',
+    ],
     'underwriter_cover': ['underwriter cover', 'uw cover', 'cover amount', 'cover'],
     'underwriter_premium': ['underwriter premium', 'uw premium', 'gross underwriter premium', 'wholesale premium'],
     'retail_premium': ['retail rate', 'retail premium', 'monthly premium', 'premium'],

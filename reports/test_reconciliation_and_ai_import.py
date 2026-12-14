@@ -622,3 +622,171 @@ class AIBranchImportTests(TestCase):
     def test_legacy_bulk_policy_upload_redirects_to_ai_branch_importer(self):
         resp = self.client.get(reverse('import_data:bulk_policy_upload'))
         self.assertRedirects(resp, reverse('import_data:branch_ai_import'))
+
+    def test_ai_branch_import_autocleans_apostrophes_smart_matches_plans_and_bulk_maps(self):
+        # Create a live RMA3 Family R20k plan on self.scheme, plus a Master Template that should be ignored
+        master_plan = Plan.objects.create(
+            name='RMA3 FAMILY PLAN - (18 - 64) - R20 000',
+            scheme=self.scheme,
+            template_code='RMA3FAM1864R20K',
+            plan_type_group='RMA3 FAMILY',
+            underwriter='RAND MUTUAL ASSURANCE',
+            is_master_template=True,
+            main_cover=Decimal('20000.00'),
+            main_uw_cover=Decimal('20000.00'),
+            main_uw_premium=Decimal('165.00'),
+            premium=Decimal('241.00'),
+            main_premium=Decimal('241.00'),
+            main_age_from=18,
+            main_age_to=64,
+            is_active=True,
+        )
+        live_rma = Plan.objects.create(
+            name='RMA3 FAMILY PLAN - (18 - 64) - R20 000',
+            scheme=self.scheme,
+            template_code='RMA3FAM1864R20K',
+            plan_type_group='RMA3 FAMILY',
+            underwriter='RAND MUTUAL ASSURANCE',
+            is_master_template=False,
+            main_cover=Decimal('20000.00'),
+            main_uw_cover=Decimal('20000.00'),
+            main_uw_premium=Decimal('165.00'),
+            premium=Decimal('241.00'),
+            main_premium=Decimal('241.00'),
+            main_age_from=18,
+            main_age_to=64,
+            is_active=True,
+        )
+
+        wb = Workbook()
+        ws = wb.active
+        ws.title = 'AgapeBS_LGGS'
+        ws.append([
+            'Scheme Name', 'Policy Number', 'Relationship Type', 'Surname',
+            'Full Names', 'ID Number', 'Date Of Birth', 'Gender',
+            'Cellphone', 'Plan Name',
+        ])
+        # Row 2: leading apostrophe on ID, Phone, Policy No + abbreviated RMA legacy plan name
+        ws.append([
+            'Agape BS', "'ABS1001", 'Main member', 'Mokoena',
+            'Thandi', "'8706270097086", '', '',
+            "'0821234567", 'RMA3 Family 20k',
+        ])
+        # Row 3: Dependent row with Excel-stripped leading '0' SA ID (504125100082 -> 0504125100082) & blank plan
+        ws.append([
+            'Agape BS', "'ABS1001", 'Child', 'Mokoena',
+            'Lethabo', 504125100082, '', '',
+            '', '',
+        ])
+        # Row 4 & 5: Custom legacy plan name requiring 1-click Bulk Plan Mapping
+        ws.append([
+            'Agape BS', 'ABS1002', 'Main member', 'Ndlovu',
+            'Sipho', "'8706270097086", '', '',
+            '825551234', 'Legacy Custom Gold',
+        ])
+        ws.append([
+            'Agape BS', 'ABS1003', 'Main member', 'Zulu',
+            'Nomsa', "'8706270097086", '', '',
+            '0831112222', 'Legacy Custom Gold',
+        ])
+
+        buf = io.BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+        upload = SimpleUploadedFile(
+            'legacy_dirty.xlsx',
+            buf.read(),
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+
+        resp = self.client.post(reverse('import_data:branch_ai_import'), {
+            'branch': self.branch.id,
+            'default_scheme': self.scheme.id,
+            'ai_provider': 'heuristic',
+            'import_file': upload,
+        })
+        self.assertEqual(resp.status_code, 302)
+        batch = BranchAIImportBatch.objects.latest('id')
+        self.assertEqual(batch.total_rows, 4)
+        self.assertEqual(batch.valid_rows, 4)
+        self.assertEqual(batch.error_rows, 0)
+
+        r_main = batch.rows.get(policy_number='ABS1001', relationship_type='Main member')
+        self.assertEqual(r_main.id_number, '8706270097086')
+        self.assertEqual(r_main.phone_number, '0821234567')
+        self.assertEqual(r_main.date_of_birth, '1987-06-27')
+        # Smart-matched live scheme plan (not the master template!)
+        self.assertEqual(r_main.matched_plan_id, live_rma.pk)
+        self.assertNotEqual(r_main.matched_plan_id, master_plan.pk)
+
+        r_child = batch.rows.get(policy_number='ABS1001', relationship_type='Child')
+        self.assertEqual(r_child.id_number, '0504125100082')
+        self.assertEqual(r_child.date_of_birth, '2005-04-12')
+        self.assertEqual(r_child.gender, 'Male')
+        # Dependent automatically inherited main member's matched plan
+        self.assertEqual(r_child.matched_plan_id, live_rma.pk)
+
+        # Phone missing leading zero restored
+        r_custom1 = batch.rows.get(policy_number='ABS1002')
+        self.assertEqual(r_custom1.phone_number, '0825551234')
+        self.assertIsNone(r_custom1.matched_plan)
+
+        # Preview page groups both 'Legacy Custom Gold' rows together for 1-click Bulk Plan Mapping
+        prev_resp = self.client.get(reverse('import_data:branch_ai_import_preview', args=[batch.id]))
+        self.assertEqual(prev_resp.status_code, 200)
+        self.assertContains(prev_resp, 'Legacy Custom Gold')
+        self.assertContains(prev_resp, 'Apply Bulk Plan Mapping')
+
+        bulk_resp = self.client.post(
+            reverse('import_data:branch_ai_import_bulk_map_plans', args=[batch.id]),
+            {
+                'raw_plan_key_0': 'Legacy Custom Gold',
+                'target_plan_0': str(self.plan.pk),
+            },
+            follow=True,
+        )
+        self.assertEqual(bulk_resp.status_code, 200)
+        self.assertContains(bulk_resp, 'Bulk-mapped 2 row(s)')
+        self.assertEqual(batch.rows.filter(matched_plan__isnull=True).count(), 0)
+        self.assertEqual(batch.rows.get(policy_number='ABS1002').matched_plan_id, self.plan.pk)
+        self.assertEqual(batch.rows.get(policy_number='ABS1003').matched_plan_id, self.plan.pk)
+
+        # Test Auto-Clean button on a pre-existing dirty batch
+        dirty_batch = BranchAIImportBatch.objects.create(
+            branch=self.branch,
+            default_scheme=self.scheme,
+            source_type='xlsx',
+            source_filename='preexisting_dirty.xlsx',
+            created_by=self.user,
+        )
+        dirty_row = BranchAIImportRow.objects.create(
+            batch=dirty_batch,
+            sheet_name='Members',
+            row_number=2,
+            scheme_name='Agape BS',
+            policy_number="'ABS2001",
+            relationship_type='Main member',
+            first_name='Bongani',
+            last_name='Khumalo',
+            id_number="'8706270097086",
+            phone_number='821113333',
+            plan_name='RMA3 Family 20k',
+            validation_status='ERROR',
+            validation_notes='Invalid SA ID',
+            include_in_import=False,
+        )
+        clean_resp = self.client.post(
+            reverse('import_data:branch_ai_import_autoclean', args=[dirty_batch.id]),
+            follow=True,
+        )
+        self.assertEqual(clean_resp.status_code, 200)
+        dirty_row.refresh_from_db()
+        dirty_batch.refresh_from_db()
+        self.assertEqual(dirty_row.policy_number, 'ABS2001')
+        self.assertEqual(dirty_row.id_number, '8706270097086')
+        self.assertEqual(dirty_row.phone_number, '0821113333')
+        self.assertEqual(dirty_row.matched_plan_id, live_rma.pk)
+        self.assertEqual(dirty_row.validation_status, 'OK')
+        self.assertTrue(dirty_row.include_in_import)
+        self.assertEqual(dirty_batch.valid_rows, 1)
+        self.assertEqual(dirty_batch.error_rows, 0)

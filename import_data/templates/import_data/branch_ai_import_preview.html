@@ -17,6 +17,16 @@
     <a href="{% url 'import_data:branch_ai_import' %}" class="inline-flex items-center rounded-lg border border-slate-600 bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700">New AI Import</a>
   </div>
 
+  {% if messages %}
+  <div class="space-y-2">
+    {% for message in messages %}
+      <div class="rounded-lg border px-4 py-3 text-sm {% if 'error' in message.tags %}border-rose-500/40 bg-rose-950/60 text-rose-100{% elif 'warning' in message.tags %}border-amber-500/40 bg-amber-950/60 text-amber-100{% else %}border-emerald-500/40 bg-emerald-950/60 text-emerald-100{% endif %}">
+        {{ message }}
+      </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+
   {% if batch.ai_notes %}
   <div class="rounded-lg border border-sky-500/30 bg-sky-950/40 px-4 py-3 text-sm text-sky-100">
     <i class="fa-solid fa-circle-info mr-1.5 text-sky-400"></i> {{ batch.ai_notes }}
@@ -69,6 +79,95 @@
         <i class="fa-solid fa-database mr-2"></i> Commit Selected Rows to {{ batch.branch.name }}
       </button>
     </form>
+  </section>
+
+  <!-- Bulk Fix & Plan Mapping Card -->
+  <section class="rounded-xl border border-slate-700 bg-slate-900/80 p-5 text-slate-100 shadow-sm space-y-4">
+    <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+      <div>
+        <h2 class="text-sm font-semibold text-white flex items-center gap-2">
+          <i class="fa-solid fa-wand-magic-sparkles text-sky-400"></i> Bulk Fix &amp; Plan Mapping
+        </h2>
+        <p class="mt-0.5 text-xs text-slate-300">
+          Automatically strip Excel apostrophes (<code>'</code>), restore leading zeros, re-match plans, or map unmatched legacy plan names in bulk.
+        </p>
+        <div class="mt-2 flex flex-wrap gap-2 text-xs">
+          {% if dirty_id_count %}
+            <span class="rounded-full bg-amber-500/20 border border-amber-400/40 px-2.5 py-0.5 text-amber-200">
+              {{ dirty_id_count }} ID(s) need cleanup
+            </span>
+          {% endif %}
+          {% if unmatched_rows_count %}
+            <span class="rounded-full bg-rose-500/20 border border-rose-400/40 px-2.5 py-0.5 text-rose-200">
+              {{ unmatched_rows_count }} row(s) missing plan match
+            </span>
+          {% else %}
+            <span class="rounded-full bg-emerald-500/20 border border-emerald-400/40 px-2.5 py-0.5 text-emerald-200">
+              All rows matched to a plan
+            </span>
+          {% endif %}
+        </div>
+      </div>
+      <form method="post" action="{% url 'import_data:branch_ai_import_autoclean' batch.pk %}">
+        {% csrf_token %}
+        <button type="submit" class="inline-flex items-center rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-500">
+          <i class="fa-solid fa-broom mr-2"></i> Auto-Clean IDs &amp; Re-Match Plans
+        </button>
+      </form>
+    </div>
+
+    {% if unmatched_plan_groups %}
+    <form method="post" action="{% url 'import_data:branch_ai_import_bulk_map_plans' batch.pk %}" class="pt-3 border-t border-slate-700 space-y-3">
+      {% csrf_token %}
+      <div class="overflow-x-auto rounded-lg border border-slate-700 bg-slate-950/60">
+        <table class="min-w-full text-xs text-slate-200">
+          <thead class="bg-slate-800/80 text-slate-300">
+            <tr>
+              <th class="px-3 py-2 text-left">Uploaded Plan Name</th>
+              <th class="px-3 py-2 text-center">Rows</th>
+              <th class="px-3 py-2 text-left">Map All Matching Rows To Target Plan</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-800">
+            {% for grp in unmatched_plan_groups %}
+            <tr>
+              <td class="px-3 py-2 font-medium text-white">
+                {{ grp.display_label }}
+                <input type="hidden" name="raw_plan_key_{{ forloop.counter0 }}" value="{{ grp.key }}">
+              </td>
+              <td class="px-3 py-2 text-center">
+                <span class="rounded-full bg-slate-800 px-2 py-0.5 font-semibold text-sky-300">{{ grp.count }}</span>
+              </td>
+              <td class="px-3 py-2">
+                <select name="target_plan_{{ forloop.counter0 }}" class="w-full rounded border border-slate-600 bg-slate-900 px-2.5 py-1.5 text-xs text-white">
+                  <option value="">— Leave Unmatched —</option>
+                  {% for p in branch_plans %}
+                    <option value="{{ p.pk }}">{% if show_scheme_in_plan_label %}{{ p.scheme.name }} — {% endif %}{{ p.name }} (R{{ p.premium|default:0|floatformat:2 }})</option>
+                  {% endfor %}
+                </select>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-1">
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <label for="id_apply_all_unmatched_plan" class="font-medium text-slate-300 mb-0">Or apply one plan to ALL unmatched rows:</label>
+          <select id="id_apply_all_unmatched_plan" name="apply_all_unmatched_plan" class="rounded border border-slate-600 bg-slate-900 px-2.5 py-1.5 text-xs text-white">
+            <option value="">— Optional Quick Apply —</option>
+            {% for p in branch_plans %}
+              <option value="{{ p.pk }}">{% if show_scheme_in_plan_label %}{{ p.scheme.name }} — {% endif %}{{ p.name }} (R{{ p.premium|default:0|floatformat:2 }})</option>
+            {% endfor %}
+          </select>
+        </div>
+        <button type="submit" class="inline-flex items-center justify-center rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500">
+          <i class="fa-solid fa-check-double mr-2"></i> Apply Bulk Plan Mapping
+        </button>
+      </div>
+    </form>
+    {% endif %}
   </section>
   {% endif %}
 
