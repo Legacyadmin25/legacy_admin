@@ -1515,3 +1515,60 @@ class Stage2PolicyServicingAndEnrollmentTests(TestCase):
         self.assertFalse(Policy.objects.filter(pk=p_remove.pk).exists())
         self.assertTrue(Policy.objects.filter(pk=p_keep.pk).exists())
         self.assertTrue(Member.objects.filter(pk=shared_member.pk).exists())
+
+    def test_payment_tab_chart_includes_current_month_and_distinguishes_payfast_onceoff(self):
+        import json
+        import re
+        from members.views_ai import calculate_payment_statistics as calc_ai_stats
+        from members.views_policy_detail import calculate_payment_statistics as calc_detail_stats
+
+        today = timezone.localdate()
+        current_month_label = today.strftime('%b %Y')
+
+        Payment.objects.create(
+            policy=self.policy,
+            member=self.member,
+            amount=Decimal('168.00'),
+            date=today,
+            payment_method='PAYFAST',
+            status='COMPLETED',
+            reference_number='PF-REC-001',
+            notes='PayFast recurring payment',
+        )
+        Payment.objects.create(
+            policy=self.policy,
+            member=self.member,
+            amount=Decimal('5.00'),
+            date=today,
+            payment_method='PAYFAST',
+            status='COMPLETED',
+            reference_number='PF-ONCE-001',
+            notes='PayFast once-off payment (Arrears)',
+        )
+
+        detail_stats = calc_detail_stats(self.policy)
+        ai_stats = calc_ai_stats(self.policy)
+
+        for stats in (detail_stats, ai_stats):
+            self.assertEqual(len(stats['monthly_payments']), 12)
+            self.assertEqual(stats['monthly_payments'][-1]['month'], current_month_label)
+            self.assertAlmostEqual(stats['monthly_payments'][-1]['amount'], 173.0)
+
+        self.client.force_login(self.superuser)
+        resp = self.client.get(f"{reverse('members:policy_detail', args=[self.policy.pk])}?tab=payment")
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode('utf-8')
+
+        match = re.search(
+            r'<script id="monthly-payments-data" type="application/json">(.*?)</script>',
+            html,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(match)
+        chart_data = json.loads(match.group(1))
+        self.assertEqual(len(chart_data), 12)
+        self.assertEqual(chart_data[-1]['month'], current_month_label)
+        self.assertAlmostEqual(chart_data[-1]['amount'], 173.0)
+
+        self.assertIn('PayFast Once-Off', html)
+        self.assertIn('PayFast Recurring Card', html)

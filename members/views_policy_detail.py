@@ -1321,9 +1321,9 @@ def calculate_payment_statistics(policy):
         longest_gap = max(gaps) if gaps else 0
 
     monthly_payments = []
-    today = timezone.now().date()
-    for i in range(12, 0, -1):
-        month_start = (today - relativedelta(months=i)).replace(day=1)
+    current_month_start = timezone.localdate().replace(day=1)
+    for i in range(11, -1, -1):
+        month_start = current_month_start - relativedelta(months=i)
         month_end = (month_start + relativedelta(months=1)) - timedelta(days=1)
         month_total = (
             completed_payments.filter(date__gte=month_start, date__lte=month_end)

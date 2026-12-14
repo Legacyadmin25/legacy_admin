@@ -29,7 +29,7 @@
           <path fill-rule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8zM2 8a6 6 0 1110.89 3.476l4.817 4.817a1 1 0 01-1.414 1.414l-4.816-4.816A6 6 0 012 8z" clip-rule="evenodd" />
         </svg>
       </div>
-      <input type="text" id="payment-search" class="focus:ring-blue-500 focus:border-blue-500 block w-full pl-10 pr-12 sm:text-sm border-gray-300 rounded-md py-2" placeholder="Search payments...">
+      <input type="text" id="payment-search" style="padding-left: 2.5rem !important;" class="focus:ring-blue-500 focus:border-blue-500 block w-full pl-10 pr-12 sm:text-sm border-gray-300 rounded-md py-2" placeholder="Search payments...">
     </div>
   </div>
 
@@ -89,9 +89,15 @@
                 R{{ payment.amount|floatformat:2 }}
               </td>
               <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500 text-center">
-                <span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-blue-100 text-blue-800">
-                  {{ payment.get_payment_method_display|default:payment.payment_method }}
-                </span>
+                {% if payment.payment_method == 'PAYFAST' and 'once-off' in payment.notes|lower %}
+                  <span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-sky-100 text-sky-800">
+                    PayFast Once-Off
+                  </span>
+                {% else %}
+                  <span class="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-blue-100 text-blue-800">
+                    {{ payment.get_payment_method_display|default:payment.payment_method }}
+                  </span>
+                {% endif %}
               </td>
               <td class="px-6 py-4 whitespace-nowrap text-sm text-center">
                 {% if payment.status == 'COMPLETED' or payment.status == 'successful' %}

@@ -118,10 +118,10 @@ def calculate_payment_statistics(policy):
     
     # Generate monthly payment data for the last 12 months
     monthly_payments = []
-    today = timezone.now().date()
+    current_month_start = timezone.localdate().replace(day=1)
     
-    for i in range(12, 0, -1):
-        month_start = (today - relativedelta(months=i)).replace(day=1)
+    for i in range(11, -1, -1):
+        month_start = current_month_start - relativedelta(months=i)
         month_end = (month_start + relativedelta(months=1)) - relativedelta(days=1)
         
         month_payments = payments.filter(

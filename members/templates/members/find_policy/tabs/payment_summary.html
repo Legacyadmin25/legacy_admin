@@ -480,11 +480,13 @@
     </div>
   </div>
 
+  {{ payment_stats.monthly_payments|json_script:"monthly-payments-data" }}
   <script>
     document.addEventListener('DOMContentLoaded', function() {
       var canvas = document.getElementById('paymentChart');
-      if (!canvas || typeof Chart === 'undefined') return;
-      var monthlyData = {{ payment_stats.monthly_payments|safe }};
+      var dataEl = document.getElementById('monthly-payments-data');
+      if (!canvas || !dataEl || typeof Chart === 'undefined') return;
+      var monthlyData = JSON.parse(dataEl.textContent || '[]');
       new Chart(canvas.getContext('2d'), {
         type: 'bar',
         data: {
@@ -492,15 +494,46 @@
           datasets: [{
             label: 'Payment Amount (R)',
             data: monthlyData.map(m => m.amount),
-            backgroundColor: 'rgba(59, 130, 246, 0.5)',
-            borderColor: 'rgba(59, 130, 246, 1)',
-            borderWidth: 1
+            backgroundColor: 'rgba(56, 189, 248, 0.72)',
+            borderColor: '#38bdf8',
+            borderWidth: 1,
+            borderRadius: 6,
+            maxBarThickness: 42
           }]
         },
         options: {
           responsive: true,
           maintainAspectRatio: false,
-          scales: { y: { beginAtZero: true } }
+          plugins: {
+            legend: {
+              labels: {
+                color: '#cbd5e1'
+              }
+            },
+            tooltip: {
+              callbacks: {
+                label: function(ctx) {
+                  return 'Payment Amount: R' + Number(ctx.parsed.y || 0).toFixed(2);
+                }
+              }
+            }
+          },
+          scales: {
+            x: {
+              ticks: { color: '#cbd5e1' },
+              grid: { display: false }
+            },
+            y: {
+              beginAtZero: true,
+              ticks: {
+                color: '#cbd5e1',
+                callback: function(value) {
+                  return 'R' + Number(value).toFixed(0);
+                }
+              },
+              grid: { color: 'rgba(148, 163, 184, 0.16)' }
+            }
+          }
         }
       });
     });
