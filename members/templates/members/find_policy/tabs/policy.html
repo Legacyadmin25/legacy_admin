@@ -256,4 +256,102 @@
     {% endif %}
   </div>
   {% endif %}
+
+  {% if can_delete_policy and policy_delete_meta %}
+  <!-- Danger Zone: Permanent Deletion (Superuser / Administrator Only) -->
+  <div class="rounded-lg border-2 border-red-300 bg-red-50/50 p-5">
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
+      <div>
+        <h4 class="text-sm font-bold text-red-900">
+          <i class="fa-solid fa-triangle-exclamation mr-1.5 text-red-600"></i>
+          Danger Zone — Permanently Delete Policy (Superuser / Admin Only)
+        </h4>
+        <p class="text-xs text-red-800 mt-1">
+          Use this only to remove test or erroneously captured policies. This action is irreversible and writes a permanent audit log entry.
+        </p>
+      </div>
+    </div>
+
+    <div class="mb-4 flex flex-wrap gap-2 text-xs text-red-900">
+      <span class="inline-flex items-center rounded bg-white px-2.5 py-1 border border-red-200">
+        Dependents: <strong class="ml-1">{{ policy_delete_meta.dependents_count }}</strong>
+      </span>
+      <span class="inline-flex items-center rounded bg-white px-2.5 py-1 border border-red-200">
+        Beneficiaries: <strong class="ml-1">{{ policy_delete_meta.beneficiaries_count }}</strong>
+      </span>
+      <span class="inline-flex items-center rounded bg-white px-2.5 py-1 border border-red-200">
+        Payments: <strong class="ml-1">{{ policy_delete_meta.payments_count }}</strong>
+      </span>
+      <span class="inline-flex items-center rounded bg-white px-2.5 py-1 border border-red-200">
+        Notes: <strong class="ml-1">{{ policy_delete_meta.notes_count }}</strong>
+      </span>
+      {% if policy_delete_meta.claims_count > 0 %}
+      <span class="inline-flex items-center rounded bg-white px-2.5 py-1 border border-red-200">
+        Claims: <strong class="ml-1">{{ policy_delete_meta.claims_count }}</strong>
+      </span>
+      {% endif %}
+    </div>
+
+    {% if policy_delete_meta.has_active_payfast %}
+    <div class="mb-4 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+      <i class="fa-solid fa-credit-card mr-1.5 text-amber-700"></i>
+      This policy has an active or paused PayFast recurring subscription. Deleting the policy will automatically cancel that subscription in PayFast first.
+    </div>
+    {% endif %}
+
+    {% if policy_delete_meta.has_settled_claims %}
+    <div class="rounded-md border border-red-300 bg-white px-4 py-3 text-xs text-red-900 font-medium">
+      <i class="fa-solid fa-lock mr-1.5 text-red-600"></i>
+      This policy has approved or paid claims and cannot be permanently deleted. Use <strong>Cancel Policy</strong> above instead.
+    </div>
+    {% else %}
+    <form method="post" action="{% url 'members:delete_policy' policy.id %}"
+          onsubmit="return confirm('PERMANENTLY DELETE policy {{ policy_delete_meta.confirm_code|escapejs }}? This cannot be undone!');"
+          class="space-y-3">
+      {% csrf_token %}
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-xs font-semibold text-red-900 mb-1">Deletion Reason *</label>
+          <input type="text" name="delete_reason" required
+                 class="block w-full rounded-md border border-red-300 bg-white px-3 py-2 text-sm text-gray-900"
+                 placeholder="e.g. Test policy cleanup">
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-red-900 mb-1">
+            Type <code class="px-1.5 py-0.5 rounded bg-red-100 text-red-900 font-mono">{{ policy_delete_meta.confirm_code }}</code> to Confirm *
+          </label>
+          <input type="text" name="confirm_policy_number" required autocomplete="off"
+                 class="block w-full rounded-md border border-red-300 bg-white px-3 py-2 text-sm font-mono text-gray-900"
+                 placeholder="{{ policy_delete_meta.confirm_code }}">
+        </div>
+      </div>
+
+      <div class="flex flex-col gap-1.5 pt-1">
+        {% if policy_delete_meta.member_other_policies_count == 0 %}
+        <label class="inline-flex items-center text-xs text-red-900">
+          <input type="checkbox" name="delete_orphan_member" value="1"
+                 {% if policy_delete_meta.claims_count == 0 %}checked{% endif %}
+                 class="mr-2 rounded border-red-300 text-red-600">
+          Also delete main member record (no other policies linked)
+        </label>
+        {% endif %}
+
+        {% if policy_delete_meta.claims_count > 0 %}
+        <label class="inline-flex items-center text-xs text-red-900">
+          <input type="checkbox" name="delete_claims" value="1"
+                 class="mr-2 rounded border-red-300 text-red-600">
+          Also delete {{ policy_delete_meta.claims_count }} pending/rejected claim(s) linked to this policy
+        </label>
+        {% endif %}
+      </div>
+
+      <div class="pt-1">
+        <button type="submit" class="inline-flex items-center rounded-md bg-red-700 px-4 py-2 text-xs font-semibold text-white hover:bg-red-800 shadow-sm">
+          <i class="fa-solid fa-trash-can mr-1.5"></i> Permanently Delete Policy
+        </button>
+      </div>
+    </form>
+    {% endif %}
+  </div>
+  {% endif %}
 </div>

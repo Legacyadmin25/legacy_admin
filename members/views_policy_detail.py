@@ -7,6 +7,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.core.mail import EmailMessage
+from django.db import transaction
 from django.db.models import Avg, Count, Q, Sum
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -14,6 +15,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
+from audit.models import AuditLog
 from config.permissions import filter_by_user_scope, get_user_accessible_schemes, is_read_only_user, user_has_role
 from members.communications.models import EmailLog, SMSLog, WhatsAppLog
 from members.communications.sms_sender import normalize_phone_number, send_bulksms
@@ -59,6 +61,17 @@ def _can_mutate_policy(user):
     if is_read_only_user(user):
         return False
     return user_has_role(user, 'Administrator', 'Branch Owner', 'Scheme Manager', 'Internal Admin')
+
+
+def _can_delete_policy(user):
+    """Only Superusers and Administrators can permanently delete a policy."""
+    if not getattr(user, 'is_authenticated', False):
+        return False
+    if user.is_superuser:
+        return True
+    if is_read_only_user(user):
+        return False
+    return user_has_role(user, 'Administrator')
 
 
 def _render_sms_template_text(template_text, policy):
@@ -735,6 +748,21 @@ def policy_detail(request, policy_id):
     can_see_ai_summary = request.user.is_superuser or user_has_role(
         request.user, 'Administrator', 'Branch Owner', 'Scheme Manager', 'Internal Admin'
     )
+    can_delete_policy = _can_delete_policy(request.user)
+    policy_delete_meta = None
+    if can_delete_policy and active_tab == 'policy':
+        claims_qs = policy.claims.all()
+        policy_delete_meta = {
+            'confirm_code': policy.membership_number or policy.policy_number or f'POL-{policy.pk}',
+            'payments_count': policy.payments.count(),
+            'dependents_count': policy.dependents.count(),
+            'beneficiaries_count': policy.beneficiaries.count(),
+            'notes_count': policy.policy_notes.count(),
+            'claims_count': claims_qs.count(),
+            'has_settled_claims': claims_qs.filter(status__in=['approved', 'paid']).exists(),
+            'member_other_policies_count': policy.member.policies.exclude(pk=policy.pk).count(),
+            'has_active_payfast': bool(policy.payfast_token and policy.payfast_status in ('ACTIVE', 'PAUSED')),
+        }
 
     referring_agent = policy.underwritten_by
     referring_agent_commission = calculate_agent_commission(policy)
@@ -786,6 +814,8 @@ def policy_detail(request, policy_id):
         'dependents': dependents,
         'beneficiaries': beneficiaries,
         'can_edit_policy': can_edit,
+        'can_delete_policy': can_delete_policy,
+        'policy_delete_meta': policy_delete_meta,
         'can_see_ai_summary': can_see_ai_summary,
         'is_superuser': request.user.is_superuser,
         'is_branch_owner': user_has_role(request.user, 'Branch Owner'),
@@ -853,6 +883,125 @@ def reinstate_policy(request, policy_id):
 
     messages.success(request, f"Policy {policy.membership_number or policy.policy_number} has been reinstated.")
     return redirect(f"{reverse('members:policy_detail', args=[policy.id])}?tab=policy")
+
+
+@login_required
+@require_http_methods(['POST'])
+def delete_policy(request, policy_id):
+    """Permanently delete a policy (Superuser / Administrator only), with PayFast cleanup and audit log."""
+    policy = _get_scoped_policy_or_none(request, policy_id)
+    if policy is None or not _can_delete_policy(request.user):
+        raise PermissionDenied('Only Superusers and Administrators can permanently delete policies.')
+
+    reason = (request.POST.get('delete_reason') or '').strip()
+    typed_confirm = (request.POST.get('confirm_policy_number') or '').strip()
+    valid_codes = {
+        str(code).strip().upper()
+        for code in (policy.membership_number, policy.policy_number, f'POL-{policy.pk}')
+        if code and str(code).strip()
+    }
+    policy_tab_url = f"{reverse('members:policy_detail', args=[policy.id])}?tab=policy"
+
+    if not reason:
+        messages.error(request, 'Please provide a reason for permanently deleting this policy.')
+        return redirect(policy_tab_url)
+
+    if typed_confirm.upper() not in valid_codes:
+        expected_code = policy.membership_number or policy.policy_number or f'POL-{policy.pk}'
+        messages.error(
+            request,
+            f"Confirmation policy number did not match. Please type {expected_code} to confirm deletion.",
+        )
+        return redirect(policy_tab_url)
+
+    if policy.claims.filter(status__in=['approved', 'paid']).exists():
+        messages.error(
+            request,
+            'Policies with approved or paid claims cannot be permanently deleted. Cancel the policy instead.',
+        )
+        return redirect(policy_tab_url)
+
+    if policy.payfast_token and policy.payfast_status in ('ACTIVE', 'PAUSED'):
+        try:
+            from payments.services_payfast import cancel_payfast_subscription
+            ok, pf_msg = cancel_payfast_subscription(policy)
+            if not ok:
+                messages.warning(
+                    request,
+                    f"Could not auto-cancel PayFast subscription ({pf_msg}). Please verify cancellation in your PayFast Dashboard.",
+                )
+        except Exception as exc:
+            messages.warning(
+                request,
+                f"Could not auto-cancel PayFast subscription ({exc}). Please verify cancellation in your PayFast Dashboard.",
+            )
+
+    policy_ref = policy.membership_number or policy.policy_number or f'POL-{policy.pk}'
+    member = policy.member
+    member_name = member.full_name if member else ''
+    payments_count = policy.payments.count()
+    dependents_count = policy.dependents.count()
+    beneficiaries_count = policy.beneficiaries.count()
+    notes_count = policy.policy_notes.count()
+    claims_count = policy.claims.count()
+
+    delete_claims = claims_count > 0 and request.POST.get('delete_claims') == '1'
+    wants_delete_member = request.POST.get('delete_orphan_member') == '1'
+    will_delete_member = False
+    if wants_delete_member and member:
+        other_policies_exist = member.policies.exclude(pk=policy.pk).exists()
+        remaining_claims_exist = (
+            member.claims.exclude(policy=policy).exists()
+            if delete_claims
+            else member.claims.exists()
+        )
+        will_delete_member = (not other_policies_exist) and (not remaining_claims_exist)
+
+    for file_field in (policy.document, policy.qr_code, policy.barcode):
+        try:
+            if file_field and file_field.name:
+                file_field.delete(save=False)
+        except Exception:
+            pass
+
+    deleted_member = False
+    with transaction.atomic():
+        try:
+            AuditLog._log(
+                policy,
+                AuditLog.ACTION_DELETE,
+                user=request.user,
+                request=request,
+                changes={
+                    'policy_number': policy_ref,
+                    'member_name': member_name,
+                    'scheme': policy.scheme.name if policy.scheme_id else '',
+                    'plan': policy.plan.name if policy.plan_id else '',
+                    'reason': reason,
+                    'payments_deleted': payments_count,
+                    'dependents_deleted': dependents_count,
+                    'beneficiaries_deleted': beneficiaries_count,
+                    'notes_deleted': notes_count,
+                    'claims_deleted': claims_count if delete_claims else 0,
+                    'deleted_member': will_delete_member,
+                },
+            )
+        except Exception:
+            pass
+
+        if delete_claims:
+            policy.claims.all().delete()
+        policy.delete()
+
+        if wants_delete_member and member and not member.policies.exists() and not member.claims.exists():
+            member.delete()
+            deleted_member = True
+
+    msg = f"Policy {policy_ref} ({member_name}) was permanently deleted."
+    if deleted_member:
+        msg += " Orphan test member record was also removed."
+    messages.success(request, msg)
+    return redirect(reverse('members:find_policy'))
 
 
 @login_required

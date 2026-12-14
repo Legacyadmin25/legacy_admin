@@ -1330,3 +1330,188 @@ class Stage2PolicyServicingAndEnrollmentTests(TestCase):
         self.assertNotContains(resp_report, '62000123456')
         self.assertContains(resp_report, 'Referring Agent')
         self.assertContains(resp_report, 'Nomvula Khumalo')
+
+    # ── 19. Superuser / Administrator Permanent Policy Deletion ───────────────
+    def test_permanent_policy_deletion_permissions_guards_payfast_and_audit(self):
+        from claims.models import Claim
+
+        User = get_user_model()
+        g_admin, _ = Group.objects.get_or_create(name='Administrator')
+        g_scheme_mgr, _ = Group.objects.get_or_create(name='Scheme Manager')
+        g_internal, _ = Group.objects.get_or_create(name='Internal Admin')
+
+        admin_user = User.objects.create_user(username='admin_del', password='password123', is_staff=True)
+        admin_user.groups.add(g_admin)
+
+        branch_owner_a = User.objects.create_user(
+            username='kzn_owner_del', password='password123', branch=self.branch_a
+        )
+        branch_owner_a.groups.add(self.g_branch_owner)
+
+        scheme_mgr_a = User.objects.create_user(username='kzn_sm_del', password='password123')
+        scheme_mgr_a.groups.add(g_scheme_mgr)
+        scheme_mgr_a.assigned_schemes.add(self.scheme_a)
+
+        internal_a = User.objects.create_user(username='kzn_int_del', password='password123')
+        internal_a.groups.add(g_internal)
+        internal_a.assigned_schemes.add(self.scheme_a)
+
+        Dependent.objects.create(
+            policy=self.policy,
+            relationship='Child',
+            first_name='Lindiwe',
+            last_name='Dlamini',
+            gender='Female',
+            date_of_birth=date(2015, 5, 10),
+        )
+        Beneficiary.objects.create(
+            policy=self.policy,
+            id_number='8706270097086',
+            first_name='Thandi',
+            last_name='Dlamini',
+            relationship_to_main_member='Spouse',
+            share=100,
+        )
+        Payment.objects.create(
+            policy=self.policy,
+            member=self.member,
+            amount=Decimal('195.00'),
+            date=date(2026, 6, 1),
+            payment_method='EFT',
+            status='COMPLETED',
+        )
+        PolicyNote.objects.create(policy=self.policy, created_by=self.superuser, content='Test note')
+
+        delete_url = reverse('members:delete_policy', args=[self.policy.pk])
+        detail_policy_url = f"{reverse('members:policy_detail', args=[self.policy.pk])}?tab=policy"
+
+        # 1. Branch Owner, Scheme Manager, Internal Admin, and Compliance Auditor get 403 and do not see Danger Zone
+        for restricted_user in (branch_owner_a, scheme_mgr_a, internal_a, self.auditor):
+            self.client.force_login(restricted_user)
+            tab_resp = self.client.get(detail_policy_url)
+            self.assertEqual(tab_resp.status_code, 200)
+            self.assertNotContains(tab_resp, 'Danger Zone')
+            post_resp = self.client.post(
+                delete_url,
+                {
+                    'delete_reason': 'Unauthorized attempt',
+                    'confirm_policy_number': self.policy.membership_number,
+                },
+            )
+            self.assertEqual(post_resp.status_code, 403)
+            self.assertTrue(Policy.objects.filter(pk=self.policy.pk).exists())
+
+        # 2. Superuser sees Danger Zone, but blank reason or wrong confirmation is rejected
+        self.client.force_login(self.superuser)
+        su_tab_resp = self.client.get(detail_policy_url)
+        self.assertEqual(su_tab_resp.status_code, 200)
+        self.assertContains(su_tab_resp, 'Danger Zone')
+
+        bad_reason_resp = self.client.post(
+            delete_url,
+            {'delete_reason': '   ', 'confirm_policy_number': self.policy.membership_number},
+        )
+        self.assertRedirects(bad_reason_resp, detail_policy_url)
+        self.assertTrue(Policy.objects.filter(pk=self.policy.pk).exists())
+
+        bad_confirm_resp = self.client.post(
+            delete_url,
+            {'delete_reason': 'Test cleanup', 'confirm_policy_number': 'WRONG-CODE'},
+        )
+        self.assertRedirects(bad_confirm_resp, detail_policy_url)
+        self.assertTrue(Policy.objects.filter(pk=self.policy.pk).exists())
+
+        # 3. Approved or paid claim blocks permanent deletion
+        settled_claim = Claim.objects.create(
+            policy=self.policy,
+            member=self.member,
+            amount=Decimal('10000.00'),
+            approved_amount=Decimal('10000.00'),
+            status=Claim.APPROVED,
+        )
+        blocked_resp = self.client.post(
+            delete_url,
+            {'delete_reason': 'Test cleanup', 'confirm_policy_number': self.policy.membership_number},
+        )
+        self.assertRedirects(blocked_resp, detail_policy_url)
+        self.assertTrue(Policy.objects.filter(pk=self.policy.pk).exists())
+        settled_claim.delete()
+
+        # 4. Superuser deletes policy with active PayFast subscription + orphan test member -> cascades & logs AuditLog
+        self.policy.payfast_token = 'pf-tok-12345'
+        self.policy.payfast_status = 'ACTIVE'
+        self.policy.save(update_fields=['payfast_token', 'payfast_status'])
+
+        member_pk = self.member.pk
+        policy_pk = self.policy.pk
+        with patch('payments.services_payfast.cancel_payfast_subscription', return_value=(True, 'Cancelled')) as mock_pf:
+            ok_resp = self.client.post(
+                delete_url,
+                {
+                    'delete_reason': 'Remove test policy',
+                    'confirm_policy_number': self.policy.membership_number,
+                    'delete_orphan_member': '1',
+                },
+            )
+            mock_pf.assert_called_once()
+
+        self.assertRedirects(ok_resp, reverse('members:find_policy'))
+        self.assertFalse(Policy.objects.filter(pk=policy_pk).exists())
+        self.assertFalse(Member.objects.filter(pk=member_pk).exists())
+        self.assertFalse(Dependent.objects.filter(policy_id=policy_pk).exists())
+        self.assertFalse(Beneficiary.objects.filter(policy_id=policy_pk).exists())
+        self.assertFalse(Payment.objects.filter(policy_id=policy_pk).exists())
+
+        audit_entry = AuditLog.objects.filter(action=AuditLog.ACTION_DELETE, object_id=str(policy_pk)).first()
+        self.assertIsNotNone(audit_entry)
+        self.assertEqual(audit_entry.data['reason'], 'Remove test policy')
+        self.assertTrue(audit_entry.data['deleted_member'])
+        self.assertEqual(audit_entry.data['payments_deleted'], 1)
+        self.assertEqual(audit_entry.data['dependents_deleted'], 1)
+        self.assertEqual(audit_entry.data['beneficiaries_deleted'], 1)
+
+        # 5. Administrator can delete one policy while preserving a member who has another policy
+        shared_member = Member.objects.create(
+            first_name='Nomsa',
+            last_name='Zulu',
+            id_number='9202025009083',
+            gender='Female',
+            date_of_birth=date(1992, 2, 2),
+            phone_number='0831112222',
+        )
+        p_keep = Policy.objects.create(
+            member=shared_member,
+            scheme=self.scheme_a,
+            plan=self.plan_a,
+            policy_number='SFS00002',
+            membership_number='SFS00002',
+            status='active',
+            payment_method='EFT',
+            cover_amount=Decimal('30000.00'),
+            premium_amount=Decimal('195.00'),
+        )
+        p_remove = Policy.objects.create(
+            member=shared_member,
+            scheme=self.scheme_a,
+            plan=self.plan_a,
+            policy_number='SFS00003',
+            membership_number='SFS00003',
+            status='active',
+            payment_method='EFT',
+            cover_amount=Decimal('30000.00'),
+            premium_amount=Decimal('195.00'),
+        )
+
+        self.client.force_login(admin_user)
+        admin_del_resp = self.client.post(
+            reverse('members:delete_policy', args=[p_remove.pk]),
+            {
+                'delete_reason': 'Duplicate policy test',
+                'confirm_policy_number': 'SFS00003',
+                'delete_orphan_member': '1',
+            },
+        )
+        self.assertRedirects(admin_del_resp, reverse('members:find_policy'))
+        self.assertFalse(Policy.objects.filter(pk=p_remove.pk).exists())
+        self.assertTrue(Policy.objects.filter(pk=p_keep.pk).exists())
+        self.assertTrue(Member.objects.filter(pk=shared_member.pk).exists())
