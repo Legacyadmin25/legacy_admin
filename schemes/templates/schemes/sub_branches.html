@@ -1,0 +1,208 @@
+{% extends "base.html" %}
+{% block title %}Sub-Branches — {{ scheme.name }}{% endblock %}
+
+{% block content %}
+<div class="max-w-6xl mx-auto px-4 py-6 space-y-6" x-data="{ editId: null, editName: '', editCode: '', editCity: '', editPhone: '' }">
+  {% if messages %}
+    <div class="space-y-2">
+      {% for message in messages %}
+        <div class="rounded-lg border px-4 py-3 text-sm {% if 'error' in message.tags %}border-rose-400/40 bg-rose-950/60 text-rose-100{% elif 'warning' in message.tags %}border-amber-400/40 bg-amber-950/60 text-amber-100{% else %}border-emerald-400/40 bg-emerald-950/60 text-emerald-100{% endif %}">
+          {{ message }}
+        </div>
+      {% endfor %}
+    </div>
+  {% endif %}
+
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+    <div>
+      <div class="text-xs uppercase tracking-wider text-emerald-400 font-semibold">
+        {% if scheme.branch %}{{ scheme.branch.name }} &rarr; {% endif %}{{ scheme.name }}
+      </div>
+      <h1 class="text-2xl font-bold text-white mt-0.5">Manage Sub-Branches / Offices</h1>
+      <p class="text-sm text-slate-300 mt-1">
+        Create offices under {{ scheme.name }} so staff can select them on policies and filter reports by Sub-Branch.
+      </p>
+    </div>
+    <div class="flex flex-wrap gap-2">
+      <a href="{% url 'dashboard:scheme_dashboard' scheme.pk %}"
+         class="inline-flex items-center rounded-lg border border-slate-600 bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700">
+        &larr; Scheme Dashboard
+      </a>
+      <a href="{% url 'reports:all_members_report' %}?scheme={{ scheme.pk }}"
+         class="inline-flex items-center rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700">
+        All Members Report
+      </a>
+    </div>
+  </div>
+
+  {% if unlisted_policy_branches and can_edit %}
+  <section class="rounded-xl border border-amber-500/40 bg-amber-950/40 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-amber-100">
+    <div class="text-sm">
+      <strong class="block text-amber-300">Unlisted Sub-Branches Found on Imported Policies</strong>
+      <span class="text-xs text-amber-200">
+        {{ unlisted_policy_branches|join:", " }}
+      </span>
+    </div>
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="sync_from_policies">
+      <button type="submit" class="rounded-lg bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-700 shrink-0">
+        Sync from Imported Policies
+      </button>
+    </form>
+  </section>
+  {% endif %}
+
+  {% if can_edit %}
+  <section class="rounded-xl border border-slate-700/80 bg-slate-900/75 p-5 shadow space-y-4">
+    <h2 class="text-base font-bold text-white">Add Sub-Branch</h2>
+    <form method="post" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="create">
+      <div class="lg:col-span-2">
+        <label class="block text-xs font-semibold text-slate-300 mb-1">Sub-Branch Name <span class="text-rose-400">*</span></label>
+        <input type="text" name="name" required placeholder="e.g. Polokwane Office"
+               class="w-full rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-sm text-white">
+      </div>
+      <div>
+        <label class="block text-xs font-semibold text-slate-300 mb-1">Code (Optional)</label>
+        <input type="text" name="code" placeholder="e.g. PLK"
+               class="w-full rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-sm text-white">
+      </div>
+      <div>
+        <label class="block text-xs font-semibold text-slate-300 mb-1">City / Town</label>
+        <input type="text" name="city" placeholder="e.g. Polokwane"
+               class="w-full rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-sm text-white">
+      </div>
+      <div class="flex gap-2">
+        <div class="flex-1">
+          <label class="block text-xs font-semibold text-slate-300 mb-1">Phone</label>
+          <input type="text" name="phone" placeholder="015..."
+                 class="w-full rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-sm text-white">
+        </div>
+        <button type="submit" class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 shrink-0 self-end">
+          Add
+        </button>
+      </div>
+    </form>
+  </section>
+  {% endif %}
+
+  <!-- Edit Sub-Branch Modal / Inline Bar -->
+  {% if can_edit %}
+  <section x-show="editId !== null" x-cloak class="rounded-xl border border-blue-500/50 bg-slate-900/90 p-5 shadow space-y-3">
+    <div class="flex items-center justify-between">
+      <h2 class="text-base font-bold text-blue-300">Rename / Edit Sub-Branch</h2>
+      <button type="button" @click="editId = null" class="text-xs text-slate-400 hover:text-white">Cancel</button>
+    </div>
+    <p class="text-xs text-slate-300">Renaming a sub-branch automatically updates all existing policies under {{ scheme.name }} that use the old name.</p>
+    <form method="post" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="update">
+      <input type="hidden" name="sb_id" :value="editId">
+      <div class="lg:col-span-2">
+        <label class="block text-xs font-semibold text-slate-300 mb-1">Sub-Branch Name</label>
+        <input type="text" name="name" x-model="editName" required
+               class="w-full rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-sm text-white">
+      </div>
+      <div>
+        <label class="block text-xs font-semibold text-slate-300 mb-1">Code</label>
+        <input type="text" name="code" x-model="editCode"
+               class="w-full rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-sm text-white">
+      </div>
+      <div>
+        <label class="block text-xs font-semibold text-slate-300 mb-1">City / Town</label>
+        <input type="text" name="city" x-model="editCity"
+               class="w-full rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-sm text-white">
+      </div>
+      <div class="flex gap-2">
+        <div class="flex-1">
+          <label class="block text-xs font-semibold text-slate-300 mb-1">Phone</label>
+          <input type="text" name="phone" x-model="editPhone"
+                 class="w-full rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-sm text-white">
+        </div>
+        <button type="submit" class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 shrink-0 self-end">
+          Save
+        </button>
+      </div>
+    </form>
+  </section>
+  {% endif %}
+
+  <!-- Existing Sub-Branches Table -->
+  <section class="rounded-xl border border-gray-200 bg-white text-gray-900 shadow-sm overflow-x-auto">
+    <div class="border-b border-gray-100 px-5 py-4 flex items-center justify-between">
+      <h2 class="text-base font-semibold text-gray-900">Sub-Branches Under {{ scheme.name }}</h2>
+      <span class="text-xs text-gray-500">{{ sub_branches|length }} total</span>
+    </div>
+    <table class="min-w-full text-sm">
+      <thead class="bg-gray-50 text-xs uppercase text-gray-600">
+        <tr>
+          <th class="px-4 py-3 text-left">Sub-Branch Name</th>
+          <th class="px-3 py-3 text-left">Code</th>
+          <th class="px-3 py-3 text-left">City</th>
+          <th class="px-3 py-3 text-left">Phone</th>
+          <th class="px-3 py-3 text-right">Policies</th>
+          <th class="px-3 py-3 text-center">Status</th>
+          {% if can_edit %}
+          <th class="px-4 py-3 text-right">Actions</th>
+          {% endif %}
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-gray-100">
+        {% for sb in sub_branches %}
+        <tr class="hover:bg-gray-50">
+          <td class="px-4 py-3 font-semibold text-gray-900">{{ sb.name }}</td>
+          <td class="px-3 py-3 font-mono text-xs text-gray-600">{{ sb.code|default:"—" }}</td>
+          <td class="px-3 py-3 text-gray-600">{{ sb.city|default:"—" }}</td>
+          <td class="px-3 py-3 text-gray-600">{{ sb.phone|default:"—" }}</td>
+          <td class="px-3 py-3 text-right font-semibold text-indigo-700">
+            <a href="{% url 'reports:all_members_report' %}?scheme={{ scheme.pk }}&sub_branch={{ sb.name|urlencode }}" class="hover:underline">
+              {{ sb.policy_count }}
+            </a>
+          </td>
+          <td class="px-3 py-3 text-center">
+            {% if sb.is_active %}
+              <span class="inline-flex rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">Active</span>
+            {% else %}
+              <span class="inline-flex rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-semibold text-gray-600">Inactive</span>
+            {% endif %}
+          </td>
+          {% if can_edit %}
+          <td class="px-4 py-3 text-right space-x-2 whitespace-nowrap">
+            <button type="button"
+                    @click="editId = {{ sb.pk }}; editName = '{{ sb.name|escapejs }}'; editCode = '{{ sb.code|escapejs }}'; editCity = '{{ sb.city|escapejs }}'; editPhone = '{{ sb.phone|escapejs }}';"
+                    class="text-xs font-semibold text-blue-600 hover:underline">
+              Rename / Edit
+            </button>
+            <form method="post" class="inline">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="toggle">
+              <input type="hidden" name="sb_id" value="{{ sb.pk }}">
+              <button type="submit" class="text-xs font-semibold text-amber-600 hover:underline">
+                {% if sb.is_active %}Deactivate{% else %}Activate{% endif %}
+              </button>
+            </form>
+            <form method="post" class="inline" onsubmit="return confirm('Delete sub-branch {{ sb.name|escapejs }}?');">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="delete">
+              <input type="hidden" name="sb_id" value="{{ sb.pk }}">
+              <button type="submit" class="text-xs font-semibold text-rose-600 hover:underline">
+                Delete
+              </button>
+            </form>
+          </td>
+          {% endif %}
+        </tr>
+        {% empty %}
+        <tr>
+          <td colspan="{% if can_edit %}7{% else %}6{% endif %}" class="px-4 py-8 text-center text-gray-500">
+            No sub-branches added yet for {{ scheme.name }}. Add one above or sync from imported policies.
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+</div>
+{% endblock %}

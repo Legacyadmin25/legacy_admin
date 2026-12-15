@@ -39,7 +39,7 @@ from config.permissions import (
 )
 from branches.models import Branch
 from members.models import Policy
-from schemes.models import Plan, Scheme
+from schemes.models import Plan, Scheme, SchemeSubBranch
 from import_data.models import PolicyAmendmentRowLog
 from audit.models import AuditLog
 from settings_app.models import Agent
@@ -188,7 +188,7 @@ def export_all_members_report(policies, cover_title):
     rows = [
         [
             policy.scheme.name if policy.scheme else '',
-            policy.scheme.branch.name if policy.scheme and policy.scheme.branch_id else '',
+            policy.member_branch or (policy.scheme.branch.name if policy.scheme and policy.scheme.branch_id else ''),
             policy.policy_number or policy.unique_policy_number or '',
             policy.membership_number or '',
             f"{policy.member.first_name} {policy.member.last_name}",
@@ -223,7 +223,7 @@ def build_all_members_dataset(policies, title='All Members Report'):
     rows = [
         [
             policy.scheme.name if policy.scheme else '',
-            policy.scheme.branch.name if policy.scheme and policy.scheme.branch_id else '',
+            policy.member_branch or (policy.scheme.branch.name if policy.scheme and policy.scheme.branch_id else ''),
             policy.policy_number or policy.unique_policy_number or '',
             policy.membership_number or '',
             f"{policy.member.first_name} {policy.member.last_name}",
@@ -248,7 +248,7 @@ def build_all_members_dataset(policies, title='All Members Report'):
     return title, headers, rows
 
 
-def build_all_members_workbook(policies, selected_scheme=None, selected_branch=None, date_from=None, date_to=None):
+def build_all_members_workbook(policies, selected_scheme=None, selected_branch=None, selected_sub_branch=None, date_from=None, date_to=None):
     def _excel_safe(value):
         if value is None:
             return ''
@@ -352,11 +352,15 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
     header_lines = [
         f"Scheme Name: {scheme_name}",
         f"Branch Name: {branch_name}",
+    ]
+    if selected_sub_branch:
+        header_lines.append(f"Sub-Branch: {selected_sub_branch}")
+    header_lines.extend([
         f"Date From: {_format_header_date(date_from)} | Date To: {_format_header_date(date_to)}",
         f"FSP Number: {fsp_number}" if fsp_number else "FSP Number: -",
         f"Contacts: {contacts_text}" if contacts_text else "Contacts: -",
         f"Address: {address_text}" if address_text else "Address: -",
-    ]
+    ])
 
     worksheet.merge_cells('A1:F1')
     header_cell = worksheet['A1']
@@ -417,7 +421,7 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
         )
 
         scheme_label = scheme.name if scheme else ''
-        branch_label = branch.name if branch else ''
+        branch_label = policy.member_branch or (branch.name if branch else '')
         start_or_inception = policy.start_date or policy.inception_date
         cover_date = policy.cover_date
         policy_num = policy.policy_number or policy.unique_policy_number or ''
@@ -799,7 +803,7 @@ def build_payment_allocation_dataset(allocations, cover_month, report_version):
     title = f"Payment Allocation Report {cover_month.strftime('%B %Y')} ({report_version.title()})"
     if report_version == 'scheme':
         headers = [
-            'Paid Date', 'Cover Month', 'Scheme', 'Policy Number', 'Client Name', 'Product', 'Payment Method',
+            'Paid Date', 'Cover Month', 'Scheme', 'Sub-Branch', 'Policy Number', 'Client Name', 'Product', 'Payment Method',
             'Allocated Amount', 'Retail Rate', 'Wholesale Amount', 'Agent Commission', 'Agent Name', 'Agent Code'
         ]
         rows = [
@@ -807,6 +811,7 @@ def build_payment_allocation_dataset(allocations, cover_month, report_version):
                 allocation.payment.date.isoformat(),
                 allocation.coverage_month.strftime('%Y-%m'),
                 allocation.scheme.name if allocation.scheme else '',
+                (allocation.policy.member_branch or '') if allocation.policy_id else '',
                 allocation.policy.policy_number,
                 f"{allocation.member.first_name} {allocation.member.last_name}",
                 allocation.product_name or (allocation.plan.name if allocation.plan else ''),
@@ -821,7 +826,7 @@ def build_payment_allocation_dataset(allocations, cover_month, report_version):
         ]
     else:
         headers = [
-            'Paid Date', 'Cover Month', 'Scheme', 'Underwriter', 'Policy Number', 'Client Name', 'Product', 'Payment Method',
+            'Paid Date', 'Cover Month', 'Scheme', 'Sub-Branch', 'Underwriter', 'Policy Number', 'Client Name', 'Product', 'Payment Method',
             'Allocated Amount', 'Retail Rate', 'Underwriter Premium', 'Admin Fee', 'Scheme Fee', 'Branch Fee',
             'Manager Fee', 'Cash Payout', 'Loyalty Programme', 'Service Fee', 'Other Fees',
             'Wholesale Total', 'Legacy Guard Portion', 'Net Margin %', 'Agent Commission', 'Agent Name', 'Agent Code'
@@ -831,6 +836,7 @@ def build_payment_allocation_dataset(allocations, cover_month, report_version):
                 allocation.payment.date.isoformat(),
                 allocation.coverage_month.strftime('%Y-%m'),
                 allocation.scheme.name if allocation.scheme else '',
+                (allocation.policy.member_branch or '') if allocation.policy_id else '',
                 allocation.underwriter_name or (allocation.plan.underwriter if allocation.plan else ''),
                 allocation.policy.policy_number,
                 f"{allocation.member.first_name} {allocation.member.last_name}",
@@ -860,12 +866,12 @@ def build_payment_allocation_dataset(allocations, cover_month, report_version):
 
 def build_amendments_dataset(entries):
     headers = [
-        'Date', 'Source', 'Scheme', 'Policy Number', 'UW Policy No.', 'Membership Number', 'Client', 'Entity',
+        'Date', 'Source', 'Scheme', 'Sub-Branch', 'Policy Number', 'UW Policy No.', 'Membership Number', 'Client', 'Entity',
         'Amendment', 'Old Value', 'New Value', 'Changed By', 'Reference', 'Reason / Notes'
     ]
     rows = [
         [
-            entry['date'], entry['source'], entry['scheme'], entry['policy_number'], entry.get('uw_policy_number', ''),
+            entry['date'], entry['source'], entry['scheme'], entry.get('sub_branch', ''), entry['policy_number'], entry.get('uw_policy_number', ''),
             entry['membership_number'], entry['client'], entry['entity'], entry['field'], entry['old_value'],
             entry['new_value'], entry['changed_by'], entry['reference'], entry['notes']
         ] for entry in entries
@@ -915,7 +921,7 @@ AMENDMENT_FIELD_LABELS = {
 }
 
 
-def collect_amendment_entries(filter_scheme='', filter_branch='', start_date='', end_date='', source='', search_term=''):
+def collect_amendment_entries(filter_scheme='', filter_branch='', filter_sub_branch='', start_date='', end_date='', source='', search_term=''):
     entries = []
 
     import_logs = PolicyAmendmentRowLog.objects.filter(status='success').exclude(changes={}).select_related(
@@ -933,6 +939,8 @@ def collect_amendment_entries(filter_scheme='', filter_branch='', start_date='',
         if filter_scheme and (not policy or str(policy.scheme_id) != str(filter_scheme)):
             continue
         if filter_branch and (not policy or str(policy.scheme.branch_id if policy and policy.scheme_id else '') != str(filter_branch)):
+            continue
+        if filter_sub_branch and (not policy or (policy.member_branch or '').strip().lower() != filter_sub_branch.lower()):
             continue
         if source and source != 'import':
             continue
@@ -966,6 +974,7 @@ def collect_amendment_entries(filter_scheme='', filter_branch='', start_date='',
                 'date': log.import_batch.uploaded_at.strftime('%Y-%m-%d %H:%M'),
                 'source': 'Import Amendment',
                 'scheme': policy.scheme.name if policy and policy.scheme else '',
+                'sub_branch': policy.member_branch if policy else '',
                 'policy_number': policy.policy_number if policy else '',
                 'uw_policy_number': policy.underwriter_policy_number if policy else '',
                 'membership_number': log.membership_number,
@@ -1001,6 +1010,8 @@ def collect_amendment_entries(filter_scheme='', filter_branch='', start_date='',
             continue
         if filter_branch and (not policy or str(policy.scheme.branch_id if policy and policy.scheme_id else '') != str(filter_branch)):
             continue
+        if filter_sub_branch and (not policy or (policy.member_branch or '').strip().lower() != filter_sub_branch.lower()):
+            continue
         data = log.data or {}
         client_name = f"{policy.member.first_name} {policy.member.last_name}" if policy and policy.member_id else log.object_repr
         if search_term:
@@ -1018,6 +1029,7 @@ def collect_amendment_entries(filter_scheme='', filter_branch='', start_date='',
             'date': log.timestamp.strftime('%Y-%m-%d %H:%M'),
             'source': 'Audit Update',
             'scheme': policy.scheme.name if policy and policy.scheme else '',
+            'sub_branch': policy.member_branch if policy else '',
             'policy_number': policy.policy_number if policy else '',
             'uw_policy_number': policy.underwriter_policy_number if policy else '',
             'membership_number': policy.membership_number if policy else '',
@@ -1064,6 +1076,28 @@ def get_available_underwriters(user):
     plans_qs = filter_by_user_scope(Plan.objects.all(), user, Plan)
     names = sorted({(name or '').strip() for name in plans_qs.values_list('underwriter', flat=True) if (name or '').strip()})
     return names
+
+
+def get_available_sub_branches(user, filter_scheme='', filter_branch=''):
+    schemes_qs = filter_by_user_scope(Scheme.objects.all(), user, Scheme)
+    policies_qs = filter_by_user_scope(Policy.objects.all(), user, Policy)
+    if filter_scheme:
+        schemes_qs = schemes_qs.filter(pk=filter_scheme)
+        policies_qs = policies_qs.filter(scheme_id=filter_scheme)
+    if filter_branch:
+        schemes_qs = schemes_qs.filter(branch_id=filter_branch)
+        policies_qs = policies_qs.filter(scheme__branch_id=filter_branch)
+
+    seen = {}
+    for name in SchemeSubBranch.objects.filter(scheme__in=schemes_qs, is_active=True).values_list('name', flat=True):
+        clean = (name or '').strip()
+        if clean and clean.lower() not in seen:
+            seen[clean.lower()] = clean
+    for name in policies_qs.exclude(member_branch='').values_list('member_branch', flat=True).distinct():
+        clean = (name or '').strip()
+        if clean and clean.lower() not in seen:
+            seen[clean.lower()] = clean
+    return sorted(seen.values(), key=str.lower)
 
 
 def get_available_report_options(user):
@@ -1113,6 +1147,7 @@ def build_report_redirect(report_key, request):
     if report_key == 'all_members':
         params = {
             'branch': request.GET.get('branch', '').strip(),
+            'sub_branch': request.GET.get('sub_branch', '').strip(),
             'scheme': request.GET.get('scheme', '').strip(),
             'agent': request.GET.get('agent', '').strip(),
             'underwriter': request.GET.get('underwriter', '').strip(),
@@ -1123,6 +1158,7 @@ def build_report_redirect(report_key, request):
     elif report_key == 'payment_admin':
         params = {
             'branch': request.GET.get('branch', '').strip(),
+            'sub_branch': request.GET.get('sub_branch', '').strip(),
             'scheme': request.GET.get('scheme', '').strip(),
             'agent': request.GET.get('agent', '').strip(),
             'underwriter': request.GET.get('underwriter', '').strip(),
@@ -1134,6 +1170,7 @@ def build_report_redirect(report_key, request):
     elif report_key == 'payment_scheme':
         params = {
             'branch': request.GET.get('branch', '').strip(),
+            'sub_branch': request.GET.get('sub_branch', '').strip(),
             'scheme': request.GET.get('scheme', '').strip(),
             'agent': request.GET.get('agent', '').strip(),
             'search': request.GET.get('search', '').strip(),
@@ -1144,6 +1181,7 @@ def build_report_redirect(report_key, request):
     elif report_key == 'insurer_bordereau':
         params = {
             'branch': request.GET.get('branch', '').strip(),
+            'sub_branch': request.GET.get('sub_branch', '').strip(),
             'scheme': request.GET.get('scheme', '').strip(),
             'underwriter': request.GET.get('underwriter', '').strip(),
             'search': request.GET.get('search', '').strip(),
@@ -1161,6 +1199,7 @@ def build_report_redirect(report_key, request):
     elif report_key == 'amendments':
         params = {
             'branch': request.GET.get('branch', '').strip(),
+            'sub_branch': request.GET.get('sub_branch', '').strip(),
             'scheme': request.GET.get('scheme', '').strip(),
             'search': request.GET.get('search', '').strip(),
             'start_date': request.GET.get('start_date', '').strip(),
@@ -1192,6 +1231,8 @@ def all_members_report(request):
     underwriters = get_available_underwriters(request.user)
     filter_scheme = request.GET.get('scheme', '').strip()
     filter_branch = request.GET.get('branch', '').strip()
+    filter_sub_branch = request.GET.get('sub_branch', '').strip()
+    sub_branches = get_available_sub_branches(request.user, filter_scheme=filter_scheme, filter_branch=filter_branch)
     filter_agent = request.GET.get('agent', '').strip()
     filter_underwriter = request.GET.get('underwriter', '').strip()
     filter_status = request.GET.get('status', '').strip()
@@ -1215,6 +1256,8 @@ def all_members_report(request):
     )
     if filter_branch:
         policies = policies.filter(scheme__branch_id=filter_branch)
+    if filter_sub_branch:
+        policies = policies.filter(member_branch__iexact=filter_sub_branch)
     if filter_agent:
         policies = policies.filter(underwritten_by_id=filter_agent)
     if date_from:
@@ -1248,6 +1291,7 @@ def all_members_report(request):
                 policies,
                 selected_scheme=selected_scheme,
                 selected_branch=selected_branch,
+                selected_sub_branch=filter_sub_branch or None,
                 date_from=date_from or None,
                 date_to=date_to or None,
             )
@@ -1309,6 +1353,7 @@ def all_members_report(request):
 
     return render(request, 'reports/all_members_report.html', {
         'branches': branches,
+        'sub_branches': sub_branches,
         'agents': agents,
         'underwriters': underwriters,
         'schemes': schemes,
@@ -1320,6 +1365,7 @@ def all_members_report(request):
         'date_to': date_to,
         'report_hub_url': build_hub_url('all_members', {
             'branch': filter_branch,
+            'sub_branch': filter_sub_branch,
             'scheme': filter_scheme,
             'agent': filter_agent,
             'underwriter': filter_underwriter,
@@ -1329,6 +1375,7 @@ def all_members_report(request):
             'date_to': date_to,
         }),
         'filter_branch': filter_branch,
+        'filter_sub_branch': filter_sub_branch,
         'filter_agent': filter_agent,
         'filter_underwriter': filter_underwriter,
         'filter_scheme': filter_scheme,
@@ -1349,6 +1396,8 @@ def payment_allocation_report(request):
     underwriters = get_available_underwriters(request.user)
     filter_branch = request.GET.get('branch', '').strip()
     filter_scheme = request.GET.get('scheme', '').strip()
+    filter_sub_branch = request.GET.get('sub_branch', '').strip()
+    sub_branches = get_available_sub_branches(request.user, filter_scheme=filter_scheme, filter_branch=filter_branch)
     filter_agent = request.GET.get('agent', '').strip()
     filter_underwriter = request.GET.get('underwriter', '').strip()
     search_term = request.GET.get('search', '').strip()
@@ -1367,6 +1416,8 @@ def payment_allocation_report(request):
 
     if filter_branch:
         allocations = allocations.filter(scheme__branch_id=filter_branch)
+    if filter_sub_branch:
+        allocations = allocations.filter(policy__member_branch__iexact=filter_sub_branch)
     if filter_scheme:
         allocations = allocations.filter(scheme_id=filter_scheme)
     if filter_agent:
@@ -1452,11 +1503,13 @@ def payment_allocation_report(request):
     return render(request, 'reports/payment_allocation_report.html', {
         'allocations': allocations,
         'branches': branches,
+        'sub_branches': sub_branches,
         'agents': agents,
         'underwriters': underwriters,
         'schemes': schemes,
         'report_hub_url': build_hub_url(f'payment_{report_version}', {
             'branch': filter_branch,
+            'sub_branch': filter_sub_branch,
             'scheme': filter_scheme,
             'agent': filter_agent,
             'underwriter': filter_underwriter,
@@ -1464,6 +1517,7 @@ def payment_allocation_report(request):
             'cover_month': cover_month.strftime('%Y-%m'),
         }),
         'filter_branch': filter_branch,
+        'filter_sub_branch': filter_sub_branch,
         'filter_scheme': filter_scheme,
         'filter_agent': filter_agent,
         'filter_underwriter': filter_underwriter,
@@ -1488,6 +1542,8 @@ def insurer_bordereau_report(request):
     underwriters = get_available_underwriters(request.user)
     filter_branch = request.GET.get('branch', '').strip()
     filter_scheme = request.GET.get('scheme', '').strip()
+    filter_sub_branch = request.GET.get('sub_branch', '').strip()
+    sub_branches = get_available_sub_branches(request.user, filter_scheme=filter_scheme, filter_branch=filter_branch)
     filter_underwriter = request.GET.get('underwriter', '').strip()
     search_term = request.GET.get('search', '').strip()
     expand_sub = request.GET.get('expand_sub', '1') != '0'
@@ -1506,6 +1562,8 @@ def insurer_bordereau_report(request):
         allocations = allocations.filter(coverage_month=cover_month)
     if filter_branch:
         allocations = allocations.filter(scheme__branch_id=filter_branch)
+    if filter_sub_branch:
+        allocations = allocations.filter(policy__member_branch__iexact=filter_sub_branch)
     if filter_scheme:
         allocations = allocations.filter(scheme_id=filter_scheme)
     if filter_underwriter:
@@ -1537,7 +1595,7 @@ def insurer_bordereau_report(request):
         month_label = cover_month.strftime('%B %Y') if cover_month else 'All Months'
         title = f"Insurer Bordereau - {month_label}"
         headers = [
-            'Policy Number', 'UW Policy Number', 'Base Policy', 'Sub-Policy', 'Scheme', 'Underwriter',
+            'Policy Number', 'UW Policy Number', 'Base Policy', 'Sub-Policy', 'Scheme', 'Sub-Branch', 'Underwriter',
             'Main Member', 'Plan Type', 'Plan Code', 'Wholesale Premium',
             'Underwriter Payable', 'Legacy Guard Portion', 'Net Margin %', 'Agent Commission',
         ]
@@ -1548,6 +1606,7 @@ def insurer_bordereau_report(request):
                 r['base_policy_number'],
                 'Yes' if r['is_sub_policy'] else 'No',
                 r['scheme_name'],
+                r.get('sub_branch', ''),
                 r['underwriter'],
                 r['main_member'],
                 r['plan_name'],
@@ -1581,6 +1640,7 @@ def insurer_bordereau_report(request):
 
     return render(request, 'reports/insurer_bordereau_report.html', {
         'branches': branches,
+        'sub_branches': sub_branches,
         'schemes': schemes,
         'underwriters': underwriters,
         'rows': rows,
@@ -1588,11 +1648,13 @@ def insurer_bordereau_report(request):
         'cover_month': cover_month,
         'expand_sub': expand_sub,
         'filter_branch': filter_branch,
+        'filter_sub_branch': filter_sub_branch,
         'filter_scheme': filter_scheme,
         'filter_underwriter': filter_underwriter,
         'search_term': search_term,
         'report_hub_url': build_hub_url('insurer_bordereau', {
             'branch': filter_branch,
+            'sub_branch': filter_sub_branch,
             'scheme': filter_scheme,
             'underwriter': filter_underwriter,
             'search': search_term,
@@ -1614,6 +1676,8 @@ def reconciliation_summary_report(request):
     underwriters = get_available_underwriters(request.user)
     filter_branch = request.GET.get('branch', '').strip()
     filter_scheme = request.GET.get('scheme', '').strip()
+    filter_sub_branch = request.GET.get('sub_branch', '').strip()
+    sub_branches = get_available_sub_branches(request.user, filter_scheme=filter_scheme, filter_branch=filter_branch)
     filter_underwriter = request.GET.get('underwriter', '').strip()
     cover_month = parse_month_param(request.GET.get('cover_month')) or timezone.now().date().replace(day=1)
 
@@ -1746,16 +1810,22 @@ def generate_report(request):
 
     report_descriptions = {option['key']: option['description'] for option in report_options}
 
+    filter_branch = request.GET.get('branch', '').strip()
+    filter_scheme = request.GET.get('scheme', '').strip()
+    filter_sub_branch = request.GET.get('sub_branch', '').strip()
+
     return render(request, 'reports/report_hub.html', {
         'branches': get_user_branches(request.user).order_by('name'),
+        'sub_branches': get_available_sub_branches(request.user, filter_scheme=filter_scheme, filter_branch=filter_branch),
         'schemes': filter_by_user_scope(Scheme.objects.select_related('branch').order_by('name'), request.user, Scheme),
         'agents': filter_by_user_scope(Agent.objects.select_related('scheme').order_by('full_name'), request.user, Agent),
         'underwriters': get_available_underwriters(request.user),
         'report_options': report_options,
         'selected_report': selected_report,
         'selected_report_description': report_descriptions.get(selected_report, ''),
-        'filter_branch': request.GET.get('branch', '').strip(),
-        'filter_scheme': request.GET.get('scheme', '').strip(),
+        'filter_branch': filter_branch,
+        'filter_sub_branch': filter_sub_branch,
+        'filter_scheme': filter_scheme,
         'filter_agent': request.GET.get('agent', '').strip(),
         'filter_underwriter': request.GET.get('underwriter', '').strip(),
         'filter_status': request.GET.get('status', '').strip(),
@@ -1774,6 +1844,8 @@ def amendments_report(request):
     schemes = filter_by_user_scope(Scheme.objects.select_related('branch').order_by('name'), request.user, Scheme)
     filter_branch = request.GET.get('branch', '').strip()
     filter_scheme = request.GET.get('scheme', '').strip()
+    filter_sub_branch = request.GET.get('sub_branch', '').strip()
+    sub_branches = get_available_sub_branches(request.user, filter_scheme=filter_scheme, filter_branch=filter_branch)
     start_date = request.GET.get('start_date', '').strip()
     end_date = request.GET.get('end_date', '').strip()
     source = request.GET.get('source', '').strip()
@@ -1782,6 +1854,7 @@ def amendments_report(request):
     entries = collect_amendment_entries(
         filter_scheme=filter_scheme,
         filter_branch=filter_branch,
+        filter_sub_branch=filter_sub_branch,
         start_date=start_date,
         end_date=end_date,
         source=source,
@@ -1799,10 +1872,12 @@ def amendments_report(request):
 
     return render(request, 'reports/amendments_report.html', {
         'branches': branches,
+        'sub_branches': sub_branches,
         'schemes': schemes,
         'entries': entries,
         'report_hub_url': build_hub_url('amendments', {
             'branch': filter_branch,
+            'sub_branch': filter_sub_branch,
             'scheme': filter_scheme,
             'search': search_term,
             'start_date': start_date,
@@ -1810,6 +1885,7 @@ def amendments_report(request):
             'source': source,
         }),
         'filter_branch': filter_branch,
+        'filter_sub_branch': filter_sub_branch,
         'filter_scheme': filter_scheme,
         'start_date': start_date,
         'end_date': end_date,

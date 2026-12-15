@@ -33,7 +33,7 @@ from members.services_policy_pricing import (
     sync_missing_included_dependent_covers,
 )
 from payments.models import Payment, calculate_agent_commission
-from schemes.models import Plan, Scheme
+from schemes.models import Plan, Scheme, SchemeSubBranch
 from settings_app.models import Agent
 from sms_templates.models import SMSTemplate
 from utils.easypay import ensure_valid_easypay_number, format_easypay_display, is_easypay_configured
@@ -963,6 +963,20 @@ def policy_detail(request, policy_id):
     spouse_extra_premium = policy_pricing.get('spouse_extra_premium', Decimal('0.00'))
     covered_dependents_count = len(dependents) + (1 if spouse_present else 0)
 
+    scheme_sub_branches = (
+        list(
+            SchemeSubBranch.objects.filter(scheme=policy.scheme, is_active=True)
+            .order_by('name')
+            .values_list('name', flat=True)
+        )
+        if policy.scheme_id
+        else []
+    )
+    if policy.member_branch and policy.member_branch not in scheme_sub_branches:
+        scheme_sub_branches_options = list(scheme_sub_branches) + [policy.member_branch]
+    else:
+        scheme_sub_branches_options = scheme_sub_branches
+
     context = {
         'policy': policy,
         'member': policy.member,
@@ -984,6 +998,7 @@ def policy_detail(request, policy_id):
         'dependent_tiers_json': dependent_tiers_json,
         'editing_dependent_cover': float(editing_dependent.cover_amount) if editing_dependent and editing_dependent.cover_amount is not None else '',
         'plan_allowances': get_remaining_allowances(policy),
+        'scheme_sub_branches': scheme_sub_branches_options,
         'referring_agent_commission': referring_agent_commission,
         'referring_agent_rule': referring_agent_rule,
         'total_beneficiary_share': total_beneficiary_share,

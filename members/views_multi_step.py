@@ -22,7 +22,7 @@ from django.views.generic import ListView
 from branches.models import Bank
 from config.permissions import filter_by_user_scope, get_user_schemes, is_read_only_user, user_has_role
 from legacyadmin.security import check_rate_limit, get_client_ip, is_honeypot_tripped
-from schemes.models import Plan, Scheme
+from schemes.models import Plan, Scheme, SchemeSubBranch
 from settings_app.models import Agent
 from utils.easypay import ensure_valid_easypay_number, is_easypay_configured
 
@@ -353,6 +353,7 @@ def step2_policy_details(request, policy):
         initial_data = {
             'scheme': policy.scheme,
             'plan': policy.plan,
+            'member_branch': policy.member_branch,
             'start_date': policy.start_date or timezone.now().date(),
             'inception_date': policy.inception_date,
             'cover_date': policy.cover_date,
@@ -390,6 +391,7 @@ def step2_policy_details(request, policy):
         plans_data.append({
             'id': plan.id,
             'name': plan.name,
+            'scheme_id': plan.scheme_id,
             'scheme_name': plan.scheme.name if plan.scheme_id else '',
             'description': plan.description or '',
             'premium': retail_rate,
@@ -414,6 +416,11 @@ def step2_policy_details(request, policy):
             'underwriter': plan.underwriter or '',
         })
 
+    scheme_sub_branches = list(
+        SchemeSubBranch.objects.filter(scheme__in=schemes_qs, is_active=True)
+        .order_by('scheme__name', 'name')
+    )
+
     context = _base_wizard_context(request, policy, 2)
     context.update({
         'form': form,
@@ -421,6 +428,8 @@ def step2_policy_details(request, policy):
         'plans_data': plans_data,
         'plans_json': json.dumps(plans_json_list),
         'available_plans': plans_data,
+        'scheme_sub_branches': scheme_sub_branches,
+        'selected_member_branch': policy.member_branch or '',
     })
     return render(request, 'members/step2_policy_details.html', context)
 

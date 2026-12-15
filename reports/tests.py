@@ -515,3 +515,154 @@ class ReportPermissionTests(TestCase):
         self.assertContains(hub_response, 'Payment Report: Admin')
         self.assertContains(hub_response, 'Payment Report: Scheme')
         self.assertContains(hub_response, 'Amendments Report')
+
+
+class ReportSubBranchFilteringTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username='sub_reporter',
+            password='Password@2026!',
+            is_superuser=True,
+            is_staff=True,
+        )
+        self.client.force_login(self.user)
+        self.bank = Bank.objects.create(name='FNB', branch_code='250655')
+        self.branch = Branch.objects.create(name='LGGS', bank=self.bank, code='LGGS')
+        self.scheme = Scheme.objects.create(
+            branch=self.branch,
+            name='RAPH FUNERALS',
+            prefix='RAPH',
+            registration_no='REG-SB',
+            fsp_number='FSP-SB',
+            email='sb@example.com',
+            phone='0820000001',
+        )
+        from schemes.models import SchemeSubBranch
+        SchemeSubBranch.objects.create(scheme=self.scheme, name='Polokwane')
+        SchemeSubBranch.objects.create(scheme=self.scheme, name='Thohoyandou')
+
+        self.plan = Plan.objects.create(
+            name='Family R15k',
+            scheme=self.scheme,
+            underwriter='Clientele',
+            policy_type='cash',
+            premium=Decimal('162.00'),
+            main_cover=Decimal('15000.00'),
+            main_uw_cover=Decimal('15000.00'),
+            main_uw_premium=Decimal('97.00'),
+        )
+        m1 = Member.objects.create(
+            first_name='Alpha',
+            last_name='Ndou',
+            gender='Male',
+            date_of_birth=date(1990, 1, 1),
+            phone_number='0821112222',
+        )
+        m2 = Member.objects.create(
+            first_name='Beta',
+            last_name='Baloyi',
+            gender='Female',
+            date_of_birth=date(1992, 2, 2),
+            phone_number='0823334444',
+        )
+        self.p_pol = Policy.objects.create(
+            member=m1,
+            scheme=self.scheme,
+            plan=self.plan,
+            policy_number='RAPH-POL1',
+            membership_number='RAPH-POL1',
+            member_branch='Polokwane',
+            status='active',
+            start_date=date(2026, 4, 1),
+            cover_date=date(2026, 12, 31),
+        )
+        self.p_tho = Policy.objects.create(
+            member=m2,
+            scheme=self.scheme,
+            plan=self.plan,
+            policy_number='RAPH-THO1',
+            membership_number='RAPH-THO1',
+            member_branch='Thohoyandou',
+            status='active',
+            start_date=date(2026, 4, 1),
+            cover_date=date(2026, 12, 31),
+        )
+        pay1 = Payment.objects.create(
+            member=m1, policy=self.p_pol, amount=Decimal('162.00'),
+            date=date(2026, 5, 5), payment_method='EFT', status='COMPLETED', created_by=self.user,
+        )
+        pay1.create_default_allocation(date(2026, 5, 1), created_by=self.user)
+        pay2 = Payment.objects.create(
+            member=m2, policy=self.p_tho, amount=Decimal('162.00'),
+            date=date(2026, 5, 6), payment_method='EFT', status='COMPLETED', created_by=self.user,
+        )
+        pay2.create_default_allocation(date(2026, 5, 1), created_by=self.user)
+
+        from django.contrib.contenttypes.models import ContentType
+        ct = ContentType.objects.get_for_model(Policy)
+        AuditLog.objects.create(
+            user=self.user, username=self.user.username, action='update',
+            content_type=ct, object_id=self.p_pol.pk, object_repr=self.p_pol.policy_number,
+            data={'field': 'status', 'old_value': 'waiting', 'new_value': 'active'},
+        )
+        AuditLog.objects.create(
+            user=self.user, username=self.user.username, action='update',
+            content_type=ct, object_id=self.p_tho.pk, object_repr=self.p_tho.policy_number,
+            data={'field': 'status', 'old_value': 'waiting', 'new_value': 'active'},
+        )
+
+    def test_all_reports_filter_and_export_by_sub_branch(self):
+        # 1. All Members HTML & Excel
+        all_resp = self.client.get(reverse('reports:all_members_report'), {'sub_branch': 'Polokwane'})
+        self.assertEqual(all_resp.status_code, 200)
+        self.assertContains(all_resp, 'RAPH-POL1')
+        self.assertNotContains(all_resp, 'RAPH-THO1')
+
+        xl_resp = self.client.get(reverse('reports:all_members_report'), {'sub_branch': 'Polokwane', 'export': 'excel'})
+        wb = load_workbook(io.BytesIO(xl_resp.content))
+        ws = wb.active
+        self.assertEqual(ws['B6'].value, 'Polokwane')
+
+        # 2. Payment Allocation HTML & Excel
+        pa_resp = self.client.get(
+            reverse('reports:payment_allocation_report'),
+            {'version': 'scheme', 'cover_month': '2026-05', 'sub_branch': 'Polokwane'},
+        )
+        self.assertEqual(pa_resp.status_code, 200)
+        self.assertContains(pa_resp, 'RAPH-POL1')
+        self.assertNotContains(pa_resp, 'RAPH-THO1')
+
+        pa_xl = self.client.get(
+            reverse('reports:payment_allocation_report'),
+            {'version': 'scheme', 'cover_month': '2026-05', 'sub_branch': 'Polokwane', 'export': 'excel'},
+        )
+        wb_pa = load_workbook(io.BytesIO(pa_xl.content))
+        ws_pa = wb_pa.active
+        headers_pa = [ws_pa.cell(row=3, column=c).value for c in range(1, ws_pa.max_column + 1)]
+        self.assertIn('Sub-Branch', headers_pa)
+        self.assertEqual(ws_pa.cell(row=4, column=headers_pa.index('Sub-Branch') + 1).value, 'Polokwane')
+
+        # 3. Insurer Bordereau HTML & Excel
+        bord_resp = self.client.get(
+            reverse('reports:insurer_bordereau_report'),
+            {'cover_month': '2026-05', 'sub_branch': 'Polokwane'},
+        )
+        self.assertEqual(bord_resp.status_code, 200)
+        self.assertContains(bord_resp, 'RAPH-POL1')
+        self.assertNotContains(bord_resp, 'RAPH-THO1')
+
+        bord_xl = self.client.get(
+            reverse('reports:insurer_bordereau_report'),
+            {'cover_month': '2026-05', 'sub_branch': 'Polokwane', 'export': 'excel'},
+        )
+        wb_b = load_workbook(io.BytesIO(bord_xl.content))
+        ws_b = wb_b.active
+        headers_b = [ws_b.cell(row=3, column=c).value for c in range(1, ws_b.max_column + 1)]
+        self.assertIn('Sub-Branch', headers_b)
+        self.assertEqual(ws_b.cell(row=4, column=headers_b.index('Sub-Branch') + 1).value, 'Polokwane')
+
+        # 4. Amendments Report HTML
+        amd_resp = self.client.get(reverse('reports:amendments_report'), {'sub_branch': 'Polokwane'})
+        self.assertEqual(amd_resp.status_code, 200)
+        self.assertContains(amd_resp, 'RAPH-POL1')
+        self.assertNotContains(amd_resp, 'RAPH-THO1')

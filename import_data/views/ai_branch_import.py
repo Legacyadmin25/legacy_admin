@@ -49,7 +49,7 @@ from members.services_policy_pricing import (
 )
 from members.utils_public_enrollment import extract_dob_from_id, extract_gender_from_id
 from reports.services import luhn_sa_id_valid, normalize_relationship, validate_insured_life
-from schemes.models import Plan, Scheme
+from schemes.models import Plan, Scheme, SchemeSubBranch
 from schemes.services_plan_catalog import resolve_plan_by_code
 from settings_app.models import AISettings
 from settings_app.utils.ai_providers import (
@@ -1663,6 +1663,10 @@ def branch_ai_import_commit(request, batch_id):
             if Policy.objects.filter(policy_number=unique_pol_no).exists():
                 unique_pol_no = None  # Let Policy.save() generate unique code while preserving membership_number
 
+            clean_sub_branch = (r.member_branch or '').strip()[:120]
+            if clean_sub_branch and scheme and not SchemeSubBranch.objects.filter(scheme=scheme, name__iexact=clean_sub_branch).exists():
+                SchemeSubBranch.objects.create(scheme=scheme, name=clean_sub_branch)
+
             policy = Policy.objects.create(
                 member=member,
                 scheme=scheme,
@@ -1672,7 +1676,7 @@ def branch_ai_import_commit(request, batch_id):
                 underwriter_policy_number=(r.underwriter_policy_number or '').strip()[:100],
                 unique_policy_number=r.policy_number[:50],
                 base_policy_number=base_no[:50],
-                member_branch=r.member_branch[:120],
+                member_branch=clean_sub_branch,
                 status=_normalize_policy_status(r.policy_status),
                 payment_method='EFT',
                 eft_agreed=True,

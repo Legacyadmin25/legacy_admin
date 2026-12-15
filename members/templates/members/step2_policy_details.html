@@ -233,6 +233,7 @@
                 {% endif %}
                 <div class="plan-card {% if not plan.in_member_scheme %}disabled{% endif %} {% if form.plan.value == plan.id %}selected{% endif %}" 
                      data-plan-id="{{ plan.id }}"
+                     data-scheme-id="{{ plan.scheme_id }}"
                      data-premium-amount="{{ plan.premium }}"
                      data-cover-amount="{{ plan.cover_amount }}"
                      data-spouses-allowed="{{ plan.spouses_allowed }}"
@@ -346,6 +347,18 @@
                   {% endif %}
                 </div>
               </div>
+
+              {% if scheme_sub_branches %}
+              <div class="form-group" id="sub-branch-group">
+                <label for="id_member_branch" class="block text-sm font-medium text-gray-700 mb-1">Sub-Branch / Office</label>
+                <select name="member_branch" id="id_member_branch" class="block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 sm:text-sm">
+                  <option value="">— Head Office / None —</option>
+                  {% for sb in scheme_sub_branches %}
+                    <option value="{{ sb.name }}" data-scheme-id="{{ sb.scheme_id }}" {% if selected_member_branch == sb.name %}selected{% endif %}>{{ sb.name }}</option>
+                  {% endfor %}
+                </select>
+              </div>
+              {% endif %}
               
               <!-- Cover Amount -->
               <div class="form-group" id="cover-amount-group" style="display: none;">
@@ -610,6 +623,27 @@ window.selectPlan = function(cardElement, planId) {
   updateMemberAllowances(spousesAllowed, childrenAllowed, extendedAllowed);
   updatePremiumAndCoverDisplays(premiumAmount, coverAmount, policyType);
   updateTierInformation(planTiers);
+
+  const subBranchGroup = document.getElementById('sub-branch-group');
+  const subBranchSelect = document.getElementById('id_member_branch');
+  const schemeId = cardElement.getAttribute('data-scheme-id');
+  if (subBranchGroup && subBranchSelect && schemeId) {
+    let visibleCount = 0;
+    Array.from(subBranchSelect.options).forEach(opt => {
+      if (!opt.value) {
+        opt.hidden = false;
+        return;
+      }
+      const matches = opt.getAttribute('data-scheme-id') === schemeId;
+      opt.hidden = !matches;
+      if (matches) {
+        visibleCount++;
+      } else if (opt.selected) {
+        opt.selected = false;
+      }
+    });
+    subBranchGroup.style.display = visibleCount > 0 ? '' : 'none';
+  }
 };
 
 window.validateForm = function(event) {

@@ -49,6 +49,10 @@
                             </div>
                         </div>
                         <div class="flex space-x-2">
+                            <a href="{% url 'schemes:sub_branches' sch.id %}"
+                               class="inline-flex items-center bg-teal-600 hover:bg-teal-700 text-white px-3.5 py-2 rounded">
+                                Sub-Branches
+                            </a>
                             <a href="{% url 'schemes:scheme_edit' sch.id %}" 
                                class="inline-flex items-center bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded">
                                 Edit

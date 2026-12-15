@@ -1,10 +1,16 @@
 from django.contrib import admin
-from .models import Scheme, Plan, RetailMarkupRequest
+from .models import Scheme, SchemeSubBranch, Plan, RetailMarkupRequest
 
 @admin.register(Scheme)
 class SchemeAdmin(admin.ModelAdmin):
     list_display = ('name', 'fsp_number', 'email', 'phone', 'allow_direct_retail_pricing', 'active')
     list_filter = ('allow_direct_retail_pricing', 'active')
+
+@admin.register(SchemeSubBranch)
+class SchemeSubBranchAdmin(admin.ModelAdmin):
+    list_display = ('name', 'scheme', 'code', 'city', 'phone', 'is_active')
+    list_filter = ('scheme', 'is_active')
+    search_fields = ('name', 'code', 'city', 'scheme__name')
 
 @admin.register(Plan)
 class PlanAdmin(admin.ModelAdmin):

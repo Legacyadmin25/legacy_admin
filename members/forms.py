@@ -161,9 +161,11 @@ class PolicyDetailsForm(forms.ModelForm):
             self.fields['scheme'].disabled = True
 
         # Server calculates retail premium/cover in Step 2, so don't require them from client POST
-        for opt_field in ['premium_amount', 'cover_amount', 'scheme']:
+        for opt_field in ['premium_amount', 'cover_amount', 'scheme', 'member_branch']:
             if opt_field in self.fields:
                 self.fields[opt_field].required = False
+        if 'member_branch' in self.fields:
+            self.fields['member_branch'].label = 'Sub-Branch / Office'
 
         # Make fields read-only
         for field in ['underwritten_by', 'premium_amount', 'cover_amount', 'uw_membership_number', 'inception_date', 'cover_date']:
@@ -182,7 +184,7 @@ class PolicyDetailsForm(forms.ModelForm):
     class Meta:
         model = Policy
         fields = [
-            'scheme', 'plan', 'membership_number', 'uw_membership_number',
+            'scheme', 'plan', 'member_branch', 'membership_number', 'uw_membership_number',
             'underwriter_policy_number',
             'start_date', 'inception_date', 'cover_date',
             'underwritten_by', 'premium_amount', 'cover_amount',
@@ -759,6 +761,9 @@ class PolicyEditForm(forms.ModelForm):
         self.fields['underwritten_by'].required = False
         self.fields['underwritten_by'].label = 'Referring Agent'
         self.fields['underwritten_by'].empty_label = '— None / Direct —'
+        if 'member_branch' in self.fields:
+            self.fields['member_branch'].required = False
+            self.fields['member_branch'].label = 'Sub-Branch / Office'
 
 
 class PaymentOptionsEditForm(PaymentOptionsForm):

@@ -86,6 +86,28 @@ class Scheme(models.Model):
         return f"{self.name} ({self.branch.name})"
 
 
+class SchemeSubBranch(models.Model):
+    """Physical office / parlour sub-branch belonging to a Scheme (for policy capture & reporting)."""
+
+    scheme = models.ForeignKey(
+        Scheme,
+        on_delete=models.CASCADE,
+        related_name='sub_branches',
+    )
+    name = models.CharField(max_length=120)
+    code = models.CharField(max_length=30, blank=True, default='')
+    city = models.CharField(max_length=100, blank=True, default='')
+    phone = models.CharField(max_length=25, blank=True, default='')
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['scheme__name', 'name']
+        unique_together = [('scheme', 'name')]
+
+    def __str__(self):
+        return self.name
+
 
 class Plan(models.Model):
     CATALOG_SCOPE_CHOICES = [
