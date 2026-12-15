@@ -117,8 +117,8 @@
             {% if form.last_name.errors %}<p class="text-xs text-red-400 mt-1">{{ form.last_name.errors.0 }}</p>{% endif %}
           </div>
           <div>
-            <label class="block text-xs font-semibold text-slate-300 mb-1">Email</label>
-            {% render_field form.email class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
+            <label class="block text-xs font-semibold text-slate-300 mb-1">Email <span class="text-red-400">*</span></label>
+            {% render_field form.email class="w-full px-3 py-1.5 text-sm border rounded-lg" required="required" placeholder="e.g. name@example.com" %}
             {% if form.email.errors %}<p class="text-xs text-red-400 mt-1">{{ form.email.errors.0 }}</p>{% endif %}
           </div>
           <div>
@@ -127,8 +127,8 @@
             {% if form.id_number.errors %}<p class="text-xs text-red-400 mt-1">{{ form.id_number.errors.0 }}</p>{% endif %}
           </div>
           <div>
-            <label class="block text-xs font-semibold text-slate-300 mb-1">Cell Number</label>
-            {% render_field form.cell_no class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
+            <label class="block text-xs font-semibold text-slate-300 mb-1">Cell Number <span class="text-red-400">*</span></label>
+            {% render_field form.cell_no class="w-full px-3 py-1.5 text-sm border rounded-lg" required="required" placeholder="e.g. 0821234567" %}
             {% if form.cell_no.errors %}<p class="text-xs text-red-400 mt-1">{{ form.cell_no.errors.0 }}</p>{% endif %}
           </div>
           <div>

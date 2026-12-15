@@ -140,6 +140,7 @@ class UserSetupViewTests(TestCase):
 				'first_name': 'Raph',
 				'last_name': 'Manager',
 				'email': 'mgr@raph.co.za',
+				'cell_no': '0821110001',
 				'username': 'raphmgr',
 				'password': 'Raph1234',
 				'confirm_password': 'Raph1234',
@@ -161,6 +162,7 @@ class UserSetupViewTests(TestCase):
 				'first_name': 'Raph',
 				'last_name': 'Manager',
 				'email': 'mgr@raph.co.za',
+				'cell_no': '0821110001',
 				'username': 'raphmgr',
 				'password': 'Raph@2026!',
 				'confirm_password': 'Raph@2026!',
@@ -209,6 +211,7 @@ class UserSetupViewTests(TestCase):
 				'first_name': 'Nomsa',
 				'last_name': 'Nkosi',
 				'email': 'nomsa@raph.co.za',
+				'cell_no': '0821110002',
 				'username': 'nomsa_ag',
 				'password': 'Raph@2026!',
 				'confirm_password': 'Raph@2026!',
@@ -235,6 +238,7 @@ class UserSetupViewTests(TestCase):
 				'first_name': 'Siyabonga',
 				'last_name': 'Zulu',
 				'email': 'siya@raph.co.za',
+				'cell_no': '+27821110003',
 				'username': 'siya_zulu',
 				'password': 'Raph@2026!',
 				'confirm_password': 'Raph@2026!',
@@ -262,3 +266,98 @@ class UserSetupViewTests(TestCase):
 		self.assertIsNotNone(siya.userprofile.latest_enrollment_link)
 		expected_share_url = siya.userprofile.latest_enrollment_link.get_share_url(link_resp.wsgi_request)
 		self.assertIn(f'data-copy-url="{expected_share_url}"', html)
+		self.assertEqual(siya.phone, '0821110003')
+
+	def test_user_setup_requires_unique_email_and_valid_cell_no(self):
+		from django.urls import reverse
+
+		self.client.force_login(self.superuser)
+		create_url = reverse('settings:user_create')
+
+		# 1. Missing email and cell_no rejected
+		missing = self.client.post(
+			create_url,
+			{
+				'first_name': 'NoContact',
+				'last_name': 'User',
+				'username': 'nocontact',
+				'password': 'Raph@2026!',
+				'confirm_password': 'Raph@2026!',
+				'branch': str(self.branch.pk),
+				'is_active': 'on',
+			},
+		)
+		self.assertEqual(missing.status_code, 200)
+		self.assertFalse(get_user_model().objects.filter(username='nocontact').exists())
+		self.assertContains(missing, 'This field is required')
+
+		# 2. Invalid cell number rejected
+		bad_cell = self.client.post(
+			create_url,
+			{
+				'first_name': 'BadCell',
+				'last_name': 'User',
+				'email': 'badcell@raph.co.za',
+				'cell_no': '12345',
+				'username': 'badcell',
+				'password': 'Raph@2026!',
+				'confirm_password': 'Raph@2026!',
+				'branch': str(self.branch.pk),
+				'is_active': 'on',
+			},
+		)
+		self.assertEqual(bad_cell.status_code, 200)
+		self.assertContains(bad_cell, 'Enter a valid 10-digit South African cell number')
+
+		# 3. Create valid user with 082 number, then block duplicate email and +27 duplicate phone
+		ok = self.client.post(
+			create_url,
+			{
+				'first_name': 'Kagiso',
+				'last_name': 'Motaung',
+				'email': 'kagiso@raph.co.za',
+				'cell_no': '0829998888',
+				'username': 'kagiso_m',
+				'password': 'Raph@2026!',
+				'confirm_password': 'Raph@2026!',
+				'branch': str(self.branch.pk),
+				'is_active': 'on',
+			},
+		)
+		self.assertEqual(ok.status_code, 302)
+		kagiso = get_user_model().objects.get(username='kagiso_m')
+
+		dup_resp = self.client.post(
+			create_url,
+			{
+				'first_name': 'Copy',
+				'last_name': 'Cat',
+				'email': 'KAGISO@raph.co.za',
+				'cell_no': '+27829998888',
+				'username': 'copycat',
+				'password': 'Raph@2026!',
+				'confirm_password': 'Raph@2026!',
+				'branch': str(self.branch.pk),
+				'is_active': 'on',
+			},
+		)
+		self.assertEqual(dup_resp.status_code, 200)
+		self.assertContains(dup_resp, 'A user with this email address already exists.')
+		self.assertContains(dup_resp, 'A user with this cell number already exists.')
+
+		# 4. Editing existing user keeping own email & cell succeeds
+		edit_resp = self.client.post(
+			reverse('settings:user_edit', args=[kagiso.pk]),
+			{
+				'first_name': 'Kagiso',
+				'last_name': 'Motaung-Updated',
+				'email': 'kagiso@raph.co.za',
+				'cell_no': '0829998888',
+				'username': 'kagiso_m',
+				'branch': str(self.branch.pk),
+				'is_active': 'on',
+			},
+		)
+		self.assertEqual(edit_resp.status_code, 302)
+		kagiso.refresh_from_db()
+		self.assertEqual(kagiso.last_name, 'Motaung-Updated')

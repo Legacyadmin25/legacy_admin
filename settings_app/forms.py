@@ -313,12 +313,12 @@ class UserSetupForm(forms.ModelForm):
         required=False,
     )
 
-    email = forms.EmailField(label="Email", required=False)
+    email = forms.EmailField(label="Email", required=True)
     is_active = forms.BooleanField(label="Active", required=False, initial=True)
 
     # ─── profile fields ─────────────────────
     id_number        = forms.CharField(required=False, label="ID / Passport")
-    cell_no          = forms.CharField(required=False, label="Cell Number")
+    cell_no          = forms.CharField(required=True, label="Cell Number")
     physical_address = forms.CharField(required=False, label="Physical Address")
     street           = forms.CharField(required=False, label="Street")
     town             = forms.CharField(required=False, label="Town")
@@ -526,6 +526,42 @@ class UserSetupForm(forms.ModelForm):
                 widget.attrs['disabled'] = 'disabled'
             elif 'disabled' in widget.attrs:
                 del widget.attrs['disabled']
+
+    def clean_email(self):
+        email = (self.cleaned_data.get('email') or '').strip().lower()
+        if not email:
+            raise ValidationError("Email address is required so the user can reset their password.")
+        qs = User.objects.filter(email__iexact=email)
+        if self.instance and self.instance.pk:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise ValidationError("A user with this email address already exists.")
+        return email
+
+    def clean_cell_no(self):
+        raw = (self.cleaned_data.get('cell_no') or '').strip()
+        digits = re.sub(r'\D', '', raw)
+        if digits.startswith('27') and len(digits) == 11:
+            normalized = f'0{digits[2:]}'
+        elif digits.startswith('0') and len(digits) == 10:
+            normalized = digits
+        else:
+            raise ValidationError(
+                "Enter a valid 10-digit South African cell number (e.g. 0821234567 or +27821234567)."
+            )
+
+        qs = User.objects.exclude(pk=self.instance.pk) if (self.instance and self.instance.pk) else User.objects.all()
+        variants = {normalized, f'27{normalized[1:]}', f'+27{normalized[1:]}'}
+        if qs.filter(phone__in=variants).exists():
+            raise ValidationError("A user with this cell number already exists.")
+        for existing_phone in qs.exclude(phone='').values_list('phone', flat=True):
+            ex_digits = re.sub(r'\D', '', str(existing_phone or ''))
+            if ex_digits.startswith('27') and len(ex_digits) == 11:
+                ex_digits = f'0{ex_digits[2:]}'
+            if ex_digits == normalized:
+                raise ValidationError("A user with this cell number already exists.")
+
+        return normalized
 
     def clean_password(self):
         password = self.cleaned_data.get('password')
