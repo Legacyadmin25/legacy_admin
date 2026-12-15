@@ -525,7 +525,12 @@ class UserSetupForm(forms.ModelForm):
                 )
                 selected_groups = cleaned_data['security_groups']
 
-        if password and confirm and password != confirm:
+        if not (self.instance and self.instance.pk) and not password:
+            self.add_error('password', 'Password is required when creating a new user.')
+
+        if password and not confirm:
+            self.add_error('confirm_password', 'Please confirm the password.')
+        elif password and confirm and password != confirm:
             self.add_error("confirm_password", "Passwords do not match.")
 
         if branch and assigned_scheme and assigned_scheme.branch_id != branch.id:

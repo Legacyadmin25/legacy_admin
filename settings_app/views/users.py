@@ -61,6 +61,19 @@ def _get_user_branch_name(user):
 
 
 class UserEnrollmentLinkMixin:
+    def _flash_form_errors(self, form):
+        err_parts = []
+        for field_name, field_errs in form.errors.items():
+            label = (
+                form.fields[field_name].label
+                if field_name in form.fields and form.fields[field_name].label
+                else field_name.replace('_', ' ').title()
+            )
+            err_text = ', '.join(str(e) for e in field_errs)
+            err_parts.append(err_text if field_name == '__all__' else f"{label}: {err_text}")
+        if err_parts:
+            messages.error(self.request, 'Could not save user: ' + ' | '.join(err_parts))
+
     def _get_latest_enrollment_link(self, user):
         try:
             profile = user.userprofile
@@ -176,10 +189,19 @@ class UserCreateView(UserEnrollmentLinkMixin, LoginRequiredMixin, CreateView):
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx['editing'] = False
+        users = User.objects.all().select_related('branch').prefetch_related('assigned_schemes', 'groups').order_by('username')
+        for u in users:
+            u.branch_display_name = _get_user_branch_name(u)
+        ctx['users'] = users
         return ctx
+
+    def form_invalid(self, form):
+        self._flash_form_errors(form)
+        return super().form_invalid(form)
 
     def form_valid(self, form):
         response = super().form_valid(form)
+        messages.success(self.request, f"User '{self.object.username}' created successfully.")
         link = self._maybe_create_enrollment_link(self.object, form)
         if link:
             return redirect(f"{reverse('settings:user_edit', args=[self.object.pk])}?generated_link={link.pk}")
@@ -203,8 +225,13 @@ class UserUpdateView(UserEnrollmentLinkMixin, LoginRequiredMixin, UpdateView):
         ctx.update(self._build_enrollment_link_context(self.object))
         return ctx
 
+    def form_invalid(self, form):
+        self._flash_form_errors(form)
+        return super().form_invalid(form)
+
     def form_valid(self, form):
         response = super().form_valid(form)
+        messages.success(self.request, f"User '{self.object.username}' updated successfully.")
         link = self._maybe_create_enrollment_link(self.object, form)
         if link:
             return redirect(f"{reverse('settings:user_edit', args=[self.object.pk])}?generated_link={link.pk}")

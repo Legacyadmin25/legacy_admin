@@ -102,3 +102,77 @@ class AgentDashboardViewTests(TestCase):
 		self.assertEqual(context['agent'].referral_count, 1)
 		self.assertEqual(Decimal(str(context['agent'].commission_earned)), Decimal('15.00'))
 		self.assertTrue(context['diy_share_url'].endswith(f'/members/s/{self.agent.pk}/'))
+
+
+class UserSetupViewTests(TestCase):
+	def setUp(self):
+		from django.contrib.auth.models import Group
+		self.bank = Bank.objects.create(name='FNB', branch_code='250655')
+		self.branch = Branch.objects.create(name='LGGS', bank=self.bank, code='LGGS')
+		self.scheme = Scheme.objects.create(
+			branch=self.branch,
+			name='Raph Funerals',
+			prefix='RAPH',
+			registration_no='REG-RAPH',
+			fsp_number='FSP-RAPH',
+			email='raph@example.com',
+			phone='0123456789',
+			debit_order_no='DEB-RAPH',
+			account_no='620001234',
+		)
+		self.scheme_mgr_group, _ = Group.objects.get_or_create(name='Scheme Manager')
+		self.superuser = get_user_model().objects.create_superuser(
+			username='admin_u',
+			email='admin@example.com',
+			password='Admin@2026!',
+		)
+
+	def test_user_create_shows_validation_errors_and_creates_scheme_user(self):
+		from django.urls import reverse
+
+		self.client.force_login(self.superuser)
+		create_url = reverse('settings:user_create')
+
+		# 1. Weak password fails visibly instead of failing silently
+		bad_resp = self.client.post(
+			create_url,
+			{
+				'first_name': 'Raph',
+				'last_name': 'Manager',
+				'email': 'mgr@raph.co.za',
+				'username': 'raphmgr',
+				'password': 'Raph1234',
+				'confirm_password': 'Raph1234',
+				'branch': str(self.branch.pk),
+				'assigned_scheme': str(self.scheme.pk),
+				'is_active': 'on',
+				'security_groups': [str(self.scheme_mgr_group.pk)],
+			},
+		)
+		self.assertEqual(bad_resp.status_code, 200)
+		self.assertFalse(get_user_model().objects.filter(username='raphmgr').exists())
+		self.assertContains(bad_resp, 'Could not save user')
+		self.assertContains(bad_resp, 'Password must be at least 8 characters long')
+
+		# 2. Strong password creates scheme user and assigns branch, scheme, email & group
+		ok_resp = self.client.post(
+			create_url,
+			{
+				'first_name': 'Raph',
+				'last_name': 'Manager',
+				'email': 'mgr@raph.co.za',
+				'username': 'raphmgr',
+				'password': 'Raph@2026!',
+				'confirm_password': 'Raph@2026!',
+				'branch': str(self.branch.pk),
+				'assigned_scheme': str(self.scheme.pk),
+				'is_active': 'on',
+				'security_groups': [str(self.scheme_mgr_group.pk)],
+			},
+		)
+		self.assertEqual(ok_resp.status_code, 302)
+		created = get_user_model().objects.get(username='raphmgr')
+		self.assertEqual(created.email, 'mgr@raph.co.za')
+		self.assertEqual(created.branch_id, self.branch.pk)
+		self.assertEqual(list(created.assigned_schemes.values_list('pk', flat=True)), [self.scheme.pk])
+		self.assertTrue(created.groups.filter(name='Scheme Manager').exists())

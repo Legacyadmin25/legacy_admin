@@ -24,6 +24,22 @@
           class="space-y-5">
       {% csrf_token %}
 
+      {% if form.errors %}
+      <div class="rounded-lg border border-red-500/40 bg-red-950/50 p-3.5 text-xs text-red-200 space-y-1">
+        <div class="font-semibold text-red-300">Please fix the errors below before saving:</div>
+        {% if form.non_field_errors %}
+          <div class="text-red-200">{{ form.non_field_errors }}</div>
+        {% endif %}
+        <ul class="list-disc pl-5 space-y-0.5">
+          {% for field in form %}
+            {% if field.errors %}
+              <li><strong>{{ field.label }}:</strong> {{ field.errors|striptags }}</li>
+            {% endif %}
+          {% endfor %}
+        </ul>
+      </div>
+      {% endif %}
+
       <!-- Personal & Address Details (Compact 3-Col Grid) -->
       <section class="space-y-3">
         <h2 class="text-sm font-semibold uppercase tracking-wider text-slate-300 border-b border-slate-800 pb-1.5">
@@ -33,38 +49,52 @@
           <div>
             <label class="block text-xs font-semibold text-slate-300 mb-1">First Name <span class="text-red-400">*</span></label>
             {% render_field form.first_name class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
+            {% if form.first_name.errors %}<p class="text-xs text-red-400 mt-1">{{ form.first_name.errors.0 }}</p>{% endif %}
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-300 mb-1">Last Name <span class="text-red-400">*</span></label>
             {% render_field form.last_name class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
+            {% if form.last_name.errors %}<p class="text-xs text-red-400 mt-1">{{ form.last_name.errors.0 }}</p>{% endif %}
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-300 mb-1">Email</label>
+            {% render_field form.email class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
+            {% if form.email.errors %}<p class="text-xs text-red-400 mt-1">{{ form.email.errors.0 }}</p>{% endif %}
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-300 mb-1">ID / Passport</label>
             {% render_field form.id_number class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
+            {% if form.id_number.errors %}<p class="text-xs text-red-400 mt-1">{{ form.id_number.errors.0 }}</p>{% endif %}
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-300 mb-1">Cell Number</label>
             {% render_field form.cell_no class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
+            {% if form.cell_no.errors %}<p class="text-xs text-red-400 mt-1">{{ form.cell_no.errors.0 }}</p>{% endif %}
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-300 mb-1">Physical Address</label>
             {% render_field form.physical_address class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
+            {% if form.physical_address.errors %}<p class="text-xs text-red-400 mt-1">{{ form.physical_address.errors.0 }}</p>{% endif %}
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-300 mb-1">Street</label>
             {% render_field form.street class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
+            {% if form.street.errors %}<p class="text-xs text-red-400 mt-1">{{ form.street.errors.0 }}</p>{% endif %}
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-300 mb-1">Town</label>
             {% render_field form.town class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
+            {% if form.town.errors %}<p class="text-xs text-red-400 mt-1">{{ form.town.errors.0 }}</p>{% endif %}
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-300 mb-1">Province</label>
             {% render_field form.province class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
+            {% if form.province.errors %}<p class="text-xs text-red-400 mt-1">{{ form.province.errors.0 }}</p>{% endif %}
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-300 mb-1">Postal Code</label>
             {% render_field form.code class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
+            {% if form.code.errors %}<p class="text-xs text-red-400 mt-1">{{ form.code.errors.0 }}</p>{% endif %}
           </div>
         </div>
       </section>
@@ -78,20 +108,31 @@
           <div>
             <label class="block text-xs font-semibold text-slate-300 mb-1">Username <span class="text-red-400">*</span></label>
             {% render_field form.username class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
+            {% if form.username.errors %}<p class="text-xs text-red-400 mt-1">{{ form.username.errors.0 }}</p>{% endif %}
           </div>
           <div>
-            <label class="block text-xs font-semibold text-slate-300 mb-1">Password <span class="text-red-400">*</span></label>
+            <label class="block text-xs font-semibold text-slate-300 mb-1">Password {% if not editing %}<span class="text-red-400">*</span>{% endif %}</label>
             {% render_field form.password class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
+            {% if form.password.errors %}
+              <p class="text-xs text-red-400 mt-1">{{ form.password.errors.0 }}</p>
+            {% endif %}
+            <p class="text-[11px] text-slate-400 mt-1">
+              {% if not editing %}
+                Min 8 chars with uppercase, lowercase, number &amp; special character (e.g. Pass@2026).
+              {% else %}
+                Leave blank to keep current password. New passwords need 8+ chars with uppercase, lowercase, number &amp; special character.
+              {% endif %}
+            </p>
           </div>
           <div>
-            <label class="block text-xs font-semibold text-slate-300 mb-1">Confirm Password <span class="text-red-400">*</span></label>
+            <label class="block text-xs font-semibold text-slate-300 mb-1">Confirm Password {% if not editing %}<span class="text-red-400">*</span>{% endif %}</label>
             {% render_field form.confirm_password class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
             {% if form.confirm_password.errors %}
               <p class="text-xs text-red-400 mt-1">{{ form.confirm_password.errors.0 }}</p>
             {% endif %}
           </div>
           <div>
-            <label class="block text-xs font-semibold text-slate-300 mb-1">Select Branch</label>
+            <label class="block text-xs font-semibold text-slate-300 mb-1">Select Branch <span class="text-red-400">*</span></label>
             {% render_field form.branch class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
             {% if form.branch.errors %}
               <p class="text-xs text-red-400 mt-1">{{ form.branch.errors.0 }}</p>
