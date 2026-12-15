@@ -790,3 +790,226 @@ class AIBranchImportTests(TestCase):
         self.assertTrue(dirty_row.include_in_import)
         self.assertEqual(dirty_batch.valid_rows, 1)
         self.assertEqual(dirty_batch.error_rows, 0)
+
+    def test_digipol_duplicate_exclusion_dob_fallback_scheme_scoping_and_rma_pricing(self):
+        from settings_app.models import PlanMemberTier
+
+        # Second scheme in the same branch whose plan must NEVER appear when targeting self.scheme
+        other_scheme = Scheme.objects.create(
+            branch=self.branch,
+            name='Other Parlour Society',
+            prefix='OPS',
+            registration_no='REG-OPS',
+            fsp_number='FSP-OPS',
+            email='ops@example.com',
+            phone='0110009999',
+            debit_order_no='DO-OPS',
+            account_no='010009999',
+        )
+        Plan.objects.create(
+            name='OTHER SCHEME SECRET PLAN',
+            scheme=other_scheme,
+            premium=Decimal('99.00'),
+            main_premium=Decimal('99.00'),
+            main_cover=Decimal('10000.00'),
+            is_master_template=False,
+            is_active=True,
+        )
+
+        # Live RMA3 Single Member R20k plan with Extended Member age-band/cover options
+        rma_single_20 = Plan.objects.create(
+            name='RMA3 SINGLE MEMBER - (18 - 64) - R20 000',
+            scheme=self.scheme,
+            template_code='RMA3SM1864R20K',
+            plan_type_group='RMA3 SINGLE MEMBERS',
+            underwriter='RAND MUTUAL ASSURANCE',
+            is_master_template=False,
+            main_cover=Decimal('20000.00'),
+            main_uw_cover=Decimal('20000.00'),
+            main_uw_premium=Decimal('69.00'),
+            premium=Decimal('107.00'),
+            main_premium=Decimal('107.00'),
+            main_age_from=18,
+            main_age_to=64,
+            spouses_allowed=0,
+            children_allowed=0,
+            extended_allowed=8,
+            dependent_min_age=0,
+            dependent_max_age=85,
+            is_active=True,
+        )
+        PlanMemberTier.objects.create(
+            plan=rma_single_20, user_type='Extended', age_from=18, age_to=64,
+            cover=Decimal('10000.00'), underwriter_cover=Decimal('10000.00'),
+            underwriter_premium=Decimal('42.00'), premium=Decimal('59.00'),
+        )
+        PlanMemberTier.objects.create(
+            plan=rma_single_20, user_type='Extended', age_from=18, age_to=64,
+            cover=Decimal('20000.00'), underwriter_cover=Decimal('20000.00'),
+            underwriter_premium=Decimal('83.00'), premium=Decimal('116.00'),
+        )
+
+        wb = Workbook()
+        ws = wb.active
+        ws.title = 'Worksheet'
+        ws.append([
+            'Scheme Name', 'Policy Number', 'Relationship Type', 'Surname',
+            'Full Names', 'ID Number', 'Date Of Birth', 'Gender',
+            'Cellphone', 'Plan Name',
+        ])
+        # Policy 1: Main + duplicate Dependent + Spouse + Child (<=21) + Extended (>21, no ID, text DOB)
+        ws.append([
+            'Agape BS', 'ALBS000040', 'Main member', 'Chetty',
+            'Moonsamy', '6002165198086', '', 'Male',
+            '0821112222', 'CNT SINGLE MEMBER - (18 - 64) - R15 000 OM',
+        ])
+        ws.append([
+            'Agape BS', 'ALBS000040', 'Dependent', 'Chetty',
+            'Moonsamy', "'6002165198086", '', '',
+            '', '',
+        ])
+        ws.append([
+            'Agape BS', 'ALBS000040', 'Spouse', 'Chetty',
+            'Nalini', '6205121100084', '12 May 1962', 'Female',
+            '', '',
+        ])
+        ws.append([
+            'Agape BS', 'ALBS000040', 'Dependent', 'Chetty',
+            'Lethabo', '', '12 Aug 2015', 'Male',
+            '', '',
+        ])
+        ws.append([
+            'Agape BS', 'ALBS000040', 'Dependent', 'Chetty',
+            'Minatchi', '', '12 Aug 1955', 'Female',
+            '', '',
+        ])
+        # Policy 2: RMA3 Single Member R20k + Extended dependent aged 40 + bad ID row to test auto-check on fix
+        ws.append([
+            'Agape BS', 'ALBS000050', 'Main member', 'Tshabalala',
+            'Thabo', '8706270097086', '', 'Male',
+            '0834445555', 'RMA3 SINGLE MEMBER - (18 - 64) - R20 000',
+        ])
+        ws.append([
+            'Agape BS', 'ALBS000050', 'Dependent', 'Tshabalala',
+            'Gogo', '', '1986-06-15', 'Female',
+            '', '',
+        ])
+        ws.append([
+            'Agape BS', 'ALBS000051', 'Main member', 'Dlamini',
+            'Sbusiso', '12345', '1990-01-01', 'Male',
+            '0841112222', 'CNT SINGLE MEMBER - (18 - 64) - R15 000 OM',
+        ])
+
+        buf = io.BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+        upload = SimpleUploadedFile(
+            'albs_digipol_test.xlsx',
+            buf.read(),
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+
+        resp = self.client.post(reverse('import_data:branch_ai_import'), {
+            'branch': self.branch.id,
+            'default_scheme': self.scheme.id,
+            'ai_provider': 'heuristic',
+            'import_file': upload,
+        })
+        self.assertEqual(resp.status_code, 302)
+        batch = BranchAIImportBatch.objects.latest('id')
+
+        # 1. Duplicate Main Member row is auto-excluded
+        dupe_row = batch.rows.get(policy_number='ALBS000040', first_name='Moonsamy', validation_status='WARNING')
+        self.assertFalse(dupe_row.include_in_import)
+        self.assertIn('Auto-excluded', dupe_row.validation_notes)
+
+        # 2. Age-based classification & text DOB pull-through for dependents without IDs
+        spouse_row = batch.rows.get(policy_number='ALBS000040', first_name='Nalini')
+        self.assertEqual(spouse_row.relationship_type, 'Spouse')
+        self.assertEqual(spouse_row.date_of_birth, '1962-05-12')
+
+        child_row = batch.rows.get(policy_number='ALBS000040', first_name='Lethabo')
+        self.assertEqual(child_row.relationship_type, 'Child')
+        self.assertEqual(child_row.date_of_birth, '2015-08-12')
+        self.assertEqual(child_row.validation_status, 'OK')
+
+        ext_no_id_row = batch.rows.get(policy_number='ALBS000040', first_name='Minatchi')
+        self.assertEqual(ext_no_id_row.relationship_type, 'Extended Family')
+        self.assertEqual(ext_no_id_row.date_of_birth, '1955-08-12')
+        self.assertEqual(ext_no_id_row.validation_status, 'OK')
+
+        # 3. Preview strictly shows scheme-specific plans (never other schemes) and exposes RMA cover options
+        prev_resp = self.client.get(reverse('import_data:branch_ai_import_preview', args=[batch.id]))
+        self.assertEqual(prev_resp.status_code, 200)
+        prev_html = prev_resp.content.decode('utf-8')
+        self.assertNotIn('OTHER SCHEME SECRET PLAN', prev_html)
+        self.assertIn('1 duplicate Main Member row(s) auto-excluded', prev_html)
+        self.assertIn('R20000 (+R116.00/mo)', prev_html)
+
+        # 4. Choose R20,000 cover option for RMA Extended Family dependent via inline update
+        gogo_row = batch.rows.get(policy_number='ALBS000050', first_name='Gogo')
+        self.assertEqual(gogo_row.relationship_type, 'Extended Family')
+        upd_gogo = self.client.post(
+            reverse('import_data:branch_ai_import_row_update', args=[gogo_row.pk]),
+            {
+                'include_in_import': 'on',
+                'policy_number': 'ALBS000050',
+                'relationship_type': 'Extended Family',
+                'first_name': 'Gogo',
+                'last_name': 'Tshabalala',
+                'id_number': '',
+                'date_of_birth': '1986-06-15',
+                'matched_plan': rma_single_20.pk,
+                'underwriter_cover': '20000.00',
+            },
+            HTTP_HX_REQUEST='true',
+        )
+        self.assertEqual(upd_gogo.status_code, 200)
+        gogo_row.refresh_from_db()
+        self.assertEqual(gogo_row.underwriter_cover, Decimal('20000.00'))
+        self.assertEqual(gogo_row.retail_premium, Decimal('116.00'))
+
+        # 5. Fixing an ERROR row inline auto-checks include_in_import=True even if checkbox wasn't ticked before
+        bad_row = batch.rows.get(policy_number='ALBS000051')
+        self.assertFalse(bad_row.include_in_import)
+        upd_bad = self.client.post(
+            reverse('import_data:branch_ai_import_row_update', args=[bad_row.pk]),
+            {
+                'policy_number': 'ALBS000051',
+                'relationship_type': 'Main member',
+                'first_name': 'Sbusiso',
+                'last_name': 'Dlamini',
+                'id_number': '9001015009086',
+                'date_of_birth': '1990-01-01',
+                'matched_plan': self.plan.pk,
+            },
+            HTTP_HX_REQUEST='true',
+        )
+        self.assertEqual(upd_bad.status_code, 200)
+        bad_row.refresh_from_db()
+        self.assertEqual(bad_row.validation_status, 'OK')
+        self.assertTrue(bad_row.include_in_import)
+
+        # 6. Commit batch: verify no duplicate Main Member dependent, Spouse saved on Member, Child & Extended DOBs, and RMA total premium
+        commit_resp = self.client.post(reverse('import_data:branch_ai_import_commit', args=[batch.id]), {
+            'skip_errors': 'on',
+        })
+        self.assertEqual(commit_resp.status_code, 302)
+
+        pol1 = Policy.objects.get(membership_number='ALBS000040')
+        self.assertEqual(pol1.member.first_name, 'Moonsamy')
+        self.assertEqual(pol1.member.spouse_first_name, 'Nalini')
+        self.assertEqual(pol1.member.spouse_date_of_birth, date(1962, 5, 12))
+        self.assertFalse(pol1.dependents.filter(first_name='Moonsamy').exists())
+        self.assertEqual(pol1.dependents.count(), 2)
+        self.assertEqual(pol1.dependents.get(first_name='Lethabo').relationship, 'Child')
+        self.assertEqual(pol1.dependents.get(first_name='Lethabo').date_of_birth, date(2015, 8, 12))
+        self.assertEqual(pol1.dependents.get(first_name='Minatchi').relationship, 'Extended Family')
+        self.assertEqual(pol1.dependents.get(first_name='Minatchi').date_of_birth, date(1955, 8, 12))
+
+        pol2 = Policy.objects.get(membership_number='ALBS000050')
+        gogo_dep = pol2.dependents.get(first_name='Gogo')
+        self.assertEqual(gogo_dep.relationship, 'Extended Family')
+        self.assertEqual(gogo_dep.cover_amount, Decimal('20000.00'))
+        self.assertEqual(gogo_dep.premium_amount, Decimal('116.00'))
+        self.assertEqual(pol2.premium_amount, Decimal('223.00'))

@@ -1,4 +1,4 @@
-<tr id="ai-row-{{ row.pk }}" class="{% if row.validation_status == 'ERROR' %}bg-rose-50/70{% elif row.validation_status == 'WARNING' %}bg-amber-50/60{% endif %}">
+<tr id="ai-row-{{ row.pk }}" class="{% if row.validation_status == 'ERROR' %}bg-rose-50/70{% elif row.validation_status == 'WARNING' %}bg-amber-50/60{% endif %}{% if 'Auto-excluded:' in row.validation_notes %} opacity-60{% endif %}">
   <td class="px-2 py-2 text-center">
     <input type="checkbox" name="include_in_import" form="row-form-{{ row.pk }}" {% if row.include_in_import %}checked{% endif %} class="h-4 w-4 rounded text-emerald-600">
   </td>
@@ -7,7 +7,17 @@
   <td class="px-2 py-2">
     <input type="text" name="policy_number" form="row-form-{{ row.pk }}" value="{{ row.policy_number }}" class="!py-1 !px-2 !text-xs !rounded min-w-[95px]">
   </td>
-  <td class="px-2 py-2 whitespace-nowrap">{{ row.relationship_type }}</td>
+  <td class="px-2 py-2 whitespace-nowrap">
+    <select name="relationship_type" form="row-form-{{ row.pk }}" class="!py-1 !px-2 !text-xs !rounded min-w-[115px]">
+      <option value="Main member" {% if row.relationship_type == 'Main member' %}selected{% endif %}>Main member</option>
+      <option value="Spouse" {% if row.relationship_type == 'Spouse' %}selected{% endif %}>Spouse</option>
+      <option value="Child" {% if row.relationship_type == 'Child' %}selected{% endif %}>Child</option>
+      <option value="Extended Family" {% if row.relationship_type == 'Extended Family' or row.relationship_type == 'Extended' or row.relationship_type == 'Extended Child' %}selected{% endif %}>Extended Family</option>
+      {% if row.relationship_type not in 'Main member,Spouse,Child,Extended Family,Extended,Extended Child' and row.relationship_type %}
+        <option value="{{ row.relationship_type }}" selected>{{ row.relationship_type }}</option>
+      {% endif %}
+    </select>
+  </td>
   <td class="px-2 py-2">
     <input type="text" name="first_name" form="row-form-{{ row.pk }}" value="{{ row.first_name }}" class="!py-1 !px-2 !text-xs !rounded min-w-[100px]">
   </td>
@@ -18,12 +28,33 @@
     <input type="text" name="id_number" form="row-form-{{ row.pk }}" value="{{ row.id_number }}" class="!py-1 !px-2 !text-xs !rounded min-w-[115px]">
   </td>
   <td class="px-2 py-2">
+    <input type="text" name="date_of_birth" form="row-form-{{ row.pk }}" value="{{ row.date_of_birth }}" placeholder="YYYY-MM-DD" class="!py-1 !px-2 !text-xs !rounded min-w-[92px]">
+  </td>
+  <td class="px-2 py-2">
     <select name="matched_plan" form="row-form-{{ row.pk }}" class="!py-1 !px-2 !text-xs !rounded min-w-[140px]">
       <option value="">{{ row.plan_name|default:'-- Unmatched --' }}</option>
       {% for p in branch_plans %}
         <option value="{{ p.pk }}" {% if row.matched_plan_id == p.pk %}selected{% endif %}>{% if show_scheme_in_plan_label %}{{ p.scheme.name }} — {% endif %}{{ p.name }}</option>
       {% endfor %}
     </select>
+  </td>
+  <td class="px-2 py-2 whitespace-nowrap">
+    {% if row.extended_cover_options %}
+      <select name="underwriter_cover" form="row-form-{{ row.pk }}" class="!py-1 !px-2 !text-xs !rounded min-w-[135px]">
+        {% for opt in row.extended_cover_options %}
+          <option value="{{ opt.cover|floatformat:2 }}" {% if row.underwriter_cover != None and opt.cover|floatformat:2 == row.underwriter_cover|floatformat:2 %}selected{% endif %}>
+            R{{ opt.cover|floatformat:0 }} {% if opt.premium > 0 %}(+R{{ opt.premium|floatformat:2 }}/mo){% else %}(Included){% endif %}
+          </option>
+        {% endfor %}
+      </select>
+    {% elif row.underwriter_cover %}
+      <span>R{{ row.underwriter_cover|floatformat:0 }}</span>
+      {% if row.relationship_type != 'Main member' and row.retail_premium and row.retail_premium > 0 %}
+        <span class="block text-[11px] font-semibold text-amber-700">+R{{ row.retail_premium|floatformat:2 }}/mo</span>
+      {% endif %}
+    {% else %}
+      <span class="text-gray-400">&mdash;</span>
+    {% endif %}
   </td>
   <td class="px-2 py-2">
     {% if row.validation_status == 'OK' %}

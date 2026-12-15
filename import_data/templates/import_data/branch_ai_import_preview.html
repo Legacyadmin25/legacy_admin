@@ -92,6 +92,11 @@
           Automatically strip Excel apostrophes (<code>'</code>), restore leading zeros, re-match plans, or map unmatched legacy plan names in bulk.
         </p>
         <div class="mt-2 flex flex-wrap gap-2 text-xs">
+          {% if duplicate_main_count %}
+            <span class="rounded-full bg-sky-500/20 border border-sky-400/40 px-2.5 py-0.5 text-sky-200">
+              {{ duplicate_main_count }} duplicate Main Member row(s) auto-excluded
+            </span>
+          {% endif %}
           {% if dirty_id_count %}
             <span class="rounded-full bg-amber-500/20 border border-amber-400/40 px-2.5 py-0.5 text-amber-200">
               {{ dirty_id_count }} ID(s) need cleanup
@@ -195,7 +200,9 @@
           <th class="px-2 py-3 text-left">First Name</th>
           <th class="px-2 py-3 text-left">Surname</th>
           <th class="px-2 py-3 text-left">ID Number</th>
+          <th class="px-2 py-3 text-left">DOB</th>
           <th class="px-2 py-3 text-left">Plan Match</th>
+          <th class="px-2 py-3 text-left">Ext. Cover / Rate</th>
           <th class="px-2 py-3 text-left">Validation (Col Y)</th>
           <th class="px-2 py-3 text-center">Save</th>
         </tr>
@@ -205,7 +212,7 @@
           {% include 'import_data/partials/branch_ai_row.html' %}
         {% empty %}
         <tr>
-          <td colspan="11" class="px-4 py-8 text-center text-gray-500">No rows match the selected filter.</td>
+          <td colspan="13" class="px-4 py-8 text-center text-gray-500">No rows match the selected filter.</td>
         </tr>
         {% endfor %}
       </tbody>

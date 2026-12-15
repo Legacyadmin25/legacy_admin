@@ -41,6 +41,11 @@ from config.permissions import (
 )
 from import_data.models import BranchAIImportBatch, BranchAIImportRow, ImportLog
 from members.models import Dependent, Member, Policy
+from members.services_policy_pricing import (
+    calculate_age,
+    recalculate_policy_pricing,
+    resolve_dependent_tier,
+)
 from members.utils_public_enrollment import extract_dob_from_id, extract_gender_from_id
 from reports.services import luhn_sa_id_valid, normalize_relationship, validate_insured_life
 from schemes.models import Plan, Scheme
@@ -197,26 +202,37 @@ def _extract_plan_hints(text):
 
 def _get_live_branch_plans(branch, default_scheme=None):
     """
-    Return ordered live plans for a branch (prioritizing `default_scheme` and excluding master
-    templates whenever live sellable plans exist), plus lowercase name and uppercase code dicts.
+    Return ordered live plans for the target scheme (when `default_scheme` is given,
+    ONLY that scheme's active non-master plans are returned; otherwise all live plans
+    across the branch), plus lowercase name and uppercase code dicts.
     """
-    live_qs = Plan.objects.filter(
-        scheme__branch=branch,
-        is_active=True,
-        is_master_template=False,
-    ).select_related('scheme').order_by('scheme__name', 'name')
-    branch_plans = list(live_qs)
-    if not branch_plans:
-        branch_plans = list(
-            Plan.objects.filter(scheme__branch=branch, is_active=True)
-            .select_related('scheme')
-            .order_by('scheme__name', 'name')
-        )
-
     if default_scheme is not None:
-        preferred = [p for p in branch_plans if p.scheme_id == default_scheme.pk]
-        others = [p for p in branch_plans if p.scheme_id != default_scheme.pk]
-        branch_plans = preferred + others
+        base_qs = Plan.objects.filter(
+            scheme=default_scheme,
+            is_active=True,
+            is_master_template=False,
+        ).select_related('scheme').order_by('name')
+        branch_plans = list(base_qs)
+        if not branch_plans:
+            branch_plans = list(
+                Plan.objects.filter(scheme=default_scheme, is_active=True)
+                .select_related('scheme')
+                .order_by('name')
+            )
+    else:
+        branch_plans = list(
+            Plan.objects.filter(
+                scheme__branch=branch,
+                is_active=True,
+                is_master_template=False,
+            ).select_related('scheme').order_by('scheme__name', 'name')
+        )
+        if not branch_plans:
+            branch_plans = list(
+                Plan.objects.filter(scheme__branch=branch, is_active=True)
+                .select_related('scheme')
+                .order_by('scheme__name', 'name')
+            )
 
     plans_by_lower = {}
     plans_by_code = {}
@@ -228,16 +244,94 @@ def _get_live_branch_plans(branch, default_scheme=None):
     return branch_plans, plans_by_lower, plans_by_code
 
 
+def _resolve_batch_target_scheme(batch):
+    """Return `batch.default_scheme` or a single matching Scheme detected from staged batch rows."""
+    if getattr(batch, 'default_scheme_id', None):
+        return batch.default_scheme
+    distinct_names = [
+        (name or '').strip()
+        for name in batch.rows.exclude(scheme_name='').values_list('scheme_name', flat=True).distinct()
+        if (name or '').strip()
+    ]
+    if len(distinct_names) == 1:
+        return Scheme.objects.filter(branch=batch.branch, name__iexact=distinct_names[0]).first()
+    return None
+
+
 def _parse_date_str(value):
-    raw = (value or '').strip()
+    raw = _clean_cell(value)
     if not raw:
         return None
-    for fmt in ('%Y-%m-%d', '%d/%m/%Y', '%Y/%m/%d', '%d-%m-%Y', '%m/%d/%Y', '%d %b %Y'):
+    cleaned = re.split(r'[T ]\d{2}:\d{2}:\d{2}', raw, maxsplit=1)[0].strip()
+    for fmt in (
+        '%Y-%m-%d',
+        '%d/%m/%Y',
+        '%Y/%m/%d',
+        '%d-%m-%Y',
+        '%d.%m.%Y',
+        '%Y%m%d',
+        '%d %b %Y',
+        '%d %B %Y',
+        '%d-%b-%Y',
+        '%d-%b-%y',
+        '%m/%d/%Y',
+        '%b %d, %Y',
+    ):
         try:
-            return datetime.strptime(raw[:10], fmt).date()
+            return datetime.strptime(cleaned, fmt).date()
         except ValueError:
             continue
+    if len(cleaned) >= 6 and any(ch in cleaned for ch in ('/', '-', '.', ' ')):
+        try:
+            from dateutil import parser as dateutil_parser
+            return dateutil_parser.parse(cleaned, dayfirst=True).date()
+        except Exception:
+            pass
     return None
+
+
+def _extract_dob_from_partial_id(id_number):
+    """Extract DOB from at least 6 leading YYMMDD digits when a full 13-digit SA ID is unavailable."""
+    raw = re.sub(r'\D', '', str(id_number or '').strip())
+    if len(raw) < 6:
+        return None
+    yy = int(raw[:2])
+    mm = int(raw[2:4])
+    dd = int(raw[4:6])
+    cur_yy = timezone.now().date().year % 100
+    full_year = (2000 + yy) if yy <= cur_yy else (1900 + yy)
+    try:
+        parsed = date(full_year, mm, dd)
+        if parsed <= timezone.now().date():
+            return parsed
+    except ValueError:
+        return None
+    return None
+
+
+def _classify_staging_relationship(raw_rel, dob_obj=None, id_number=''):
+    """
+    Classify staged row relationship:
+      - Main member & Spouse stay explicit
+      - Explicit Child / Extended stay Child / Extended Family
+      - Generic 'Dependent' rows classify by age: <= 21 -> Child, > 21 -> Extended Family
+    """
+    norm = normalize_relationship(raw_rel or '')
+    low = norm.lower().strip()
+    if low.startswith('main'):
+        return 'Main member'
+    if 'spouse' in low or 'partner' in low:
+        return 'Spouse'
+    if low == 'child':
+        return 'Child'
+    if low in ('extended', 'extended family', 'extended child', 'adult') or 'extend' in low:
+        return 'Extended Family'
+
+    eff_dob = dob_obj or _extract_dob_from_partial_id(id_number)
+    age = calculate_age(eff_dob)
+    if age is not None and age <= 21:
+        return 'Child'
+    return 'Extended Family'
 
 
 def _parse_decimal_opt(value):
@@ -409,6 +503,101 @@ def _inherit_main_member_plans(rows):
     return inherited
 
 
+def _is_duplicate_of_main_member(row, main_ids, main_names):
+    clean_id = _clean_sa_id(row.id_number)
+    if clean_id and clean_id in main_ids:
+        return True
+    fn = (row.first_name or '').strip().lower()
+    ln = (row.last_name or '').strip().lower()
+    if fn and ln and (fn, ln) in main_names:
+        return True
+    return False
+
+
+def _deduplicate_main_member_rows(rows):
+    """
+    If a Main Member also appears as a Dependent on the same policy, auto-exclude
+    the duplicate Dependent row so they are imported once as Main Member only.
+    """
+    main_ids_by_pol = {}
+    main_names_by_pol = {}
+    for r in rows:
+        if (r.relationship_type or '').lower().startswith('main') and r.policy_number:
+            pol_key = r.policy_number.strip().upper()
+            clean_id = _clean_sa_id(r.id_number)
+            if clean_id:
+                main_ids_by_pol.setdefault(pol_key, set()).add(clean_id)
+            fn = (r.first_name or '').strip().lower()
+            ln = (r.last_name or '').strip().lower()
+            if fn and ln:
+                main_names_by_pol.setdefault(pol_key, set()).add((fn, ln))
+
+    excluded = 0
+    for r in rows:
+        if (r.relationship_type or '').lower().startswith('main') or not r.policy_number:
+            continue
+        pol_key = r.policy_number.strip().upper()
+        if _is_duplicate_of_main_member(
+            r,
+            main_ids_by_pol.get(pol_key, set()),
+            main_names_by_pol.get(pol_key, set()),
+        ):
+            r.include_in_import = False
+            r.validation_status = 'WARNING'
+            r.validation_notes = 'Auto-excluded: duplicate of Main Member on same policy'
+            excluded += 1
+    return excluded
+
+
+def _sync_dependent_row_pricing(row):
+    """Resolve dependent cover & extra monthly rate from `row.matched_plan` tiers."""
+    if not row.matched_plan or (row.relationship_type or '').lower().startswith('main'):
+        return
+    if 'Auto-excluded:' in (row.validation_notes or ''):
+        return
+    dob_obj = _parse_date_str(row.date_of_birth) or _extract_dob_from_partial_id(row.id_number)
+    dep_age = calculate_age(dob_obj)
+    rel_low = (row.relationship_type or '').lower().strip()
+    if rel_low.startswith('spouse'):
+        tier_role = 'Spouse'
+    elif rel_low == 'child':
+        tier_role = 'Child'
+    else:
+        tier_role = 'Extended Family'
+
+    tier_info = resolve_dependent_tier(
+        row.matched_plan,
+        tier_role,
+        dep_age,
+        selected_cover=row.underwriter_cover if tier_role == 'Extended Family' else None,
+    )
+    if tier_info.get('matched_tier') or (tier_role in ('Child', 'Spouse') and not tier_info.get('out_of_age_range')):
+        row.underwriter_cover = tier_info['cover_amount']
+        row.retail_premium = tier_info['premium_amount']
+
+
+def _attach_extended_cover_options(rows):
+    """Attach `row.extended_cover_options` for Preview dropdowns on non-Main rows."""
+    for row in rows:
+        row.extended_cover_options = []
+        if not row.matched_plan_id or (row.relationship_type or '').lower().startswith('main'):
+            continue
+        if 'Auto-excluded:' in (row.validation_notes or ''):
+            continue
+        rel_low = (row.relationship_type or '').lower().strip()
+        if rel_low not in ('extended family', 'extended', 'extended child', 'dependent'):
+            continue
+        dob_obj = _parse_date_str(row.date_of_birth) or _extract_dob_from_partial_id(row.id_number)
+        dep_age = calculate_age(dob_obj)
+        tier_info = resolve_dependent_tier(
+            row.matched_plan,
+            'Extended Family',
+            dep_age,
+            selected_cover=row.underwriter_cover,
+        )
+        row.extended_cover_options = tier_info.get('available_tiers') or []
+
+
 def _read_excel_sheets(uploaded_file, max_rows_per_sheet=2500):
     """Read member-schedule tabs from an uploaded .xlsx workbook."""
     wb = load_workbook(uploaded_file, data_only=True, read_only=True)
@@ -483,22 +672,32 @@ def _stage_normalized_row(
     candidate_plans=None,
 ):
     """Validate and create a BranchAIImportRow instance (unsaved, for bulk_create)."""
-    rel = normalize_relationship(mapped_vals.get('relationship_type', 'Main member'))
+    id_number = _clean_sa_id(mapped_vals.get('id_number'))
+    passport_number = _clean_cell(mapped_vals.get('passport_number'))
+    dob_str = _clean_cell(mapped_vals.get('date_of_birth'))
+    dob_obj = _parse_date_str(dob_str)
+    if dob_obj:
+        dob_str = dob_obj.isoformat()
+    elif id_number and len(id_number) == 13 and id_number.isdigit():
+        dob_obj = extract_dob_from_id(id_number)
+        if dob_obj:
+            dob_str = dob_obj.isoformat()
+    if not dob_obj and id_number:
+        dob_obj = _extract_dob_from_partial_id(id_number)
+        if dob_obj and not dob_str:
+            dob_str = dob_obj.isoformat()
+
+    rel = _classify_staging_relationship(
+        mapped_vals.get('relationship_type', 'Main member'),
+        dob_obj=dob_obj,
+        id_number=id_number,
+    )
     first_name = _clean_cell(mapped_vals.get('first_name'))
     last_name = _clean_cell(mapped_vals.get('last_name'))
     # Handle single combined "Full Name" when surname column is absent
     if first_name and not last_name and ' ' in first_name:
         parts = first_name.split()
         first_name, last_name = ' '.join(parts[:-1]), parts[-1]
-
-    id_number = _clean_sa_id(mapped_vals.get('id_number'))
-    passport_number = _clean_cell(mapped_vals.get('passport_number'))
-    dob_str = _clean_cell(mapped_vals.get('date_of_birth'))
-    dob_obj = _parse_date_str(dob_str)
-    if not dob_obj and id_number and len(id_number) == 13 and id_number.isdigit():
-        dob_obj = extract_dob_from_id(id_number)
-        if dob_obj:
-            dob_str = dob_obj.isoformat()
 
     gender = _clean_cell(mapped_vals.get('gender'))
     if not gender and id_number and len(id_number) == 13 and id_number.isdigit():
@@ -532,12 +731,24 @@ def _stage_normalized_row(
         plan_name = matched_plan.name
 
     if matched_plan:
-        if uw_cover is None:
-            uw_cover = matched_plan.main_uw_cover
-        if uw_prem is None:
-            uw_prem = matched_plan.main_uw_premium
-        if retail_prem is None:
-            retail_prem = matched_plan.premium or matched_plan.main_premium
+        if rel.lower().startswith('main'):
+            if uw_cover is None:
+                uw_cover = matched_plan.main_uw_cover
+            if uw_prem is None:
+                uw_prem = matched_plan.main_uw_premium
+            if retail_prem is None:
+                retail_prem = matched_plan.premium or matched_plan.main_premium
+        else:
+            tier_role = 'Spouse' if rel.lower().startswith('spouse') else ('Child' if rel == 'Child' else 'Extended Family')
+            tier_info = resolve_dependent_tier(
+                matched_plan,
+                tier_role,
+                member_age,
+                selected_cover=uw_cover if tier_role == 'Extended Family' else None,
+            )
+            if tier_info.get('matched_tier') or (tier_role in ('Child', 'Spouse') and not tier_info.get('out_of_age_range')):
+                uw_cover = tier_info['cover_amount']
+                retail_prem = tier_info['premium_amount']
 
     val_status, val_notes = validate_insured_life(
         relationship=rel,
@@ -677,6 +888,9 @@ def branch_ai_import_upload(request):
                         for idx, r in enumerate(extracted.rows, start=1)
                     ]
                     _inherit_main_member_plans(staged)
+                    _deduplicate_main_member_rows(staged)
+                    for item in staged:
+                        _sync_dependent_row_pricing(item)
                     BranchAIImportRow.objects.bulk_create(staged)
                     _recompute_batch_counts(batch)
                     messages.success(request, f'Extracted {len(staged)} row(s) from PDF using {provider_used} ({model_used}).')
@@ -745,6 +959,9 @@ def branch_ai_import_upload(request):
                         )
 
                 _inherit_main_member_plans(staged_rows)
+                _deduplicate_main_member_rows(staged_rows)
+                for item in staged_rows:
+                    _sync_dependent_row_pricing(item)
                 BranchAIImportRow.objects.bulk_create(staged_rows, batch_size=500)
                 _recompute_batch_counts(batch)
                 messages.success(
@@ -832,6 +1049,9 @@ def branch_ai_import_upload(request):
                     ]
 
                 _inherit_main_member_plans(staged_rows)
+                _deduplicate_main_member_rows(staged_rows)
+                for item in staged_rows:
+                    _sync_dependent_row_pricing(item)
                 BranchAIImportRow.objects.bulk_create(staged_rows, batch_size=500)
                 _recompute_batch_counts(batch)
                 messages.success(request, f'Staged {len(staged_rows)} row(s) for review.')
@@ -864,7 +1084,11 @@ def branch_ai_import_preview(request, batch_id):
     if status_filter in ('OK', 'WARNING', 'ERROR'):
         rows_qs = rows_qs.filter(validation_status=status_filter)
 
-    branch_plans, _, _ = _get_live_branch_plans(batch.branch, default_scheme=batch.default_scheme)
+    target_scheme = _resolve_batch_target_scheme(batch)
+    branch_plans, _, _ = _get_live_branch_plans(batch.branch, default_scheme=target_scheme)
+
+    preview_rows = list(rows_qs[:300])
+    _attach_extended_cover_options(preview_rows)
 
     unmatched_counts = {}
     for pname in batch.rows.filter(matched_plan__isnull=True).values_list('plan_name', flat=True):
@@ -880,6 +1104,7 @@ def branch_ai_import_preview(request, batch_id):
         for label, cnt in sorted(unmatched_counts.items(), key=lambda kv: (-kv[1], kv[0].lower()))
     ]
     unmatched_rows_count = sum(unmatched_counts.values())
+    duplicate_main_count = batch.rows.filter(validation_notes__startswith='Auto-excluded:').count()
 
     dirty_id_count = 0
     for raw_id in batch.rows.values_list('id_number', flat=True):
@@ -892,13 +1117,15 @@ def branch_ai_import_preview(request, batch_id):
     scheme_count = len({p.scheme_id for p in branch_plans})
     return render(request, 'import_data/branch_ai_import_preview.html', {
         'batch': batch,
-        'rows': rows_qs[:300],
+        'rows': preview_rows,
         'total_filtered': rows_qs.count(),
         'status_filter': status_filter,
         'branch_plans': branch_plans,
+        'target_scheme': target_scheme,
         'show_scheme_in_plan_label': scheme_count > 1,
         'unmatched_plan_groups': unmatched_plan_groups,
         'unmatched_rows_count': unmatched_rows_count,
+        'duplicate_main_count': duplicate_main_count,
         'dirty_id_count': dirty_id_count,
     })
 
@@ -906,9 +1133,15 @@ def branch_ai_import_preview(request, batch_id):
 def _revalidate_staged_row(row):
     """Extract missing DOB/gender, run Col-Y validation, and fill missing pricing from matched_plan."""
     dob_obj = _parse_date_str(row.date_of_birth)
-    if not dob_obj and row.id_number and len(row.id_number) == 13 and row.id_number.isdigit():
+    if dob_obj:
+        row.date_of_birth = dob_obj.isoformat()
+    elif row.id_number and len(row.id_number) == 13 and row.id_number.isdigit():
         dob_obj = extract_dob_from_id(row.id_number)
         if dob_obj:
+            row.date_of_birth = dob_obj.isoformat()
+    if not dob_obj and row.id_number:
+        dob_obj = _extract_dob_from_partial_id(row.id_number)
+        if dob_obj and not (row.date_of_birth or '').strip():
             row.date_of_birth = dob_obj.isoformat()
 
     if not (row.gender or '').strip() and row.id_number and len(row.id_number) == 13 and row.id_number.isdigit():
@@ -917,12 +1150,20 @@ def _revalidate_staged_row(row):
             row.gender = 'Male' if g_code == 'M' else 'Female'
 
     if row.matched_plan:
-        if row.underwriter_cover is None:
-            row.underwriter_cover = row.matched_plan.main_uw_cover
-        if row.underwriter_premium is None:
-            row.underwriter_premium = row.matched_plan.main_uw_premium
-        if row.retail_premium is None:
-            row.retail_premium = row.matched_plan.premium or row.matched_plan.main_premium
+        if (row.relationship_type or '').lower().startswith('main'):
+            if row.underwriter_cover is None:
+                row.underwriter_cover = row.matched_plan.main_uw_cover
+            if row.underwriter_premium is None:
+                row.underwriter_premium = row.matched_plan.main_uw_premium
+            if row.retail_premium is None:
+                row.retail_premium = row.matched_plan.premium or row.matched_plan.main_premium
+        else:
+            _sync_dependent_row_pricing(row)
+
+    if 'Auto-excluded:' in (row.validation_notes or ''):
+        row.validation_status = 'WARNING'
+        row.include_in_import = False
+        return
 
     val_status, val_notes = validate_insured_life(
         relationship=row.relationship_type,
@@ -945,7 +1186,7 @@ def _revalidate_staged_row(row):
 @login_required
 @require_POST
 def branch_ai_import_autoclean(request, batch_id):
-    """Auto-clean IDs/phones/policy numbers, re-match plans, inherit main-member plans, and re-validate."""
+    """Auto-clean IDs/phones/policy numbers, classify ages, exclude duplicate main rows, re-match plans, and re-validate."""
     if not can_use_ai_branch_import(request.user):
         raise PermissionDenied('Permission denied.')
 
@@ -959,8 +1200,9 @@ def branch_ai_import_autoclean(request, batch_id):
         messages.info(request, f'Batch #{batch.pk} has already been committed.')
         return redirect('import_data:branch_ai_import_preview', batch_id=batch.pk)
 
+    target_scheme = _resolve_batch_target_scheme(batch)
     branch_plans, plans_by_lower, plans_by_code = _get_live_branch_plans(
-        batch.branch, default_scheme=batch.default_scheme
+        batch.branch, default_scheme=target_scheme
     )
     plan_keys = list(plans_by_lower.keys())
 
@@ -977,14 +1219,26 @@ def branch_ai_import_autoclean(request, batch_id):
         row.policy_number = _clean_policy_no(row.policy_number)[:80]
         row.underwriter_policy_number = _clean_policy_no(row.underwriter_policy_number)[:100]
 
-        if not row.matched_plan_id:
-            dob_obj = _parse_date_str(row.date_of_birth)
-            if not dob_obj and row.id_number and len(row.id_number) == 13 and row.id_number.isdigit():
-                dob_obj = extract_dob_from_id(row.id_number)
-            member_age = None
+        dob_obj = _parse_date_str(row.date_of_birth)
+        if not dob_obj and row.id_number and len(row.id_number) == 13 and row.id_number.isdigit():
+            dob_obj = extract_dob_from_id(row.id_number)
             if dob_obj:
-                today = timezone.now().date()
-                member_age = today.year - dob_obj.year - ((today.month, today.day) < (dob_obj.month, dob_obj.day))
+                row.date_of_birth = dob_obj.isoformat()
+        if not dob_obj and row.id_number:
+            dob_obj = _extract_dob_from_partial_id(row.id_number)
+            if dob_obj and not (row.date_of_birth or '').strip():
+                row.date_of_birth = dob_obj.isoformat()
+
+        row.relationship_type = _classify_staging_relationship(
+            row.relationship_type,
+            dob_obj=dob_obj,
+            id_number=row.id_number,
+        )[:50]
+        if 'Auto-excluded:' in (row.validation_notes or ''):
+            row.validation_notes = ''
+
+        if not row.matched_plan_id:
+            member_age = calculate_age(dob_obj)
             raw_code = ''
             if isinstance(row.raw_payload, dict):
                 raw_code = _clean_cell(row.raw_payload.get('plan_code', ''))
@@ -1007,6 +1261,7 @@ def branch_ai_import_autoclean(request, batch_id):
 
     inherited_count = _inherit_main_member_plans(rows)
     matched_plans += inherited_count
+    excluded_dupes = _deduplicate_main_member_rows(rows)
 
     with transaction.atomic():
         for row in rows:
@@ -1014,18 +1269,19 @@ def branch_ai_import_autoclean(request, batch_id):
         BranchAIImportRow.objects.bulk_update(
             rows,
             [
-                'id_number', 'phone_number', 'policy_number', 'underwriter_policy_number',
-                'date_of_birth', 'gender', 'matched_plan', 'plan_name',
-                'underwriter_cover', 'underwriter_premium', 'retail_premium',
-                'validation_status', 'validation_notes', 'include_in_import',
+                'relationship_type', 'id_number', 'phone_number', 'policy_number',
+                'underwriter_policy_number', 'date_of_birth', 'gender',
+                'matched_plan', 'plan_name', 'underwriter_cover', 'underwriter_premium',
+                'retail_premium', 'validation_status', 'validation_notes', 'include_in_import',
             ],
             batch_size=500,
         )
         _recompute_batch_counts(batch)
 
+    dupe_note = f' Auto-excluded {excluded_dupes} duplicate Main Member row(s).' if excluded_dupes else ''
     messages.success(
         request,
-        f'Auto-cleaned {cleaned_ids} ID number(s), matched {matched_plans} plan(s), and re-validated {len(rows)} row(s).',
+        f'Auto-cleaned {cleaned_ids} ID number(s), matched {matched_plans} plan(s), and re-validated {len(rows)} row(s).{dupe_note}',
     )
     return redirect('import_data:branch_ai_import_preview', batch_id=batch.pk)
 
@@ -1047,7 +1303,8 @@ def branch_ai_import_bulk_map_plans(request, batch_id):
         messages.info(request, f'Batch #{batch.pk} has already been committed.')
         return redirect('import_data:branch_ai_import_preview', batch_id=batch.pk)
 
-    branch_plans, _, _ = _get_live_branch_plans(batch.branch, default_scheme=batch.default_scheme)
+    target_scheme = _resolve_batch_target_scheme(batch)
+    branch_plans, _, _ = _get_live_branch_plans(batch.branch, default_scheme=target_scheme)
     plan_by_id = {p.pk: p for p in branch_plans}
 
     group_assignments = {}
@@ -1106,16 +1363,30 @@ def branch_ai_import_row_update(request, row_id):
 
     branches = get_user_branches(request.user)
     row = get_object_or_404(
-        BranchAIImportRow.objects.select_related('batch__branch', 'batch__default_scheme'),
+        BranchAIImportRow.objects.select_related('batch__branch', 'batch__default_scheme', 'matched_plan'),
         pk=row_id,
         batch__branch__in=branches,
     )
 
+    was_error = (row.validation_status == 'ERROR')
     row.include_in_import = request.POST.get('include_in_import') == 'on'
     row.policy_number = _clean_policy_no(request.POST.get('policy_number') or row.policy_number)[:80]
+    if 'relationship_type' in request.POST:
+        raw_rel = (request.POST.get('relationship_type') or '').strip()
+        if raw_rel:
+            row.relationship_type = raw_rel[:50]
     row.first_name = _clean_cell(request.POST.get('first_name') or row.first_name)[:255]
     row.last_name = _clean_cell(request.POST.get('last_name') or row.last_name)[:255]
     row.id_number = _clean_sa_id(request.POST.get('id_number') or '')[:30]
+    if 'date_of_birth' in request.POST:
+        raw_dob = _clean_cell(request.POST.get('date_of_birth'))
+        parsed_dob = _parse_date_str(raw_dob)
+        row.date_of_birth = (parsed_dob.isoformat() if parsed_dob else raw_dob)[:30]
+    if 'underwriter_cover' in request.POST:
+        parsed_cov = _parse_decimal_opt(request.POST.get('underwriter_cover'))
+        if parsed_cov is not None:
+            row.underwriter_cover = parsed_cov
+
     row.plan_name = _clean_cell(request.POST.get('plan_name') or row.plan_name)[:200]
     plan_id = request.POST.get('matched_plan')
     if plan_id:
@@ -1123,12 +1394,35 @@ def branch_ai_import_row_update(request, row_id):
         if row.matched_plan:
             row.plan_name = row.matched_plan.name[:200]
 
+    # Clear prior auto-excluded flag before re-evaluating duplicate status
+    if 'Auto-excluded:' in (row.validation_notes or ''):
+        row.validation_notes = ''
+
+    if not (row.relationship_type or '').lower().startswith('main') and row.policy_number:
+        sibling_mains = row.batch.rows.filter(
+            policy_number__iexact=row.policy_number,
+            relationship_type__istartswith='main',
+        ).exclude(pk=row.pk)
+        m_ids = {_clean_sa_id(m.id_number) for m in sibling_mains if _clean_sa_id(m.id_number)}
+        m_names = {
+            ((m.first_name or '').strip().lower(), (m.last_name or '').strip().lower())
+            for m in sibling_mains
+            if (m.first_name or '').strip() and (m.last_name or '').strip()
+        }
+        if _is_duplicate_of_main_member(row, m_ids, m_names):
+            row.validation_notes = 'Auto-excluded: duplicate of Main Member on same policy'
+
     _revalidate_staged_row(row)
+    if was_error and row.validation_status in ('OK', 'WARNING') and 'Auto-excluded:' not in (row.validation_notes or ''):
+        row.include_in_import = True
+
     row.save()
     _recompute_batch_counts(row.batch)
 
     if request.headers.get('HX-Request') == 'true':
-        branch_plans, _, _ = _get_live_branch_plans(row.batch.branch, default_scheme=row.batch.default_scheme)
+        target_scheme = _resolve_batch_target_scheme(row.batch)
+        branch_plans, _, _ = _get_live_branch_plans(row.batch.branch, default_scheme=target_scheme)
+        _attach_extended_cover_options([row])
         return render(request, 'import_data/partials/branch_ai_row.html', {
             'row': row,
             'branch_plans': branch_plans,
@@ -1225,7 +1519,7 @@ def branch_ai_import_commit(request, batch_id):
             if not scheme:
                 continue
             plan = _get_or_create_plan(scheme, r)
-            dob = _parse_date_str(r.date_of_birth) or date(1980, 1, 1)
+            dob = _parse_date_str(r.date_of_birth) or _extract_dob_from_partial_id(r.id_number) or date(1980, 1, 1)
             member = Member.objects.create(
                 first_name=r.first_name or 'Unknown',
                 last_name=r.last_name or 'Member',
@@ -1277,7 +1571,8 @@ def branch_ai_import_commit(request, batch_id):
                     policy.parent_policy = parent
                     policy.save(update_fields=['parent_policy'])
 
-        # Pass 3: Dependents attached to matching Policy
+        # Pass 3: Dependents & Spouses attached to matching Policy
+        policies_to_reprice = {}
         for r in dep_rows:
             scheme = _get_or_create_scheme(r.scheme_name)
             pol_key = r.policy_number.strip().upper()
@@ -1294,16 +1589,66 @@ def branch_ai_import_commit(request, batch_id):
             if not policy:
                 continue
 
+            # Defensive duplicate guard: skip if person is already Main Member on this policy
+            main_m = policy.member
+            main_ids = {_clean_sa_id(main_m.id_number)} if _clean_sa_id(main_m.id_number) else set()
+            main_names = {((main_m.first_name or '').strip().lower(), (main_m.last_name or '').strip().lower())}
+            if _is_duplicate_of_main_member(r, main_ids, main_names):
+                continue
+
+            dep_dob = _parse_date_str(r.date_of_birth) or _extract_dob_from_partial_id(r.id_number) or date(2000, 1, 1)
+            dep_age = calculate_age(dep_dob)
+            rel_low = (r.relationship_type or '').lower().strip()
+
+            if rel_low.startswith('spouse'):
+                if not (main_m.spouse_first_name or '').strip():
+                    main_m.spouse_first_name = r.first_name or 'Unknown'
+                    main_m.spouse_last_name = r.last_name or main_m.last_name
+                    main_m.spouse_id_number = r.id_number or ''
+                    main_m.spouse_date_of_birth = dep_dob
+                    main_m.spouse_gender = _normalize_gender(r.gender)
+                    main_m.save(update_fields=[
+                        'spouse_first_name', 'spouse_last_name', 'spouse_id_number',
+                        'spouse_date_of_birth', 'spouse_gender',
+                    ])
+                    if policy.plan_id:
+                        sp_tier = resolve_dependent_tier(policy.plan, 'Spouse', dep_age)
+                        if sp_tier.get('premium_amount', Decimal('0.00')) > 0:
+                            policies_to_reprice[policy.pk] = policy
+                    dependents_created += 1
+                continue
+
+            dep_rel = 'Child' if rel_low == 'child' else 'Extended Family'
+            dep_cover = r.underwriter_cover or Decimal('0.00')
+            dep_prem = Decimal('0.00')
+            if policy.plan_id:
+                tier_info = resolve_dependent_tier(
+                    policy.plan,
+                    dep_rel,
+                    dep_age,
+                    selected_cover=r.underwriter_cover if dep_rel == 'Extended Family' else None,
+                )
+                if tier_info.get('matched_tier') or (dep_rel == 'Child' and not tier_info.get('out_of_age_range')):
+                    dep_cover = tier_info['cover_amount']
+                    dep_prem = tier_info['premium_amount']
+
             Dependent.objects.create(
                 policy=policy,
-                relationship=r.relationship_type or 'Extended',
+                relationship=dep_rel,
                 first_name=r.first_name or 'Unknown',
-                last_name=r.last_name or policy.member.last_name,
+                last_name=r.last_name or main_m.last_name,
                 id_number=r.id_number or '',
                 gender=_normalize_gender(r.gender),
-                date_of_birth=_parse_date_str(r.date_of_birth) or date(2000, 1, 1),
+                date_of_birth=dep_dob,
+                cover_amount=dep_cover,
+                premium_amount=dep_prem,
             )
+            if dep_prem > 0:
+                policies_to_reprice[policy.pk] = policy
             dependents_created += 1
+
+        for pol_obj in policies_to_reprice.values():
+            recalculate_policy_pricing(pol_obj, save=True)
 
         batch.status = 'COMMITTED'
         batch.committed_policies = policies_created
