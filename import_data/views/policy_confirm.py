@@ -129,6 +129,8 @@ def confirm_bulk_policy_import(request):
                     inception_date=timezone.now().date(),
                     cover_date=timezone.now().date(),
                     scheme=scheme,
+                    payment_method='EFT',
+                    eft_agreed=True,
                     underwritten_by='BulkImport',
                     branch=scheme.branch,
                 )

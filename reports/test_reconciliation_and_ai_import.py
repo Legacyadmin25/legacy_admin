@@ -1326,6 +1326,8 @@ class AIBranchImportTests(TestCase):
         self.assertEqual(commit_resp.status_code, 302)
 
         pol = Policy.objects.get(membership_number='SPPASS001')
+        self.assertEqual(pol.payment_method, 'EFT')
+        self.assertTrue(pol.eft_agreed)
         self.assertEqual(pol.member.spouse_first_name, 'Elena')
         self.assertEqual(pol.member.spouse_last_name, 'Ndlovu')
         self.assertEqual(pol.member.spouse_passport_number, 'P9988776')

@@ -1672,6 +1672,8 @@ def branch_ai_import_commit(request, batch_id):
                 base_policy_number=base_no[:50],
                 member_branch=r.member_branch[:120],
                 status=_normalize_policy_status(r.policy_status),
+                payment_method='EFT',
+                eft_agreed=True,
                 inception_date=_parse_date_str(r.inception_date),
                 start_date=_parse_date_str(r.start_date) or _parse_date_str(r.inception_date),
                 cover_date=_parse_date_str(r.cover_date),
