@@ -1015,6 +1015,7 @@ class AIBranchImportTests(TestCase):
         self.assertEqual(pol2.premium_amount, Decimal('223.00'))
 
     def test_branch_ai_import_staging_inline_edit_uncheck_and_row_delete(self):
+        from django.utils import timezone
         from import_data.models import BranchAIImportBatch, BranchAIImportRow
 
         self.client.force_login(self.user)
@@ -1155,3 +1156,113 @@ class AIBranchImportTests(TestCase):
         self.assertTrue(BranchAIImportRow.objects.filter(pk=r_main.pk).exists())
         batch.refresh_from_db()
         self.assertEqual(batch.total_rows, 1)
+
+    def test_branch_ai_import_commit_assigns_main_cover_for_included_extended_and_statutory_child(self):
+        from django.utils import timezone
+        from import_data.models import BranchAIImportBatch, BranchAIImportRow
+
+        member9_plan = Plan.objects.create(
+            name='CNT MEMBER + 9 PLAN - (18 - 64) - R30 000',
+            template_code='CNT_M9_IMP',
+            scheme=self.scheme,
+            underwriter='Clientele',
+            policy_type='cash',
+            premium=Decimal('495.00'),
+            main_premium=Decimal('495.00'),
+            main_cover=Decimal('30000.00'),
+            main_uw_cover=Decimal('30000.00'),
+            main_uw_premium=Decimal('300.00'),
+            spouses_allowed=0,
+            children_allowed=6,
+            extended_allowed=9,
+            dependent_min_age=0,
+            dependent_max_age=99,
+            is_active=True,
+        )
+
+        self.client.force_login(self.user)
+        batch = BranchAIImportBatch.objects.create(
+            branch=self.branch,
+            default_scheme=self.scheme,
+            created_by=self.user,
+            source_filename='member9_included_ext.xlsx',
+            status='STAGED',
+            total_rows=3,
+            valid_rows=3,
+        )
+        BranchAIImportRow.objects.create(
+            batch=batch,
+            sheet_name='Sheet1',
+            row_number=2,
+            scheme_name=self.scheme.name,
+            policy_number='RAPH181',
+            relationship_type='Main member',
+            first_name='Tshumisano',
+            last_name='Raphunga',
+            id_number='8501015009086',
+            date_of_birth='1985-01-01',
+            gender='Male',
+            plan_name=member9_plan.name,
+            matched_plan=member9_plan,
+            underwriter_cover=Decimal('30000.00'),
+            retail_premium=Decimal('495.00'),
+            validation_status='OK',
+            validation_notes='OK',
+            include_in_import=True,
+        )
+        BranchAIImportRow.objects.create(
+            batch=batch,
+            sheet_name='Sheet1',
+            row_number=3,
+            scheme_name=self.scheme.name,
+            policy_number='RAPH181',
+            relationship_type='Extended Family',
+            first_name='Shumani',
+            last_name='Raphunga',
+            id_number='7907230000081',
+            date_of_birth='1979-07-23',
+            gender='Female',
+            plan_name=member9_plan.name,
+            matched_plan=member9_plan,
+            underwriter_cover=None,
+            retail_premium=None,
+            validation_status='OK',
+            validation_notes='OK',
+            include_in_import=True,
+        )
+        today_str = timezone.now().date().isoformat()
+        BranchAIImportRow.objects.create(
+            batch=batch,
+            sheet_name='Sheet1',
+            row_number=4,
+            scheme_name=self.scheme.name,
+            policy_number='RAPH181',
+            relationship_type='Child',
+            first_name='Ondwela',
+            last_name='Raphunga',
+            id_number='',
+            date_of_birth=today_str,
+            gender='Female',
+            plan_name=member9_plan.name,
+            matched_plan=member9_plan,
+            underwriter_cover=None,
+            retail_premium=None,
+            validation_status='OK',
+            validation_notes='OK',
+            include_in_import=True,
+        )
+
+        commit_resp = self.client.post(reverse('import_data:branch_ai_import_commit', args=[batch.pk]), {
+            'skip_errors': 'on',
+        })
+        self.assertEqual(commit_resp.status_code, 302)
+
+        pol = Policy.objects.get(membership_number='RAPH181')
+        ext_dep = pol.dependents.get(first_name='Shumani')
+        child_dep = pol.dependents.get(first_name='Ondwela')
+        self.assertEqual(ext_dep.relationship, 'Extended Family')
+        self.assertEqual(ext_dep.cover_amount, Decimal('30000.00'))
+        self.assertEqual(ext_dep.premium_amount, Decimal('0.00'))
+        self.assertEqual(child_dep.relationship, 'Child')
+        self.assertEqual(child_dep.cover_amount, Decimal('3750.00'))
+        self.assertEqual(child_dep.premium_amount, Decimal('0.00'))

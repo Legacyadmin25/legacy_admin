@@ -111,7 +111,6 @@
           </div>
           <div id="edit-dep-child-cover-wrap" class="hidden sm:col-span-2 lg:col-span-3">
             <div class="rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800">
-              <span class="font-semibold">Child Cover by Age:</span>
               <span id="edit-dep-child-cover-text"></span>
             </div>
           </div>
@@ -221,7 +220,6 @@
           </div>
           <div id="add-dep-child-cover-wrap" class="hidden sm:col-span-2 lg:col-span-3">
             <div class="rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800">
-              <span class="font-semibold">Child Cover by Age:</span>
               <span id="add-dep-child-cover-text"></span>
             </div>
           </div>
@@ -304,25 +302,43 @@
           function refreshChildPreview() {
             const rel = (relSel.value || '').trim();
             const age = calcDepAge(dobInput.value);
-            if (rel !== 'Child' || age === null || age < 0) {
-              wrap.classList.add('hidden');
-              textEl.textContent = '';
+            if (rel === 'Child' && age !== null && age >= 0) {
+              const childMatches = depTiers
+                .filter(t => t.canonical_role === 'Child' && age >= t.age_from && age <= t.age_to)
+                .slice()
+                .sort((a, b) => a.cover - b.cover || a.premium - b.premium);
+
+              if (childMatches.length > 0) {
+                const t = childMatches[0];
+                const rateTxt = t.premium > 0 ? `+R${t.premium.toFixed(2)}/mo` : 'Included';
+                const covTxt = t.cover.toLocaleString('en-ZA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+                textEl.textContent = `Child Cover by Age — Age ${age} (${t.age_from}–${t.age_to} yrs): R${covTxt} Cover — ${rateTxt}`;
+              } else {
+                textEl.textContent = `Child Cover by Age — Age ${age} is over the Child age limit (0–21 yrs) — Cover R0.00. Choose Extended Family instead.`;
+              }
+              wrap.classList.remove('hidden');
               return;
             }
-            const childMatches = depTiers
-              .filter(t => t.canonical_role === 'Child' && age >= t.age_from && age <= t.age_to)
-              .slice()
-              .sort((a, b) => a.cover - b.cover || a.premium - b.premium);
 
-            if (childMatches.length > 0) {
-              const t = childMatches[0];
-              const rateTxt = t.premium > 0 ? `+R${t.premium.toFixed(2)}/mo` : 'Included';
-              const covTxt = t.cover.toLocaleString('en-ZA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-              textEl.textContent = `Age ${age} (${t.age_from}–${t.age_to} yrs): R${covTxt} Cover — ${rateTxt}`;
-            } else {
-              textEl.textContent = `Age ${age} is over the Child age limit (0–21 yrs) — Cover R0.00. Choose Extended Family instead.`;
+            if (rel === 'Extended Family' && age !== null && age >= 0) {
+              const extTiers = depTiers.filter(t => t.canonical_role === 'Extended Family');
+              const childMatches = extTiers.filter(t => t.user_type === 'Extended Child' && age >= t.age_from && age <= t.age_to);
+              const otherMatches = extTiers.filter(t => t.user_type !== 'Extended Child' && age >= t.age_from && age <= t.age_to);
+              const extMatches = (childMatches.length > 0 ? childMatches : otherMatches)
+                .slice()
+                .sort((a, b) => a.cover - b.cover || a.premium - b.premium);
+              if (extMatches.length === 1) {
+                const t = extMatches[0];
+                const rateTxt = t.premium > 0 ? `+R${t.premium.toFixed(2)}/mo` : 'Included';
+                const covTxt = t.cover.toLocaleString('en-ZA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+                textEl.textContent = `Extended Family Cover — Age ${age}: R${covTxt} Cover — ${rateTxt}`;
+                wrap.classList.remove('hidden');
+                return;
+              }
             }
-            wrap.classList.remove('hidden');
+
+            wrap.classList.add('hidden');
+            textEl.textContent = '';
           }
 
           relSel.addEventListener('change', refreshChildPreview);

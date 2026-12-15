@@ -8,7 +8,10 @@ from django.core.files.base import ContentFile
 from django.template.loader import get_template
 from django.utils import timezone
 
-from members.services_policy_pricing import recalculate_policy_pricing
+from members.services_policy_pricing import (
+    recalculate_policy_pricing,
+    sync_missing_included_dependent_covers,
+)
 from utils.easypay import ensure_valid_easypay_number, format_easypay_display
 
 logger = logging.getLogger(__name__)
@@ -120,6 +123,7 @@ def _fallback_pdf_bytes(policy, pricing):
 
 def generate_policy_document(policy):
     """Generate a PDF policy document for a Policy instance and return ContentFile."""
+    sync_missing_included_dependent_covers(policy)
     member = policy.member
     scheme = getattr(policy, 'scheme', None)
     plan = getattr(policy, 'plan', None)

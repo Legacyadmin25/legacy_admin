@@ -243,6 +243,11 @@ def resolve_dependent_tier(plan, relationship, age, selected_tier_id=None, selec
     if not tiers:
         min_age = int(getattr(plan, 'dependent_min_age', 0) or 0)
         max_age = int(getattr(plan, 'dependent_max_age', 99) or 99)
+        if canonical_role == 'Extended Family' and max_age <= 0 and (
+            int(getattr(plan, 'extended_allowed', 0) or 0) > 0
+            or int(getattr(plan, 'total_extended_and_spouse_allowed', 0) or 0) > 0
+        ):
+            max_age = 99
         if canonical_role == 'Child':
             eff_max_child_age = min(max_age, 21) if max_age >= 0 else 21
             if age is not None and (age < min_age or age > eff_max_child_age):
@@ -479,3 +484,37 @@ def recalculate_policy_pricing(policy, save=True):
         'main_cover': main_cover,
         'total_cover': total_cover,
     }
+
+
+def sync_missing_included_dependent_covers(policy):
+    """
+    Backfill missing cover_amount (0.00) for included Child and Extended Family
+    dependents on plans that cover them without paid add-on tiers.
+    Never modifies rows with non-zero cover or non-zero monthly premium.
+    """
+    if not policy or not getattr(policy, 'pk', None) or not getattr(policy, 'plan_id', None):
+        return 0
+    plan = policy.plan
+    plan_includes_extended = bool(
+        int(getattr(plan, 'extended_allowed', 0) or 0) > 0
+        or int(getattr(plan, 'total_extended_and_spouse_allowed', 0) or 0) > 0
+    )
+    updated = 0
+    for dep in policy.dependents.all():
+        if _to_money(dep.cover_amount) > Decimal('0.00') or _to_money(dep.premium_amount) > Decimal('0.00'):
+            continue
+        rel = (dep.relationship or '').strip()
+        is_child = rel == 'Child'
+        is_ext = rel in ('Extended Family', 'Extended', 'Extended Child')
+        if not is_child and not (is_ext and plan_includes_extended):
+            continue
+        tier_info = resolve_dependent_tier(plan, rel, calculate_age(dep.date_of_birth))
+        if (
+            not tier_info.get('out_of_age_range')
+            and tier_info.get('is_included')
+            and tier_info.get('cover_amount', Decimal('0.00')) > Decimal('0.00')
+        ):
+            dep.cover_amount = tier_info['cover_amount']
+            dep.save(update_fields=['cover_amount'])
+            updated += 1
+    return updated

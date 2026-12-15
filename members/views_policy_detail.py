@@ -29,6 +29,7 @@ from members.services_policy_pricing import (
     normalize_child_tiers,
     recalculate_policy_pricing,
     resolve_dependent_tier,
+    sync_missing_included_dependent_covers,
 )
 from payments.models import Payment, calculate_agent_commission
 from schemes.models import Plan, Scheme
@@ -704,6 +705,9 @@ def policy_detail(request, policy_id):
         elif 'save_note' in request.POST or active_tab == 'notes':
             return add_policy_note(request, policy_id)
 
+    if active_tab == 'dependents' and policy.plan_id:
+        sync_missing_included_dependent_covers(policy)
+
     dependents = policy.dependents.all()
     beneficiaries = policy.beneficiaries.all()
     total_beneficiary_share = sum(int(b.share or 0) for b in beneficiaries)
@@ -837,6 +841,25 @@ def policy_detail(request, policy_id):
             if t['canonical_role'] != 'Child'
             and (t['canonical_role'] != 'Extended Family' or main_cov <= 0 or t['cover_decimal'] <= main_cov)
         ]
+        if (
+            main_cov > 0
+            and not any(t['canonical_role'] == 'Extended Family' for t in other_tiers)
+            and (
+                int(getattr(policy.plan, 'extended_allowed', 0) or 0) > 0
+                or int(getattr(policy.plan, 'total_extended_and_spouse_allowed', 0) or 0) > 0
+            )
+        ):
+            ext_min_age = int(getattr(policy.plan, 'dependent_min_age', 0) or 0)
+            ext_max_age = int(getattr(policy.plan, 'dependent_max_age', 99) or 99) or 99
+            other_tiers.append({
+                'id': None,
+                'user_type': 'Extended',
+                'canonical_role': 'Extended Family',
+                'age_from': ext_min_age,
+                'age_to': ext_max_age,
+                'cover': float(main_cov),
+                'premium': 0.0,
+            })
         dep_tiers = [
             {
                 'id': t.get('id'),

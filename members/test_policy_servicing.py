@@ -1907,3 +1907,73 @@ class Stage2PolicyServicingAndEnrollmentTests(TestCase):
         self.assertEqual(resp_import.status_code, 200)
         self.assertNotContains(resp_import, 'Dependent Sibusiso Dlamini updated')
         self.assertNotContains(resp_import, 'id="django-flash-messages"')
+
+    def test_included_extended_plan_syncs_extended_cover_and_keeps_child_age_limits(self):
+        import json
+        import re
+
+        included_plan = Plan.objects.create(
+            name='CNT MEMBER + 9 PLAN - (18 - 64) - R30 000',
+            template_code='CNT_M9_30K',
+            scheme=self.scheme_a,
+            underwriter='Clientele',
+            policy_type='cash',
+            premium=Decimal('495.00'),
+            main_premium=Decimal('495.00'),
+            main_cover=Decimal('30000.00'),
+            main_uw_cover=Decimal('30000.00'),
+            main_uw_premium=Decimal('300.00'),
+            spouses_allowed=0,
+            children_allowed=6,
+            extended_allowed=9,
+            dependent_min_age=0,
+            dependent_max_age=99,
+        )
+        self.policy.plan = included_plan
+        self.policy.cover_amount = Decimal('30000.00')
+        self.policy.premium_amount = Decimal('495.00')
+        self.policy.save()
+
+        today = timezone.localdate()
+        ext_dep = Dependent.objects.create(
+            policy=self.policy,
+            relationship='Extended Family',
+            first_name='Shumani',
+            last_name='Raphunga',
+            gender='Female',
+            date_of_birth=date(1979, 7, 23),
+            cover_amount=Decimal('0.00'),
+            premium_amount=Decimal('0.00'),
+        )
+        infant_dep = Dependent.objects.create(
+            policy=self.policy,
+            relationship='Child',
+            first_name='Ondwela',
+            last_name='Raphunga',
+            gender='Female',
+            date_of_birth=today,
+            cover_amount=Decimal('0.00'),
+            premium_amount=Decimal('0.00'),
+        )
+
+        self.client.force_login(self.superuser)
+        detail_url = reverse('members:policy_detail', args=[self.policy.id])
+        resp = self.client.get(f"{detail_url}?tab=dependents")
+        self.assertEqual(resp.status_code, 200)
+
+        ext_dep.refresh_from_db()
+        infant_dep.refresh_from_db()
+        self.assertEqual(ext_dep.cover_amount, Decimal('30000.00'))
+        self.assertEqual(ext_dep.premium_amount, Decimal('0.00'))
+        self.assertEqual(infant_dep.cover_amount, Decimal('3750.00'))
+        self.assertEqual(infant_dep.premium_amount, Decimal('0.00'))
+
+        html = resp.content.decode('utf-8')
+        self.assertIn('R30000.00', html)
+        self.assertIn('R3750.00', html)
+        match = re.search(r'const depTiers = (\[.*?\]);', html)
+        self.assertIsNotNone(match)
+        dep_tiers = json.loads(match.group(1))
+        self.assertTrue(
+            any(t['canonical_role'] == 'Extended Family' and t['cover'] == 30000.0 and t['premium'] == 0.0 for t in dep_tiers)
+        )

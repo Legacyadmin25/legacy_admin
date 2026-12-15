@@ -571,7 +571,15 @@ def _sync_dependent_row_pricing(row):
         dep_age,
         selected_cover=row.underwriter_cover if tier_role == 'Extended Family' else None,
     )
-    if tier_info.get('matched_tier') or (tier_role in ('Child', 'Spouse') and not tier_info.get('out_of_age_range')):
+    plan_includes_extended = bool(
+        int(getattr(row.matched_plan, 'extended_allowed', 0) or 0) > 0
+        or int(getattr(row.matched_plan, 'total_extended_and_spouse_allowed', 0) or 0) > 0
+    )
+    if (
+        tier_info.get('matched_tier')
+        or (tier_role in ('Child', 'Spouse') and not tier_info.get('out_of_age_range'))
+        or (tier_role == 'Extended Family' and plan_includes_extended and not tier_info.get('out_of_age_range'))
+    ):
         row.underwriter_cover = tier_info['cover_amount']
         row.retail_premium = tier_info['premium_amount']
 
@@ -1744,7 +1752,15 @@ def branch_ai_import_commit(request, batch_id):
                     dep_age,
                     selected_cover=r.underwriter_cover if dep_rel == 'Extended Family' else None,
                 )
-                if tier_info.get('matched_tier') or (dep_rel == 'Child' and not tier_info.get('out_of_age_range')):
+                plan_includes_extended = bool(
+                    int(getattr(policy.plan, 'extended_allowed', 0) or 0) > 0
+                    or int(getattr(policy.plan, 'total_extended_and_spouse_allowed', 0) or 0) > 0
+                )
+                if (
+                    tier_info.get('matched_tier')
+                    or (dep_rel == 'Child' and not tier_info.get('out_of_age_range'))
+                    or (dep_rel == 'Extended Family' and plan_includes_extended and not tier_info.get('out_of_age_range'))
+                ):
                     dep_cover = tier_info['cover_amount']
                     dep_prem = tier_info['premium_amount']
 
