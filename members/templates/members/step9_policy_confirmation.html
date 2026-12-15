@@ -77,7 +77,7 @@
           <p class="text-xs text-gray-500">Payment Method</p>
           <p class="font-medium">
             {{ policy.get_payment_method_display }}
-            {% if policy.easypay_number %} ({{ policy.easypay_number }}){% endif %}
+            {% if policy.easypay_number %} ({{ policy.easypay_number }}){% elif policy.payment_method == 'EASYPAY' %} (Currently not available){% endif %}
           </p>
         </div>
       </div>

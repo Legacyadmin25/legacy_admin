@@ -994,6 +994,8 @@ class Stage2PolicyServicingAndEnrollmentTests(TestCase):
         )
         self.policy.underwritten_by = agent
         self.policy.save(update_fields=['underwritten_by'])
+        self.scheme_a.easypay_biller_code = '5047'
+        self.scheme_a.save(update_fields=['easypay_biller_code'])
         ep = ensure_valid_easypay_number(self.policy, save=True)
 
         Dependent.objects.create(
@@ -2129,3 +2131,55 @@ class Stage2PolicyServicingAndEnrollmentTests(TestCase):
         self.assertEqual(res_no_gender.status_code, 200)
         self.assertContains(res_no_gender, 'Could not save spouse details')
         self.assertContains(res_no_gender, 'Gender is required')
+
+    def test_easypay_shows_currently_not_available_when_unconfigured(self):
+        from unittest.mock import MagicMock
+        from django.test import override_settings
+        from members.utils.pdf_generator import generate_policy_document
+        from utils.easypay import ensure_valid_easypay_number
+
+        self.scheme_a.easypay_biller_code = ''
+        self.scheme_a.save(update_fields=['easypay_biller_code'])
+
+        with override_settings(EASY_PAY_RECEIVER_ID='', EASYPAY_RECEIVER_ID=''):
+            fresh_policy = Policy.objects.create(
+                member=self.member,
+                scheme=self.scheme_a,
+                plan=self.plan_a,
+                status='active',
+                payment_method='EFT',
+                eft_agreed=True,
+                is_complete=True,
+            )
+            self.assertEqual(fresh_policy.easypay_number or '', '')
+
+            # Legacy placeholder 95047... is cleared when unconfigured
+            Policy.objects.filter(pk=fresh_policy.pk).update(easypay_number='950470000000000123')
+            fresh_policy.refresh_from_db()
+            self.assertEqual(ensure_valid_easypay_number(fresh_policy, save=True), '')
+            fresh_policy.refresh_from_db()
+            self.assertEqual(fresh_policy.easypay_number or '', '')
+
+            self.client.force_login(self.superuser)
+            resp_pay = self.client.get(f"{reverse('members:policy_detail', args=[fresh_policy.pk])}?tab=payment")
+            self.assertEqual(resp_pay.status_code, 200)
+            self.assertContains(resp_pay, 'Currently not available')
+            self.assertNotContains(resp_pay, '95047')
+
+            captured_html = {}
+            fake_html = MagicMock()
+            def _capture_html(*args, **kwargs):
+                captured_html['html'] = kwargs.get('string', '')
+                return fake_html
+            fake_html.write_pdf.side_effect = lambda buf, **kw: buf.write(b'%PDF-1.4\n/FontFile2\n%%EOF')
+            with patch('members.utils.pdf_generator._get_weasyprint', return_value=(_capture_html, MagicMock())):
+                generate_policy_document(fresh_policy)
+            rendered = captured_html.get('html', '')
+            self.assertIn('Currently not available', rendered)
+            self.assertNotIn('Pick n Pay', rendered)
+
+            fresh_policy.is_complete = False
+            fresh_policy.save(update_fields=['is_complete'])
+            resp_step6 = self.client.get(reverse('members:step6_payment_options', args=[fresh_policy.pk]))
+            self.assertEqual(resp_step6.status_code, 200)
+            self.assertContains(resp_step6, 'Currently not available')

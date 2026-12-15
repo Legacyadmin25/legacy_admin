@@ -746,22 +746,31 @@
             </table>
             {% endif %}
 
-            <!-- EasyPay Pay-Point Reference (Always displayed on every Policy Certificate) -->
+            <!-- EasyPay Pay-Point Reference -->
             <div style="margin-top: 8px; padding-top: 6px; border-top: 1px solid #CBD5E1;">
                 <div class="payment-header" style="margin-bottom: 4px;">EasyPay Pay-Point Reference</div>
                 <table class="info-table">
                     <tr>
                         <td colspan="2">
                             <div class="info-label">EasyPay Reference Number</div>
+                            {% if easypay_configured and easypay_display %}
                             <div class="info-value" style="font-size: 10pt; letter-spacing: 0.6px; color: #0B1F3A;">
-                                {{ easypay_display|default:easypay_number|default:policy.easypay_number|default:"Pending generation" }}
+                                {{ easypay_display }}
                             </div>
                             <div class="info-sub">
                                 Present this reference at Pick n Pay, Checkers, Shoprite, Boxer, Woolworths, or any EasyPay outlet to pay your monthly premium in cash or by card.
                             </div>
+                            {% else %}
+                            <div class="info-value" style="font-size: 9.5pt; color: #64748B;">
+                                Currently not available
+                            </div>
+                            <div class="info-sub">
+                                EasyPay retail payments are currently not available.
+                            </div>
+                            {% endif %}
                         </td>
                     </tr>
-                    {% if barcode_uri or qr_code_uri %}
+                    {% if easypay_configured and easypay_display and barcode_uri or easypay_configured and easypay_display and qr_code_uri %}
                     <tr>
                         <td style="text-align: center;">
                             {% if barcode_uri %}

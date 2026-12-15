@@ -244,7 +244,7 @@ AI_LOCAL_MODEL = env('AI_LOCAL_MODEL', 'llama3.1')
 # ─── Custom settings ──────────────────────────────────────────────────────────
 EASYPAY_URL = env('EASYPAY_URL', 'https://www.easypay.co.za/api/v1/payment/create')
 EASYPAY_API_KEY = env('EASYPAY_API_KEY', '')
-EASY_PAY_RECEIVER_ID = env('EASY_PAY_RECEIVER_ID', '5047')
+EASY_PAY_RECEIVER_ID = env('EASY_PAY_RECEIVER_ID', '')
 EASY_PAY_ACCOUNT_LENGTH = env_int('EASY_PAY_ACCOUNT_LENGTH', 12)
 EASY_PAY_OUTPUT_DIR = env('EASY_PAY_OUTPUT_DIR', '/tmp/')
 EASYPAY_API_VERSION = env('EASYPAY_API_VERSION', '1.0')

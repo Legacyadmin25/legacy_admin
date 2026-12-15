@@ -255,11 +255,13 @@ class Policy(models.Model):
             kwargs['force_update'] = True
             super().save(*args, **kwargs)
 
-        # Auto-generate valid EasyPay number on every policy (uses scheme biller code or EASY_PAY_RECEIVER_ID).
+        # Auto-generate valid EasyPay number when a scheme biller code or EASY_PAY_RECEIVER_ID is configured.
         if not self.easypay_number and self.pk:
             from utils.easypay import generate_easypay_number_for_policy
-            self.easypay_number = generate_easypay_number_for_policy(self)
-            Policy.objects.filter(pk=self.pk).update(easypay_number=self.easypay_number)
+            generated = generate_easypay_number_for_policy(self)
+            if generated:
+                self.easypay_number = generated
+                Policy.objects.filter(pk=self.pk).update(easypay_number=generated)
     
     def __str__(self):
         return f"Policy #{self.policy_number or self.pk} for {self.member}"
@@ -269,7 +271,7 @@ class Policy(models.Model):
             f"Hi {self.member.first_name}, your funeral policy is now active.\n\n"
             f"📄 Membership No: {self.membership_number or '—'}\n"
             f"📘 Plan: {self.plan.name}\n"
-            f"💰 EasyPay No: {self.easypay_number or 'Not available'}\n\n"
+            f"💰 EasyPay No: {self.easypay_number or 'Currently not available'}\n\n"
             "Download your full policy document here:\n"
             f"https://yourdomain.com{reverse('members:download_policy_by_policy', args=[self.pk])}"
         )

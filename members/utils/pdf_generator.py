@@ -12,7 +12,7 @@ from members.services_policy_pricing import (
     recalculate_policy_pricing,
     sync_missing_included_dependent_covers,
 )
-from utils.easypay import ensure_valid_easypay_number, format_easypay_display
+from utils.easypay import ensure_valid_easypay_number, format_easypay_display, is_easypay_configured
 
 logger = logging.getLogger(__name__)
 
@@ -133,6 +133,7 @@ def generate_policy_document(policy):
     spouse_present = bool((member.spouse_first_name or '').strip())
     pricing = recalculate_policy_pricing(policy, save=False)
     dates = _compute_certificate_dates(policy)
+    easypay_configured = is_easypay_configured(scheme)
     easypay_number = ensure_valid_easypay_number(policy, save=True)
     easypay_display = format_easypay_display(easypay_number)
 
@@ -217,6 +218,7 @@ def generate_policy_document(policy):
         'lapse_months': dates['lapse_months'],
         'easypay_number': easypay_number,
         'easypay_display': easypay_display,
+        'easypay_configured': easypay_configured,
         'scheme_logo_uri': scheme_logo_uri,
         'scheme_initials': _build_initials(scheme.name if scheme else getattr(settings, 'BRAND_NAME', 'Legacy Core')),
         'scheme_address': scheme_address,

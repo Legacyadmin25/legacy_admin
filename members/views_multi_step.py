@@ -24,7 +24,7 @@ from config.permissions import filter_by_user_scope, get_user_schemes, is_read_o
 from legacyadmin.security import check_rate_limit, get_client_ip, is_honeypot_tripped
 from schemes.models import Plan, Scheme
 from settings_app.models import Agent
-from utils.easypay import ensure_valid_easypay_number
+from utils.easypay import ensure_valid_easypay_number, is_easypay_configured
 
 from .communications.sms_sender import normalize_phone_number, send_otp_sms
 from .forms import (
@@ -753,6 +753,7 @@ def step6_payment_options(request, policy):
     context.update({
         'form': form,
         'banks': Bank.objects.all().order_by('name'),
+        'easypay_configured': is_easypay_configured(policy.scheme),
         'monthly_premium': pricing['total_premium'],
         'annual_premium': pricing['annual_premium'],
         'first_payment_date': policy.inception_date or timezone.now().date(),

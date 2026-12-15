@@ -105,13 +105,23 @@
       </div>
       {% endif %}
 
+      {% if easypay_configured and easypay_display %}
       <div class="rounded-lg border border-emerald-200 bg-emerald-50/40 p-4 flex flex-wrap items-center justify-between gap-3 text-sm">
         <div>
           <div class="text-xs text-gray-500">EasyPay Pay-Point Reference (Always Active)</div>
-          <div class="font-mono text-base font-bold text-emerald-700">{{ easypay_display|default:policy.easypay_number|default:"Pending generation" }}</div>
+          <div class="font-mono text-base font-bold text-emerald-700">{{ easypay_display }}</div>
         </div>
         <div class="text-xs text-gray-500">Pay at Pick n Pay, Checkers, Shoprite, Boxer, Woolworths &amp; any EasyPay outlet.</div>
       </div>
+      {% else %}
+      <div class="rounded-lg border border-gray-200 bg-gray-50 p-4 flex flex-wrap items-center justify-between gap-3 text-sm">
+        <div>
+          <div class="text-xs text-gray-500">EasyPay Pay-Point Reference</div>
+          <div class="font-semibold text-base text-gray-600">Currently not available</div>
+        </div>
+        <div class="text-xs text-gray-500">EasyPay retail payments will appear here once your EasyPay biller code is activated.</div>
+      </div>
+      {% endif %}
 
       <!-- PayFast Once-Off Payment Link (Arrears / Failed Debit / Single Month — all payment methods) -->
       <div x-data="{

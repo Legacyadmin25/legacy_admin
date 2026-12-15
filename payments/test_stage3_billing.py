@@ -235,6 +235,8 @@ class Stage3BillingReversalsReceiptsAndBankReconTests(TestCase):
     def test_policy_payment_and_lists_find_by_encrypted_id_and_user_setup_is_compact(self):
         from utils.easypay import ensure_valid_easypay_number
 
+        self.scheme.easypay_biller_code = '5047'
+        self.scheme.save(update_fields=['easypay_biller_code'])
         ep = ensure_valid_easypay_number(self.policy, save=True)
         User = get_user_model()
         g_bo, _ = Group.objects.get_or_create(name='Branch Owner')

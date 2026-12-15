@@ -36,7 +36,7 @@ from payments.models import Payment, calculate_agent_commission
 from schemes.models import Plan, Scheme
 from settings_app.models import Agent
 from sms_templates.models import SMSTemplate
-from utils.easypay import ensure_valid_easypay_number, format_easypay_display
+from utils.easypay import ensure_valid_easypay_number, format_easypay_display, is_easypay_configured
 
 from .forms import (
     AddressEditForm,
@@ -91,7 +91,7 @@ def _render_sms_template_text(template_text, policy):
         '{plan_name}': policy.plan.name if policy.plan else '',
         '{scheme_name}': policy.scheme.name if policy.scheme else '',
         '{premium}': f"R{(policy.premium_amount or (policy.plan.premium if policy.plan else 0)):.2f}",
-        '{easypay_number}': policy.easypay_number or '',
+        '{easypay_number}': policy.easypay_number or 'Currently not available',
     }
     rendered = template_text or ''
     for token, val in replacements.items():
@@ -753,6 +753,7 @@ def policy_detail(request, policy_id):
 
     payment_stats = None
     easypay_display = ''
+    easypay_configured = False
     scheme_bank_details = None
     payfast_configured = False
     payfast_checkout_url = ''
@@ -770,6 +771,7 @@ def policy_detail(request, policy_id):
             make_payfast_onceoff_token,
         )
 
+        easypay_configured = is_easypay_configured(policy.scheme)
         easypay_number = ensure_valid_easypay_number(policy, save=True)
         easypay_display = format_easypay_display(easypay_number)
         payfast_configured = is_payfast_configured()
@@ -939,6 +941,7 @@ def policy_detail(request, policy_id):
         'sms_templates': rendered_sms_templates,
         'payment_stats': payment_stats,
         'easypay_display': easypay_display,
+        'easypay_configured': easypay_configured,
         'scheme_bank_details': scheme_bank_details,
         'payfast_configured': payfast_configured,
         'payfast_checkout_url': payfast_checkout_url,

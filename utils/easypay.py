@@ -1,5 +1,7 @@
 from django.conf import settings
 
+EASYPAY_UNAVAILABLE_LABEL = 'Currently not available'
+
 
 def calculate_luhn(num_str: str) -> str:
     """
@@ -35,7 +37,7 @@ def verify_easypay_luhn(full_number: str) -> bool:
 
 
 def resolve_easypay_receiver_id(scheme=None) -> str:
-    """Resolve the EasyPay receiver / biller code from Scheme -> settings -> default."""
+    """Resolve the EasyPay receiver / biller code from Scheme -> settings ('' when unconfigured)."""
     scheme_biller = (getattr(scheme, 'easypay_biller_code', None) or '').strip() if scheme else ''
     if scheme_biller:
         return scheme_biller
@@ -43,15 +45,24 @@ def resolve_easypay_receiver_id(scheme=None) -> str:
         val = (getattr(settings, attr, None) or '').strip()
         if val:
             return val
-    return '5047'
+    return ''
+
+
+def is_easypay_configured(scheme=None) -> bool:
+    """Return True iff a numeric EasyPay receiver/biller code is configured for this scheme/site."""
+    return bool(''.join(ch for ch in resolve_easypay_receiver_id(scheme) if ch.isdigit()))
 
 
 def generate_easypay_number(account_ref, receiver_id: str = None) -> str:
     """
-    Build a valid EasyPay number:
-      9 + RECEIVER_ID + zero-padded account_ref (default 12 digits) + Luhn check digit
+    Build a valid EasyPay number when a receiver ID is configured:
+      9 + RECEIVER_ID + zero-padded account_ref (default 12 digits) + Luhn check digit.
+    Returns '' when no receiver ID is configured yet.
     """
-    receiver = ''.join(ch for ch in (receiver_id or resolve_easypay_receiver_id()).strip() if ch.isdigit()) or '5047'
+    raw_receiver = receiver_id if receiver_id is not None else resolve_easypay_receiver_id()
+    receiver = ''.join(ch for ch in str(raw_receiver or '').strip() if ch.isdigit())
+    if not receiver:
+        return ''
     acct_len = int(getattr(settings, 'EASY_PAY_ACCOUNT_LENGTH', 12) or 12)
     ref_digits = ''.join(ch for ch in str(account_ref or '0') if ch.isdigit()) or '0'
     acct = ref_digits.zfill(acct_len)
@@ -64,20 +75,30 @@ def generate_easypay_number_for_policy(policy) -> str:
     """Generate a valid EasyPay number scoped to a Policy PK and its Scheme's biller code."""
     scheme = getattr(policy, 'scheme', None)
     receiver = resolve_easypay_receiver_id(scheme)
+    if not receiver:
+        return ''
     return generate_easypay_number(str(policy.pk), receiver_id=receiver)
 
 
 def ensure_valid_easypay_number(policy, save: bool = True) -> str:
     """
-    Return the policy's valid EasyPay number, generating or repairing it if missing,
-    failing Luhn Mod-10, or mismatched against the scheme's configured receiver ID.
+    Return the policy's valid EasyPay number when configured, generating or repairing it
+    if missing, failing Luhn Mod-10, or mismatched against the scheme's configured receiver ID.
+    Clears legacy placeholder 95047... numbers when EasyPay is not configured.
     """
     if not policy or not getattr(policy, 'pk', None):
         return ''
     expected_receiver = ''.join(
         ch for ch in resolve_easypay_receiver_id(getattr(policy, 'scheme', None)) if ch.isdigit()
-    ) or '5047'
+    )
     current = (getattr(policy, 'easypay_number', None) or '').strip()
+    if not expected_receiver:
+        if current.startswith('95047'):
+            policy.easypay_number = ''
+            if save:
+                type(policy).objects.filter(pk=policy.pk).update(easypay_number='')
+        return ''
+
     if verify_easypay_luhn(current) and current.startswith(f"9{expected_receiver}"):
         return current
 

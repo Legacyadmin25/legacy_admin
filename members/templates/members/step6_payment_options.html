@@ -43,7 +43,8 @@
       <form method="POST" action="{% url 'members:step6_payment_options' pk=policy.pk %}" id="payment-form">
         {% csrf_token %}
 
-        {% with selected_method=form.payment_method.value|default:policy.payment_method|default:'EASYPAY' %}
+        {% with default_pm=easypay_configured|yesno:'EASYPAY,EFT' %}
+        {% with selected_method=form.payment_method.value|default:policy.payment_method|default:default_pm %}
         <div class="space-y-3 mb-6">
           <label class="flex items-center p-4 border rounded-lg cursor-pointer hover:border-blue-500">
             <input type="radio" id="pm_easypay" name="payment_method" value="EASYPAY"
@@ -52,9 +53,17 @@
             <div class="ml-3 flex-1 flex items-center justify-between">
               <div>
                 <span class="font-medium text-sm">EasyPay</span>
+                {% if easypay_configured %}
                 <p class="text-xs text-gray-500">Pay at any retailer displaying the EasyPay logo</p>
+                {% else %}
+                <p class="text-xs text-amber-700">Currently not available</p>
+                {% endif %}
               </div>
+              {% if easypay_configured %}
               <span class="text-xs font-mono px-2 py-1 rounded bg-blue-100 text-blue-800">EASYPAY</span>
+              {% else %}
+              <span class="text-xs font-mono px-2 py-1 rounded bg-gray-100 text-gray-600">NOT AVAILABLE</span>
+              {% endif %}
             </div>
           </label>
 
@@ -98,17 +107,22 @@
           </label>
         </div>
         {% endwith %}
+        {% endwith %}
 
         <!-- EasyPay Section -->
         <div id="easypay-details" class="space-y-4 mb-6 hidden">
           <div class="bg-blue-50 p-4 rounded-md">
             <h4 class="font-medium text-blue-800 mb-2">EasyPay Reference</h4>
             <p class="text-sm text-blue-700 mb-3">
+              {% if easypay_configured %}
               Your EasyPay number will appear on your policy document for retail payments (Pick n Pay, Shoprite, Checkers, etc.).
+              {% else %}
+              EasyPay retail payments are currently not available while we await biller activation.
+              {% endif %}
             </p>
             <div class="p-3 bg-white rounded border text-center">
               <p class="text-xs text-gray-500">Your EasyPay Number</p>
-              <p class="font-mono text-lg font-bold">{{ policy.easypay_number|default:"Generated automatically" }}</p>
+              <p class="font-mono text-lg font-bold">{{ policy.easypay_number|default:"Currently not available" }}</p>
             </div>
           </div>
         </div>
@@ -297,7 +311,7 @@ document.addEventListener('DOMContentLoaded', function() {
   const branchInput = document.getElementById('id_branch_code');
 
   function toggleSections() {
-    const selected = document.querySelector('input[name="payment_method"]:checked')?.value || 'EASYPAY';
+    const selected = document.querySelector('input[name="payment_method"]:checked')?.value || '{% if easypay_configured %}EASYPAY{% else %}EFT{% endif %}';
     easypayBox.classList.toggle('hidden', selected !== 'EASYPAY');
     debitBox.classList.toggle('hidden', selected !== 'DEBIT_ORDER');
     eftBox.classList.toggle('hidden', selected !== 'EFT');

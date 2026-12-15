@@ -248,8 +248,8 @@
               <span class="text-gray-600 shrink-0">Payment Method:</span>
               <span class="font-medium text-right">{{ policy.get_payment_method_display }}</span>
             </div>
-            {% if policy.payment_method == 'EASYPAY' and policy.easypay_number %}
-              <p class="text-xs text-gray-500 font-mono">EasyPay Ref: {{ policy.easypay_number }}</p>
+            {% if policy.payment_method == 'EASYPAY' %}
+              <p class="text-xs text-gray-500 font-mono">EasyPay Ref: {{ policy.easypay_number|default:"Currently not available" }}</p>
             {% elif policy.payment_method == 'DEBIT_ORDER' and policy.bank %}
               <p class="text-xs text-gray-500">{{ policy.bank.name }} · Debit day: {{ policy.debit_instruction_day }}</p>
             {% endif %}
