@@ -256,6 +256,11 @@ class DependentForm(forms.ModelForm):
         if not last_name:
             self.add_error('last_name', _('Last name is required.'))
 
+        id_changed = bool(
+            self.instance and self.instance.pk
+            and (self.instance.id_number or '').strip() != idn
+        )
+
         # For Spouse, Main Member, and Beneficiary - ID is required with Luhn validation
         if rel in ['Spouse', 'Main Member', 'Beneficiary']:
             if not idn:
@@ -267,34 +272,44 @@ class DependentForm(forms.ModelForm):
                 self.add_error('id_number', _('ID number must be 13 digits.'))
                 return data
                 
-            valid, id_dob, gender = validate_id_number(idn)
+            valid, id_dob, id_gender = validate_id_number(idn)
             if not valid:
                 self.add_error('id_number', _('Invalid South African ID number.'))
                 return data
                 
-            # Validate DOB against ID if both are provided
-            if dob and id_dob and dob != id_dob:
+            if id_changed or not dob:
+                if id_dob:
+                    data['date_of_birth'] = id_dob
+                    dob = id_dob
+            elif dob and id_dob and dob != id_dob:
                 self.add_error('date_of_birth', _('Date of birth does not match ID number.'))
-            
-            # If we have a valid ID but no DOB, use the one from the ID
-            if valid and id_dob and not dob:
-                data['date_of_birth'] = id_dob
+
+            if id_gender and (id_changed or not data.get('gender')):
+                data['gender'] = id_gender
                 
         else:
-            # For children/extended family: Only require DOB, ID is optional
-            if not dob:
-                self.add_error('date_of_birth', _('Date of birth is required.'))
-            
-            # If ID is provided, it must be valid but is not required
+            # If ID is provided, it must be valid and syncs DOB & gender
             if idn:
                 if not idn.isdigit() or len(idn) != 13:
                     self.add_error('id_number', _('ID number must be 13 digits if provided.'))
                 else:
-                    valid, id_dob, gender = validate_id_number(idn)
+                    valid, id_dob, id_gender = validate_id_number(idn)
                     if not valid:
                         self.add_error('id_number', _('Invalid South African ID number.'))
-                    elif dob and id_dob and dob != id_dob:
-                        self.add_error('date_of_birth', _('Date of birth does not match ID number.'))
+                    else:
+                        if id_changed or not dob:
+                            if id_dob:
+                                data['date_of_birth'] = id_dob
+                                dob = id_dob
+                        elif dob and id_dob and dob != id_dob:
+                            self.add_error('date_of_birth', _('Date of birth does not match ID number.'))
+
+                        if id_gender and (id_changed or not data.get('gender')):
+                            data['gender'] = id_gender
+
+            # For children/extended family: Only require DOB, ID is optional
+            if not dob:
+                self.add_error('date_of_birth', _('Date of birth is required.'))
 
         return data
 
@@ -518,7 +533,7 @@ class PersonalDetailsEditForm(forms.ModelForm):
     """Inline edit form for member personal and contact fields (excludes physical address)."""
 
     date_of_birth = forms.DateField(
-        required=True,
+        required=False,
         widget=forms.DateInput(format='%Y-%m-%d', attrs={'type': 'date', 'max': date.today().isoformat()}),
         input_formats=['%Y-%m-%d'],
     )
@@ -549,7 +564,7 @@ class PersonalDetailsEditForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         for optional_field in (
-            'title', 'id_number', 'passport_number', 'whatsapp_number',
+            'title', 'id_number', 'passport_number', 'gender', 'whatsapp_number',
             'email', 'marital_status', 'nationality', 'country_of_birth', 'country_of_residence',
         ):
             self.fields[optional_field].required = False
@@ -573,10 +588,19 @@ class PersonalDetailsEditForm(forms.ModelForm):
             if not valid:
                 self.add_error('id_number', _('Invalid South African ID number.'))
                 return cleaned
-            if not cleaned.get('date_of_birth') and id_dob:
+            id_changed = bool(
+                self.instance and self.instance.pk
+                and (self.instance.id_number or '').strip() != id_number
+            )
+            if id_dob and (id_changed or not cleaned.get('date_of_birth')):
                 cleaned['date_of_birth'] = id_dob
-            if not cleaned.get('gender') and id_gender:
+            if id_gender and (id_changed or not cleaned.get('gender')):
                 cleaned['gender'] = id_gender
+
+        if not cleaned.get('date_of_birth'):
+            self.add_error('date_of_birth', _('Date of birth is required.'))
+        if not cleaned.get('gender'):
+            self.add_error('gender', _('Gender is required.'))
 
         return cleaned
 
@@ -641,9 +665,13 @@ class SpouseEditForm(forms.ModelForm):
             if not valid:
                 self.add_error('spouse_id_number', _('Invalid South African ID number for spouse.'))
                 return cleaned
-            if not cleaned.get('spouse_date_of_birth') and id_dob:
+            id_changed = bool(
+                self.instance and self.instance.pk
+                and (self.instance.spouse_id_number or '').strip() != idn
+            )
+            if id_dob and (id_changed or not cleaned.get('spouse_date_of_birth')):
                 cleaned['spouse_date_of_birth'] = id_dob
-            if not cleaned.get('spouse_gender') and id_gender:
+            if id_gender and (id_changed or not cleaned.get('spouse_gender')):
                 cleaned['spouse_gender'] = id_gender
 
         return cleaned

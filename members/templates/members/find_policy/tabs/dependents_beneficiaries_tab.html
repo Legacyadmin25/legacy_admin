@@ -265,6 +265,106 @@
 
         wireExtendedCoverPicker('dep', 'add-dep-tier-wrap', 'id_dep_tier_id', '');
         wireExtendedCoverPicker('edit_dep', 'edit-dep-tier-wrap', 'id_edit_dep_tier_id', currentEditCover);
+
+        function parseSaId(raw) {
+          const id = (raw || '').replace(/\D/g, '');
+          if (id.length !== 13) return null;
+
+          const yy = parseInt(id.slice(0, 2), 10);
+          const mm = parseInt(id.slice(2, 4), 10);
+          const dd = parseInt(id.slice(4, 6), 10);
+          const nowYy = new Date().getFullYear() % 100;
+          const year = (yy <= nowYy ? 2000 : 1900) + yy;
+          const dt = new Date(year, mm - 1, dd);
+          if (dt.getFullYear() !== year || dt.getMonth() !== mm - 1 || dt.getDate() !== dd) return null;
+
+          let sum = 0;
+          for (let i = 0; i < 13; i++) {
+            let digit = parseInt(id.charAt(i), 10);
+            if (i % 2 === 1) {
+              digit *= 2;
+              if (digit > 9) digit -= 9;
+            }
+            sum += digit;
+          }
+          if (sum % 10 !== 0) return null;
+
+          const mStr = mm < 10 ? '0' + mm : '' + mm;
+          const dStr = dd < 10 ? '0' + dd : '' + dd;
+          const genderSeq = parseInt(id.slice(6, 10), 10);
+          const gender = genderSeq >= 5000 ? 'Male' : 'Female';
+          return { dob: `${year}-${mStr}-${dStr}`, gender };
+        }
+
+        function setGenderOption(selectEl, targetGender) {
+          if (!selectEl) return;
+          const target = (targetGender || '').toLowerCase();
+          const shortCode = target === 'male' ? 'm' : (target === 'female' ? 'f' : '');
+          for (let i = 0; i < selectEl.options.length; i++) {
+            const opt = selectEl.options[i];
+            const val = (opt.value || '').trim().toLowerCase();
+            const txt = (opt.text || '').trim().toLowerCase();
+            if (val === target || txt === target || (shortCode && (val === shortCode || txt === shortCode))) {
+              selectEl.value = opt.value;
+              return;
+            }
+          }
+        }
+
+        function wireSaIdAutofill(idInputId, dobInputId, genderSelectId) {
+          const idInput = document.getElementById(idInputId);
+          const dobInput = document.getElementById(dobInputId);
+          const genderSelect = document.getElementById(genderSelectId);
+          if (!idInput || !dobInput || !genderSelect) return;
+
+          let statusEl = idInput.parentElement ? idInput.parentElement.querySelector('.sa-id-autofill-status') : null;
+          if (!statusEl && idInput.parentElement) {
+            statusEl = document.createElement('p');
+            statusEl.className = 'sa-id-autofill-status mt-1 text-xs';
+            idInput.insertAdjacentElement('afterend', statusEl);
+          }
+
+          function applyFromId() {
+            const digits = (idInput.value || '').replace(/\D/g, '');
+            if (!digits) {
+              if (statusEl) {
+                statusEl.textContent = '';
+                statusEl.className = 'sa-id-autofill-status mt-1 text-xs';
+              }
+              return;
+            }
+            if (digits.length < 13) {
+              if (statusEl) {
+                statusEl.textContent = `SA ID (${digits.length}/13 digits)`;
+                statusEl.className = 'sa-id-autofill-status mt-1 text-xs text-slate-400';
+              }
+              return;
+            }
+            const parsed = parseSaId(digits);
+            if (!parsed) {
+              if (statusEl) {
+                statusEl.textContent = 'Invalid 13-digit South African ID number.';
+                statusEl.className = 'sa-id-autofill-status mt-1 text-xs text-red-500';
+              }
+              return;
+            }
+            dobInput.value = parsed.dob;
+            setGenderOption(genderSelect, parsed.gender);
+            dobInput.dispatchEvent(new Event('change', { bubbles: true }));
+            genderSelect.dispatchEvent(new Event('change', { bubbles: true }));
+            if (statusEl) {
+              statusEl.textContent = `Auto-filled DOB (${parsed.dob}) and Gender (${parsed.gender}).`;
+              statusEl.className = 'sa-id-autofill-status mt-1 text-xs text-emerald-600';
+            }
+          }
+
+          idInput.addEventListener('input', applyFromId);
+          idInput.addEventListener('change', applyFromId);
+        }
+
+        wireSaIdAutofill('id_spouse-spouse_id_number', 'id_spouse-spouse_date_of_birth', 'id_spouse-spouse_gender');
+        wireSaIdAutofill('id_dep-id_number', 'id_dep-date_of_birth', 'id_dep-gender');
+        wireSaIdAutofill('id_edit_dep-id_number', 'id_edit_dep-date_of_birth', 'id_edit_dep-gender');
       });
     </script>
     {% endif %}

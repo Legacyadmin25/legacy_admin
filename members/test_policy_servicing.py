@@ -1572,3 +1572,119 @@ class Stage2PolicyServicingAndEnrollmentTests(TestCase):
 
         self.assertIn('PayFast Once-Off', html)
         self.assertIn('PayFast Recurring Card', html)
+
+    def test_policy_detail_sa_id_autofills_dob_and_gender(self):
+        def make_sa_id(yymmdd, gender_seq):
+            prefix12 = f"{yymmdd}{gender_seq:04d}08"
+            total = 0
+            for idx, ch in enumerate(prefix12):
+                d = int(ch)
+                if idx % 2 == 1:
+                    d *= 2
+                    if d > 9:
+                        d -= 9
+                total += d
+            check = (10 - (total % 10)) % 10
+            return f"{prefix12}{check}"
+
+        female_id = make_sa_id('850714', 2000)   # 1985-07-14, Female
+        spouse_male_id = make_sa_id('820319', 6000)  # 1982-03-19, Male
+        dep_female_id = make_sa_id('041105', 1200)  # 2004-11-05, Female
+
+        self.client.force_login(self.superuser)
+        detail_url = reverse('members:policy_detail', args=[self.policy.id])
+
+        resp_personal = self.client.get(f"{detail_url}?tab=personal")
+        self.assertEqual(resp_personal.status_code, 200)
+        self.assertContains(resp_personal, 'id="personal-id-status"')
+        self.assertContains(resp_personal, 'function parseSaId')
+
+        resp_deps = self.client.get(f"{detail_url}?tab=dependents")
+        self.assertEqual(resp_deps.status_code, 200)
+        self.assertContains(resp_deps, 'wireSaIdAutofill')
+        self.assertContains(resp_deps, 'id_spouse-spouse_id_number')
+        self.assertContains(resp_deps, 'id_dep-id_number')
+
+        # 1. Edit Main Member with a new SA ID while old DOB/gender are posted
+        resp_post_personal = self.client.post(
+            f"{detail_url}?tab=personal",
+            {
+                'save_personal': '1',
+                'tab': 'personal',
+                'personal-title': 'Mrs',
+                'personal-first_name': 'Sipho',
+                'personal-last_name': 'Dlamini',
+                'personal-id_number': female_id,
+                'personal-passport_number': '',
+                'personal-date_of_birth': '1990-01-01',
+                'personal-gender': 'Male',
+                'personal-phone_number': '0821234567',
+                'personal-whatsapp_number': '',
+                'personal-email': 'sipho@example.com',
+                'personal-marital_status': '',
+                'personal-nationality': '',
+                'personal-country_of_birth': '',
+                'personal-country_of_residence': '',
+            },
+        )
+        self.assertEqual(resp_post_personal.status_code, 302)
+        self.member.refresh_from_db()
+        self.assertEqual(self.member.id_number, female_id)
+        self.assertEqual(self.member.date_of_birth, date(1985, 7, 14))
+        self.assertEqual(self.member.gender, 'Female')
+
+        # 2. Save Spouse with blank DOB & gender -> derived from Spouse SA ID
+        resp_post_spouse = self.client.post(
+            f"{detail_url}?tab=dependents",
+            {
+                'save_spouse': '1',
+                'tab': 'dependents',
+                'spouse-spouse_first_name': 'Thabo',
+                'spouse-spouse_last_name': 'Dlamini',
+                'spouse-spouse_id_number': spouse_male_id,
+                'spouse-spouse_passport_number': '',
+                'spouse-spouse_date_of_birth': '',
+                'spouse-spouse_gender': '',
+                'spouse-spouse_phone_number': '0829998888',
+                'spouse-spouse_email': '',
+            },
+        )
+        self.assertEqual(resp_post_spouse.status_code, 302)
+        self.member.refresh_from_db()
+        self.assertEqual(self.member.spouse_id_number, spouse_male_id)
+        self.assertEqual(self.member.spouse_date_of_birth, date(1982, 3, 19))
+        self.assertEqual(self.member.spouse_gender, 'Male')
+
+        # 3. Edit an existing Dependent with a new SA ID while old DOB & gender are posted
+        dep = Dependent.objects.create(
+            policy=self.policy,
+            relationship='Child',
+            first_name='Lindiwe',
+            last_name='Dlamini',
+            gender='Male',
+            date_of_birth=date(2015, 1, 1),
+            id_number=make_sa_id('150101', 6000),
+        )
+        resp_edit_dep_get = self.client.get(f"{detail_url}?tab=dependents&edit_dep_id={dep.id}")
+        self.assertEqual(resp_edit_dep_get.status_code, 200)
+        self.assertContains(resp_edit_dep_get, 'id_edit_dep-id_number')
+
+        resp_update_dep = self.client.post(
+            f"{detail_url}?tab=dependents&edit_dep_id={dep.id}",
+            {
+                'update_dependent': '1',
+                'tab': 'dependents',
+                'edit_dep_id': str(dep.id),
+                'edit_dep-relationship': 'Child',
+                'edit_dep-id_number': dep_female_id,
+                'edit_dep-first_name': 'Lindiwe',
+                'edit_dep-last_name': 'Dlamini',
+                'edit_dep-gender': 'Male',
+                'edit_dep-date_of_birth': '2015-01-01',
+            },
+        )
+        self.assertEqual(resp_update_dep.status_code, 302)
+        dep.refresh_from_db()
+        self.assertEqual(dep.id_number, dep_female_id)
+        self.assertEqual(dep.date_of_birth, date(2004, 11, 5))
+        self.assertEqual(dep.gender, 'Female')
