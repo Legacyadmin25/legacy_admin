@@ -1119,6 +1119,21 @@ class PlanCatalogAndParlourRetailPricingTests(TestCase):
         )
         self.assertEqual(forbidden_bulk.status_code, 403)
 
+        # 6. Executive Administrator CAN bulk-pull a branch-scoped plan across branches
+        self.client.force_login(self.admin_user)
+        admin_bulk = self.client.post(
+            reverse('schemes:bulk_pull_plans_to_scheme'),
+            {
+                'target_scheme': self.parlour_scheme.pk,
+                'plan_ids': [other_master.pk],
+                'skip_existing': 'on',
+            },
+        )
+        self.assertEqual(admin_bulk.status_code, 302)
+        cloned = Plan.objects.filter(scheme=self.parlour_scheme, template_code='LP_SEC_10K').first()
+        self.assertIsNotNone(cloned)
+        self.assertEqual(cloned.master_branch_id, self.parlour_scheme.branch_id)
+
     def test_retail_pricing_toggle_diy_and_active_visibility_with_permissions(self):
         pulled = pull_plan_from_code(
             plan_code='GR-FAM-10K',

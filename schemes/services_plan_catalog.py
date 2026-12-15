@@ -145,7 +145,8 @@ def resolve_plan_by_code(
             return None
         if user is not None and not can_user_access_catalog_plan(user, plan):
             raise PermissionDenied('You do not have access to this branch master plan.')
-        if branch_id and plan.catalog_scope != 'global':
+        is_exec_admin = user is not None and (user.is_superuser or user_has_role(user, 'Administrator'))
+        if branch_id and plan.catalog_scope != 'global' and not is_exec_admin:
             plan_branch_id = plan.master_branch_id or (plan.scheme.branch_id if plan.scheme_id else None)
             if plan_branch_id and plan_branch_id != branch_id:
                 raise PermissionDenied('This master plan is isolated to a different branch.')

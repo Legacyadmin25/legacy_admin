@@ -511,10 +511,11 @@ def bulk_pull_plans_to_scheme_view(request):
         .filter(pk__in=parsed_ids)
         .order_by('underwriter', 'template_code', 'name')
     )
+    is_exec = _is_executive_admin(user)
     for src in source_plans:
         if not can_user_access_catalog_plan(user, src):
             raise PermissionDenied('You do not have access to one or more selected plans.')
-        if src.catalog_scope != 'global':
+        if not is_exec and src.catalog_scope != 'global':
             src_branch_id = src.master_branch_id or (src.scheme.branch_id if src.scheme_id else None)
             if target_scheme.branch_id and src_branch_id and src_branch_id != target_scheme.branch_id:
                 raise PermissionDenied('One or more selected plans belong to a different branch.')
