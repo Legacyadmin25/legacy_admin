@@ -1727,11 +1727,12 @@ def branch_ai_import_commit(request, batch_id):
                     main_m.spouse_first_name = r.first_name or 'Unknown'
                     main_m.spouse_last_name = r.last_name or main_m.last_name
                     main_m.spouse_id_number = r.id_number or ''
+                    main_m.spouse_passport_number = (r.passport_number or '').strip()[:50]
                     main_m.spouse_date_of_birth = dep_dob
                     main_m.spouse_gender = _normalize_gender(r.gender)
                     main_m.save(update_fields=[
                         'spouse_first_name', 'spouse_last_name', 'spouse_id_number',
-                        'spouse_date_of_birth', 'spouse_gender',
+                        'spouse_passport_number', 'spouse_date_of_birth', 'spouse_gender',
                     ])
                     if policy.plan_id:
                         sp_tier = resolve_dependent_tier(policy.plan, 'Spouse', dep_age)

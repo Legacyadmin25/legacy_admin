@@ -1266,3 +1266,68 @@ class AIBranchImportTests(TestCase):
         self.assertEqual(child_dep.relationship, 'Child')
         self.assertEqual(child_dep.cover_amount, Decimal('3750.00'))
         self.assertEqual(child_dep.premium_amount, Decimal('0.00'))
+
+    def test_ai_branch_import_commit_saves_spouse_passport_number(self):
+        self.client.force_login(self.user)
+        batch = BranchAIImportBatch.objects.create(
+            branch=self.branch,
+            default_scheme=self.scheme,
+            created_by=self.user,
+            source_filename='spouse_passport.xlsx',
+            status='STAGED',
+            total_rows=2,
+            valid_rows=2,
+        )
+        BranchAIImportRow.objects.create(
+            batch=batch,
+            sheet_name='Sheet1',
+            row_number=2,
+            scheme_name=self.scheme.name,
+            policy_number='SPPASS001',
+            relationship_type='Main member',
+            first_name='Sipho',
+            last_name='Ndlovu',
+            id_number='8501015009086',
+            date_of_birth='1985-01-01',
+            gender='Male',
+            plan_name=self.plan.name,
+            matched_plan=self.plan,
+            underwriter_cover=Decimal('15000.00'),
+            retail_premium=Decimal('150.00'),
+            validation_status='OK',
+            validation_notes='OK',
+            include_in_import=True,
+        )
+        BranchAIImportRow.objects.create(
+            batch=batch,
+            sheet_name='Sheet1',
+            row_number=3,
+            scheme_name=self.scheme.name,
+            policy_number='SPPASS001',
+            relationship_type='Spouse',
+            first_name='Elena',
+            last_name='Ndlovu',
+            id_number='',
+            passport_number='P9988776',
+            date_of_birth='1989-04-12',
+            gender='Female',
+            plan_name=self.plan.name,
+            matched_plan=self.plan,
+            underwriter_cover=Decimal('15000.00'),
+            retail_premium=Decimal('0.00'),
+            validation_status='OK',
+            validation_notes='OK',
+            include_in_import=True,
+        )
+
+        commit_resp = self.client.post(reverse('import_data:branch_ai_import_commit', args=[batch.pk]), {
+            'skip_errors': 'on',
+        })
+        self.assertEqual(commit_resp.status_code, 302)
+
+        pol = Policy.objects.get(membership_number='SPPASS001')
+        self.assertEqual(pol.member.spouse_first_name, 'Elena')
+        self.assertEqual(pol.member.spouse_last_name, 'Ndlovu')
+        self.assertEqual(pol.member.spouse_passport_number, 'P9988776')
+        self.assertEqual(pol.member.spouse_date_of_birth, date(1989, 4, 12))
+        self.assertEqual(pol.member.spouse_gender, 'Female')

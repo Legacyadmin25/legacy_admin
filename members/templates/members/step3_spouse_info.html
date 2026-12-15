@@ -211,9 +211,26 @@
             <div class="flex items-center mb-4">
               <span class="text-sm font-medium text-gray-700 mr-2">Click here if your spouse is not a South African citizen</span>
               <label class="relative inline-flex items-center cursor-pointer">
-                <input type="checkbox" id="is_foreign" name="is_foreign" class="sr-only peer" {% if form.is_foreign.value %}checked{% endif %}>
+                <input type="checkbox" id="is_foreign" name="is_foreign" class="sr-only peer" {% if form.is_foreigner.value or request.POST.is_foreign %}checked{% endif %}>
                 <div class="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-blue-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600"></div>
               </label>
+            </div>
+            
+            <div class="mb-4 rounded-md border border-amber-200 bg-amber-50 p-3">
+              <label class="inline-flex items-center gap-2 text-sm font-medium text-amber-900 cursor-pointer">
+                <input type="checkbox" id="spouse_no_id_override" name="spouse_no_id_override" class="h-4 w-4 rounded" {% if form.spouse_no_id_override.value %}checked{% endif %}>
+                Spouse has no ID or passport right now (override &mdash; date of birth &amp; gender are still required)
+              </label>
+              <div id="override-reason-wrap" class="mt-2 hidden">
+                <label for="id_spouse_override_reason" class="block text-xs font-medium text-amber-900 mb-1">Reason for override</label>
+                <input type="text" name="spouse_override_reason" id="id_spouse_override_reason" maxlength="255"
+                       class="block w-full py-2 px-3 text-sm border border-amber-300 rounded-md bg-white {% if form.spouse_override_reason.errors %}border-red-500{% endif %}"
+                       placeholder="e.g. Spouse is a minor-born without documents; ID application in progress"
+                       value="{{ form.spouse_override_reason.value|default:'' }}">
+                {% if form.spouse_override_reason.errors %}
+                  <div class="text-xs text-red-600 mt-1">{{ form.spouse_override_reason.errors.0 }}</div>
+                {% endif %}
+              </div>
             </div>
             
             <!-- South African Spouse Fields (Default) -->
@@ -445,10 +462,13 @@ document.addEventListener('DOMContentLoaded', function() {
   const foreignExtraFields = document.getElementById('foreign-extra-fields');
   const spouseIdNumber = document.getElementById('id_spouse_id_number');
   const saveExitBtn = document.getElementById('save-exit-btn');
+  const overrideToggle = document.getElementById('spouse_no_id_override');
+  const overrideReasonWrap = document.getElementById('override-reason-wrap');
   
   // Form validation function
   function validateForm(event) {
     const isForeign = isForeignToggle ? isForeignToggle.checked : false;
+    const isOverride = overrideToggle ? overrideToggle.checked : false;
     let isValid = true;
     
     // Clear previous error messages
@@ -461,7 +481,7 @@ document.addEventListener('DOMContentLoaded', function() {
     });
     
     // Validate required fields
-    if (!isForeign) {
+    if (!isForeign && !isOverride) {
       // For South African citizens, check ID number and date of birth
       if (spouseIdNumber && !spouseIdNumber.value.trim()) {
         showError(spouseIdNumber, 'ID number is required for South African citizens');
@@ -507,9 +527,16 @@ document.addEventListener('DOMContentLoaded', function() {
     if (!isForeignToggle) return;
     
     const isForeign = isForeignToggle.checked;
+    const isOverride = overrideToggle ? overrideToggle.checked : false;
+    
+    if (overrideReasonWrap) overrideReasonWrap.classList.toggle('hidden', !isOverride);
     
     // Show/hide ID or passport/country fields
-    if (isForeign) {
+    if (isOverride) {
+      if (saIdField) saIdField.classList.add('hidden');
+      if (foreignExtraFields) foreignExtraFields.classList.add('hidden');
+      if (spouseIdNumber) spouseIdNumber.required = false;
+    } else if (isForeign) {
       if (saIdField) saIdField.classList.add('hidden');
       if (foreignExtraFields) foreignExtraFields.classList.remove('hidden');
       
@@ -604,9 +631,22 @@ document.addEventListener('DOMContentLoaded', function() {
     });
   }
   
-  // Toggle between SA and foreign fields
+  // Toggle between SA, foreign, and override fields (mutually exclusive modes)
   if (isForeignToggle) {
-    isForeignToggle.addEventListener('change', toggleFields);
+    isForeignToggle.addEventListener('change', function() {
+      if (isForeignToggle.checked && overrideToggle) {
+        overrideToggle.checked = false;
+      }
+      toggleFields();
+    });
+  }
+  if (overrideToggle) {
+    overrideToggle.addEventListener('change', function() {
+      if (overrideToggle.checked && isForeignToggle) {
+        isForeignToggle.checked = false;
+      }
+      toggleFields();
+    });
   }
   
   // ID validation

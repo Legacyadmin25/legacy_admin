@@ -140,16 +140,23 @@ def _format_member_address(member):
     return ', '.join(non_empty) if non_empty else '—'
 
 
-def _log_policy_amendment(policy, user, request, field, old_value, new_value, note_text, reason=''):
+def _log_policy_amendment(
+    policy, user, request, field, old_value, new_value, note_text,
+    reason='', needs_follow_up=False, extra_tags='',
+):
     """Record an insurer-visible policy amendment in both PolicyNote and AuditLog."""
     if note_text:
+        tags = 'insurer-amendment,policy-update'
+        if extra_tags:
+            tags = f"{tags},{extra_tags.strip(',')}"
         PolicyNote.objects.create(
             policy=policy,
             created_by=user,
             content=note_text,
             category='underwriting',
             priority='medium',
-            tags='insurer-amendment,policy-update',
+            needs_follow_up=bool(needs_follow_up),
+            tags=tags,
         )
     try:
         from audit.models import AuditLog
@@ -366,7 +373,20 @@ def policy_detail(request, policy_id):
                 member_obj = spouse_form.save()
                 pricing = recalculate_policy_pricing(policy, save=True)
                 new_spouse_name = f"{member_obj.spouse_first_name} {member_obj.spouse_last_name}".strip()
-                new_label = f"{new_spouse_name} ({member_obj.spouse_id_number or member_obj.spouse_passport_number or 'No ID'})"
+                override_used = bool(getattr(spouse_form, 'override_used', False))
+                if member_obj.spouse_id_number:
+                    id_label = member_obj.spouse_id_number
+                elif member_obj.spouse_passport_number:
+                    id_label = f"Passport {member_obj.spouse_passport_number}"
+                elif override_used:
+                    id_label = 'No ID/passport (override)'
+                else:
+                    id_label = 'No ID'
+                new_label = f"{new_spouse_name} ({id_label})"
+                override_note = (
+                    f" Override reason: {spouse_form.override_reason}. ID/passport to be obtained."
+                    if override_used else ''
+                )
                 _log_policy_amendment(
                     policy,
                     request.user,
@@ -377,8 +397,14 @@ def policy_detail(request, policy_id):
                     note_text=(
                         f"Spouse {'updated' if had_spouse else 'added'}: {new_label}. "
                         f"Monthly premium adjusted from R{old_premium:.2f} to R{pricing['total_premium']:.2f}."
+                        f"{override_note}"
                     ),
-                    reason=(request.POST.get('spouse_reason') or 'Spouse amendment for insurer').strip(),
+                    reason=(
+                        spouse_form.override_reason if override_used
+                        else (request.POST.get('spouse_reason') or 'Spouse amendment for insurer').strip()
+                    ),
+                    needs_follow_up=override_used,
+                    extra_tags='spouse-no-id-override' if override_used else '',
                 )
                 messages.success(
                     request,

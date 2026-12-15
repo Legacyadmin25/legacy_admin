@@ -37,7 +37,7 @@ from .forms import (
     PolicySummaryForm,
     SpouseInfoForm,
 )
-from .models import Beneficiary, Dependent, Member, OtpVerification, Policy
+from .models import Beneficiary, Dependent, Member, OtpVerification, Policy, PolicyNote
 from .multi_step_utils import get_or_create_policy, validate_policy_step
 from .services_policy_pricing import (
     _to_money,
@@ -476,6 +476,19 @@ def step3_spouse_info(request, policy):
                 )
             else:
                 form.save()
+                if getattr(form, 'override_used', False):
+                    PolicyNote.objects.create(
+                        policy=policy,
+                        created_by=request.user if request.user.is_authenticated else None,
+                        content=(
+                            f"Spouse {policy.member.spouse_first_name} {policy.member.spouse_last_name} added without "
+                            f"ID/passport (override). Reason: {form.override_reason}. Please obtain ID/passport."
+                        ),
+                        category='underwriting',
+                        priority='medium',
+                        needs_follow_up=True,
+                        tags='spouse-no-id-override,insurer-amendment',
+                    )
                 recalculate_policy_pricing(policy, save=True)
                 return redirect('members:step4_children_info', pk=policy.pk)
     else:

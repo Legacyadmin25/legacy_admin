@@ -309,6 +309,73 @@ class PolicyCreationWizardTests(TestCase):
         diy_policy.refresh_from_db()
         self.assertIsNone(diy_policy.plan_id)
 
+    def test_step3_spouse_passport_and_no_id_override(self):
+        from members.models import PolicyNote
+
+        self.client.force_login(self.superuser)
+        policy = self._create_member_step1(age_years=35)
+        self.client.post(
+            reverse('members:step2_policy_details', args=[policy.pk]),
+            data={'plan': self.family_plan.pk, 'start_date': timezone.now().date().isoformat()},
+        )
+        step3_url = reverse('members:step3_spouse_info', args=[policy.pk])
+        spouse_dob = timezone.now().date().replace(year=timezone.now().date().year - 30, month=2, day=3)
+
+        # 1. No ID, no passport, no override -> rejected
+        res_none = self.client.post(step3_url, {
+            'spouse_first_name': 'Thandi',
+            'spouse_last_name': 'Dlamini',
+            'spouse_date_of_birth': spouse_dob.isoformat(),
+            'spouse_gender': 'Female',
+            'next': 'true',
+        })
+        self.assertEqual(res_none.status_code, 200)
+
+        # 2. Foreign spouse with passport keeps DOB & gender
+        res_pass = self.client.post(step3_url, {
+            'is_foreign': 'on',
+            'spouse_first_name': 'Maria',
+            'spouse_last_name': 'Santos',
+            'spouse_passport_number': 'P1234567',
+            'spouse_nationality': 'Portuguese',
+            'spouse_date_of_birth': spouse_dob.isoformat(),
+            'spouse_gender': 'Female',
+            'next': 'true',
+        })
+        self.assertEqual(res_pass.status_code, 302)
+        policy.member.refresh_from_db()
+        self.assertEqual(policy.member.spouse_passport_number, 'P1234567')
+        self.assertEqual(policy.member.spouse_date_of_birth, spouse_dob)
+        self.assertEqual(policy.member.spouse_gender, 'Female')
+
+        # 3. Override without a reason -> rejected; with reason -> saved + follow-up note
+        bad_override = self.client.post(step3_url, {
+            'spouse_no_id_override': 'on',
+            'spouse_first_name': 'Thandi',
+            'spouse_last_name': 'Dlamini',
+            'spouse_date_of_birth': spouse_dob.isoformat(),
+            'spouse_gender': 'Female',
+            'next': 'true',
+        })
+        self.assertEqual(bad_override.status_code, 200)
+        ok_override = self.client.post(step3_url, {
+            'spouse_no_id_override': 'on',
+            'spouse_override_reason': 'ID application in progress at Home Affairs',
+            'spouse_first_name': 'Thandi',
+            'spouse_last_name': 'Dlamini',
+            'spouse_date_of_birth': spouse_dob.isoformat(),
+            'spouse_gender': 'Female',
+            'next': 'true',
+        })
+        self.assertEqual(ok_override.status_code, 302)
+        policy.member.refresh_from_db()
+        self.assertEqual(policy.member.spouse_first_name, 'Thandi')
+        self.assertFalse(policy.member.spouse_id_number)
+        self.assertFalse(policy.member.spouse_passport_number)
+        self.assertTrue(
+            PolicyNote.objects.filter(policy=policy, needs_follow_up=True, content__icontains='override').exists()
+        )
+
     def test_step4_extended_pricing_tiers_and_combined_spouse_cap(self):
         self.client.force_login(self.superuser)
         policy = self._create_member_step1(age_years=35)

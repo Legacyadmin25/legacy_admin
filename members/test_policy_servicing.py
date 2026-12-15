@@ -1967,7 +1967,6 @@ class Stage2PolicyServicingAndEnrollmentTests(TestCase):
         self.assertEqual(ext_dep.premium_amount, Decimal('0.00'))
         self.assertEqual(infant_dep.cover_amount, Decimal('3750.00'))
         self.assertEqual(infant_dep.premium_amount, Decimal('0.00'))
-
         html = resp.content.decode('utf-8')
         self.assertIn('R30000.00', html)
         self.assertIn('R3750.00', html)
@@ -2044,3 +2043,59 @@ class Stage2PolicyServicingAndEnrollmentTests(TestCase):
         self.assertEqual(ext_dep.premium_amount, Decimal('0.00'))
         self.assertEqual(infant_dep.cover_amount, Decimal('3750.00'))
         self.assertEqual(infant_dep.premium_amount, Decimal('0.00'))
+
+    def test_policy_detail_spouse_passport_and_no_id_override(self):
+        self.client.force_login(self.superuser)
+        detail_url = reverse('members:policy_detail', args=[self.policy.id])
+        base = {
+            'save_spouse': '1',
+            'tab': 'dependents',
+            'spouse-spouse_first_name': 'Maria',
+            'spouse-spouse_last_name': 'Santos',
+            'spouse-spouse_id_number': '',
+            'spouse-spouse_passport_number': '',
+            'spouse-spouse_date_of_birth': '1988-02-03',
+            'spouse-spouse_gender': 'Female',
+            'spouse-spouse_phone_number': '',
+            'spouse-spouse_email': '',
+        }
+
+        # 1. Nothing supplied (no ID, passport or override) -> rejected
+        res_none = self.client.post(f"{detail_url}?tab=dependents", base)
+        self.assertEqual(res_none.status_code, 200)
+        self.member.refresh_from_db()
+        self.assertFalse((self.member.spouse_first_name or '').strip())
+
+        # 2. Passport without DOB -> rejected
+        res_no_dob = self.client.post(
+            f"{detail_url}?tab=dependents",
+            {**base, 'spouse-spouse_passport_number': 'P7654321', 'spouse-spouse_date_of_birth': ''},
+        )
+        self.assertEqual(res_no_dob.status_code, 200)
+
+        # 3. Passport spouse saved (DOB + gender provided)
+        res_pass = self.client.post(
+            f"{detail_url}?tab=dependents",
+            {**base, 'spouse-spouse_passport_number': 'P7654321'},
+        )
+        self.assertEqual(res_pass.status_code, 302)
+        self.member.refresh_from_db()
+        self.assertEqual(self.member.spouse_passport_number, 'P7654321')
+
+        # 4. No-ID override with reason saved and logged to the amendments note
+        res_override = self.client.post(
+            f"{detail_url}?tab=dependents",
+            {
+                **base,
+                'spouse-spouse_no_id_override': 'on',
+                'spouse-spouse_override_reason': 'Awaiting Home Affairs ID',
+            },
+        )
+        self.assertEqual(res_override.status_code, 302)
+        note = PolicyNote.objects.filter(
+            policy=self.policy,
+            content__icontains='Awaiting Home Affairs ID',
+        ).first()
+        self.assertIsNotNone(note)
+        self.assertTrue(note.needs_follow_up)
+        self.assertIn('spouse-no-id-override', note.tags)
