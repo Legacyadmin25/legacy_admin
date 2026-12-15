@@ -462,12 +462,26 @@ class UserSetupForm(forms.ModelForm):
             if getattr(self.instance, 'branch', None):
                 self.fields['branch'].initial = self.instance.branch
 
+            # Prefill directly from User model fields first, then UserProfile fallback
+            if getattr(self.instance, 'phone', ''):
+                self.fields['cell_no'].initial = self.instance.phone
+            if getattr(self.instance, 'address', ''):
+                self.fields['physical_address'].initial = self.instance.address
+            if getattr(self.instance, 'city', ''):
+                self.fields['town'].initial = self.instance.city
+            if getattr(self.instance, 'state', ''):
+                self.fields['province'].initial = self.instance.state
+            if getattr(self.instance, 'postal_code', ''):
+                self.fields['code'].initial = self.instance.postal_code
+
             try:
                 profile = self.instance.userprofile
                 if not self.fields['branch'].initial:
                     self.fields['branch'].initial = self._match_enrollment_branch(profile.branch)
                 for field_name in ('id_number', 'cell_no', 'physical_address', 'street', 'town', 'province', 'code'):
-                    self.fields[field_name].initial = getattr(profile, field_name, '')
+                    profile_val = getattr(profile, field_name, '')
+                    if profile_val and not self.fields[field_name].initial:
+                        self.fields[field_name].initial = profile_val
             except UserProfile.DoesNotExist:
                 pass
 
@@ -479,6 +493,8 @@ class UserSetupForm(forms.ModelForm):
                 agent = self.instance.agent
             except (AttributeError, ObjectDoesNotExist):
                 agent = None
+            if agent and not self.fields['cell_no'].initial and agent.contact_number:
+                self.fields['cell_no'].initial = agent.contact_number
             if agent and agent.scheme:
                 self.fields['enrollment_scheme'].initial = agent.scheme
             elif self.instance.assigned_schemes.count() == 1:
@@ -620,6 +636,11 @@ class UserSetupForm(forms.ModelForm):
 
         user.is_active = self.cleaned_data.get('is_active', True)
         user.branch = self.cleaned_data.get('branch')
+        user.phone = (self.cleaned_data.get('cell_no') or '').strip()
+        user.address = (self.cleaned_data.get('physical_address') or '').strip()
+        user.city = (self.cleaned_data.get('town') or '').strip()
+        user.state = (self.cleaned_data.get('province') or '').strip()
+        user.postal_code = (self.cleaned_data.get('code') or '').strip()
 
         if commit:
             user.save()

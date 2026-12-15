@@ -1,0 +1,63 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en" class="h-full">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>{% block auth_title %}Legacy Core{% endblock %}</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              primary: '#0A2540',
+              secondary: '#1E3A8A',
+              background: '#0F172A',
+              card: '#111827',
+              muted: '#9CA3AF',
+              silver: '#C0C0C0',
+              success: '#10B981',
+              danger: '#EF4444'
+            }
+          },
+          fontFamily: {
+            sans: ['Manrope', 'system-ui', 'sans-serif']
+          }
+        }
+      }
+    };
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap">
+  <style>
+    html, body {
+      min-height: 100%;
+      margin: 0;
+      font-family: Manrope, system-ui, sans-serif;
+      background:
+        radial-gradient(circle at 15% 20%, rgba(30, 58, 138, 0.35), transparent 22%),
+        radial-gradient(circle at 85% 22%, rgba(10, 37, 64, 0.42), transparent 28%),
+        radial-gradient(circle at 50% 100%, rgba(192, 192, 192, 0.08), transparent 26%),
+        linear-gradient(180deg, #08111f 0%, #0F172A 52%, #0A2540 100%);
+      color: #F8FAFC;
+    }
+  </style>
+</head>
+<body class="min-h-full">
+  <div class="relative flex min-h-screen items-center justify-center px-4 py-10 sm:px-6">
+    <div class="w-full max-w-md">
+      <div class="mb-6 text-center">
+        <div class="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-[1.5rem] border border-white/10 bg-white/5 p-3 shadow-2xl shadow-black/30">
+          <img src="{% static 'images/legacy-core-mark.svg' %}" alt="Legacy Core mark" class="h-full w-full" />
+        </div>
+        <h1 class="text-3xl font-extrabold tracking-tight text-white">Legacy Core</h1>
+        <p class="mt-2 text-xs font-medium uppercase tracking-[0.24em] text-slate-400">Account Recovery</p>
+      </div>
+      {% block auth_content %}{% endblock %}
+    </div>
+  </div>
+</body>
+</html>
