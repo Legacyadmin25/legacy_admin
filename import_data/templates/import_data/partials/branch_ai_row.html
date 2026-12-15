@@ -3,7 +3,9 @@
     <input type="checkbox" name="include_in_import" form="row-form-{{ row.pk }}" {% if row.include_in_import %}checked{% endif %} class="h-4 w-4 rounded text-emerald-600">
   </td>
   <td class="px-2 py-2 whitespace-nowrap text-gray-600">{{ row.sheet_name }} #{{ row.row_number }}</td>
-  <td class="px-2 py-2">{{ row.scheme_name|default:'-' }}</td>
+  <td class="px-2 py-2">
+    <input type="text" name="scheme_name" form="row-form-{{ row.pk }}" value="{{ row.scheme_name }}" class="!py-1 !px-2 !text-xs !rounded min-w-[120px]">
+  </td>
   <td class="px-2 py-2">
     <input type="text" name="policy_number" form="row-form-{{ row.pk }}" value="{{ row.policy_number }}" class="!py-1 !px-2 !text-xs !rounded min-w-[95px]">
   </td>
@@ -65,15 +67,42 @@
       <span class="inline-flex items-center rounded-full bg-rose-100 px-2 py-0.5 font-semibold text-rose-800">{{ row.validation_notes }}</span>
     {% endif %}
   </td>
-  <td class="px-2 py-2 text-center">
-    <form id="row-form-{{ row.pk }}"
-          method="post"
-          action="{% url 'import_data:branch_ai_import_row_update' row.pk %}"
-          hx-post="{% url 'import_data:branch_ai_import_row_update' row.pk %}"
-          hx-target="#ai-row-{{ row.pk }}"
-          hx-swap="outerHTML">
-      {% csrf_token %}
-      <button type="submit" class="rounded bg-slate-800 px-2.5 py-1 text-white hover:bg-slate-700">Save</button>
-    </form>
+  <td class="px-2 py-2 text-center whitespace-nowrap">
+    {% if row.batch.status == 'COMMITTED' %}
+      <span class="text-[11px] text-gray-400">Committed</span>
+    {% else %}
+      <div class="inline-flex items-center gap-1">
+        <form id="row-form-{{ row.pk }}"
+              method="post"
+              action="{% url 'import_data:branch_ai_import_row_update' row.pk %}"
+              hx-post="{% url 'import_data:branch_ai_import_row_update' row.pk %}"
+              hx-include="#ai-row-{{ row.pk }} input, #ai-row-{{ row.pk }} select"
+              hx-target="#ai-row-{{ row.pk }}"
+              hx-swap="outerHTML"
+              class="inline">
+          {% csrf_token %}
+          <input type="hidden" name="row_edit_submitted" value="1">
+          <button type="submit" class="rounded bg-slate-800 px-2.5 py-1 text-white hover:bg-slate-700">Save</button>
+        </form>
+        <form method="post"
+              action="{% url 'import_data:branch_ai_import_row_delete' row.pk %}"
+              hx-post="{% url 'import_data:branch_ai_import_row_delete' row.pk %}"
+              hx-target="#ai-row-{{ row.pk }}"
+              hx-swap="outerHTML"
+              hx-confirm="Remove this row from the import batch?"
+              class="inline">
+          {% csrf_token %}
+          <button type="submit" title="Remove row" class="rounded border border-rose-300 bg-rose-50 px-2 py-1 text-rose-700 hover:bg-rose-100">
+            <i class="fa-solid fa-trash-can"></i>
+          </button>
+        </form>
+      </div>
+      {% if just_saved %}
+        <span class="block mt-1 text-[10px] font-semibold text-emerald-700"><i class="fa-solid fa-check mr-0.5"></i>Saved</span>
+      {% endif %}
+    {% endif %}
   </td>
 </tr>
+{% if include_oob_counts %}
+{% include 'import_data/partials/branch_ai_oob_counts.html' %}
+{% endif %}

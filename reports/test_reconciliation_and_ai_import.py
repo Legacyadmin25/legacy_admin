@@ -1013,3 +1013,145 @@ class AIBranchImportTests(TestCase):
         self.assertEqual(gogo_dep.cover_amount, Decimal('20000.00'))
         self.assertEqual(gogo_dep.premium_amount, Decimal('116.00'))
         self.assertEqual(pol2.premium_amount, Decimal('223.00'))
+
+    def test_branch_ai_import_staging_inline_edit_uncheck_and_row_delete(self):
+        from import_data.models import BranchAIImportBatch, BranchAIImportRow
+
+        self.client.force_login(self.user)
+        batch = BranchAIImportBatch.objects.create(
+            branch=self.branch,
+            default_scheme=self.scheme,
+            created_by=self.user,
+            source_filename='staging_edit_test.xlsx',
+            status='STAGED',
+            total_rows=3,
+            valid_rows=3,
+        )
+        r_main = BranchAIImportRow.objects.create(
+            batch=batch,
+            sheet_name='Sheet1',
+            row_number=2,
+            scheme_name=self.scheme.name,
+            policy_number='STG001',
+            relationship_type='Main member',
+            first_name='John',
+            last_name='Ndlovu',
+            id_number='9001015009086',
+            date_of_birth='1990-01-01',
+            gender='Male',
+            plan_name=self.plan.name,
+            matched_plan=self.plan,
+            validation_status='OK',
+            validation_notes='OK',
+            include_in_import=True,
+        )
+        r_dep = BranchAIImportRow.objects.create(
+            batch=batch,
+            sheet_name='Sheet1',
+            row_number=3,
+            scheme_name=self.scheme.name,
+            policy_number='STG001',
+            relationship_type='Dependent',
+            first_name='Mary',
+            last_name='Ndlovu',
+            id_number='',
+            date_of_birth='2012-03-04',
+            gender='Female',
+            plan_name=self.plan.name,
+            matched_plan=self.plan,
+            validation_status='OK',
+            validation_notes='OK',
+            include_in_import=True,
+        )
+        r_remove = BranchAIImportRow.objects.create(
+            batch=batch,
+            sheet_name='Sheet1',
+            row_number=4,
+            scheme_name=self.scheme.name,
+            policy_number='STG002',
+            relationship_type='Main member',
+            first_name='Temp',
+            last_name='Row',
+            id_number='8505055009086',
+            date_of_birth='1985-05-05',
+            gender='Male',
+            plan_name=self.plan.name,
+            matched_plan=self.plan,
+            validation_status='OK',
+            validation_notes='OK',
+            include_in_import=True,
+        )
+
+        # 1. Preview renders hx-include on row Save form and delete action
+        prev_resp = self.client.get(reverse('import_data:branch_ai_import_preview', args=[batch.pk]))
+        self.assertEqual(prev_resp.status_code, 200)
+        prev_html = prev_resp.content.decode('utf-8')
+        self.assertIn(f'hx-include="#ai-row-{r_dep.pk} input, #ai-row-{r_dep.pk} select"', prev_html)
+        self.assertIn(reverse('import_data:branch_ai_import_row_delete', args=[r_dep.pk]), prev_html)
+
+        # 2. HTMX edit updates fields, syncs DOB/gender from new valid SA ID, and honors unchecked Inc box
+        def make_sa_id(yymmdd, gender_seq):
+            prefix12 = f"{yymmdd}{gender_seq:04d}08"
+            total = 0
+            for idx, ch in enumerate(prefix12):
+                d = int(ch)
+                if idx % 2 == 1:
+                    d *= 2
+                    if d > 9:
+                        d -= 9
+                total += d
+            check = (10 - (total % 10)) % 10
+            return f"{prefix12}{check}"
+
+        new_sa_id = make_sa_id('880910', 1500)  # 1988-09-10 Female
+        upd_resp = self.client.post(
+            reverse('import_data:branch_ai_import_row_update', args=[r_dep.pk]),
+            {
+                'row_edit_submitted': '1',
+                'scheme_name': 'Updated Scheme Label',
+                'policy_number': 'STG001',
+                'relationship_type': 'Extended Family',
+                'first_name': 'Mary-Ann',
+                'last_name': 'Zulu',
+                'id_number': new_sa_id,
+                'date_of_birth': '2012-03-04',
+                'matched_plan': str(self.plan.pk),
+            },
+            HTTP_HX_REQUEST='true',
+        )
+        self.assertEqual(upd_resp.status_code, 200)
+        upd_html = upd_resp.content.decode('utf-8')
+        self.assertIn('id="kpi-total" hx-swap-oob="true"', upd_html)
+        self.assertIn('id="excluded-rows-count" hx-swap-oob="true">1</span>', upd_html)
+
+        r_dep.refresh_from_db()
+        self.assertEqual(r_dep.scheme_name, 'Updated Scheme Label')
+        self.assertEqual(r_dep.relationship_type, 'Extended Family')
+        self.assertEqual(r_dep.first_name, 'Mary-Ann')
+        self.assertEqual(r_dep.last_name, 'Zulu')
+        self.assertEqual(r_dep.id_number, new_sa_id)
+        self.assertEqual(r_dep.date_of_birth, '1988-09-10')
+        self.assertEqual(r_dep.gender, 'Female')
+        self.assertFalse(r_dep.include_in_import)
+
+        # 3. HTMX delete single staged row removes it and updates counters
+        del_resp = self.client.post(
+            reverse('import_data:branch_ai_import_row_delete', args=[r_remove.pk]),
+            HTTP_HX_REQUEST='true',
+        )
+        self.assertEqual(del_resp.status_code, 200)
+        self.assertFalse(BranchAIImportRow.objects.filter(pk=r_remove.pk).exists())
+        batch.refresh_from_db()
+        self.assertEqual(batch.total_rows, 2)
+        del_html = del_resp.content.decode('utf-8')
+        self.assertIn('id="kpi-total" hx-swap-oob="true">2</span>', del_html)
+
+        # 4. Bulk remove excluded rows deletes only include_in_import=False rows
+        bulk_del_resp = self.client.post(
+            reverse('import_data:branch_ai_import_delete_excluded', args=[batch.pk]),
+        )
+        self.assertEqual(bulk_del_resp.status_code, 302)
+        self.assertFalse(BranchAIImportRow.objects.filter(pk=r_dep.pk).exists())
+        self.assertTrue(BranchAIImportRow.objects.filter(pk=r_main.pk).exists())
+        batch.refresh_from_db()
+        self.assertEqual(batch.total_rows, 1)

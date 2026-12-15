@@ -23,6 +23,8 @@ from import_data.views.ai_branch_import import (
     branch_ai_import_autoclean,
     branch_ai_import_bulk_map_plans,
     branch_ai_import_row_update,
+    branch_ai_import_row_delete,
+    branch_ai_import_delete_excluded,
     branch_ai_import_commit,
 )
 
@@ -75,6 +77,8 @@ urlpatterns = [
     path('branch/ai-import/<int:batch_id>/autoclean/', branch_ai_import_autoclean, name='branch_ai_import_autoclean'),
     path('branch/ai-import/<int:batch_id>/bulk-map-plans/', branch_ai_import_bulk_map_plans, name='branch_ai_import_bulk_map_plans'),
     path('branch/ai-import/row/<int:row_id>/update/', branch_ai_import_row_update, name='branch_ai_import_row_update'),
+    path('branch/ai-import/row/<int:row_id>/delete/', branch_ai_import_row_delete, name='branch_ai_import_row_delete'),
+    path('branch/ai-import/<int:batch_id>/delete-excluded/', branch_ai_import_delete_excluded, name='branch_ai_import_delete_excluded'),
     path('branch/ai-import/<int:batch_id>/commit/', branch_ai_import_commit, name='branch_ai_import_commit'),
 
     # Logs & Errors

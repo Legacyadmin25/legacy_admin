@@ -27,19 +27,19 @@
   <div class="grid grid-cols-2 md:grid-cols-5 gap-4">
     <div class="rounded-lg bg-white p-4 text-gray-900 shadow-sm">
       <div class="text-xs uppercase text-gray-500">Total Staged</div>
-      <div class="text-2xl font-bold">{{ batch.total_rows }}</div>
+      <div class="text-2xl font-bold"><span id="kpi-total">{{ batch.total_rows }}</span></div>
     </div>
     <div class="rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-emerald-900">
       <div class="text-xs uppercase text-emerald-700">Valid (OK)</div>
-      <div class="text-2xl font-bold">{{ batch.valid_rows }}</div>
+      <div class="text-2xl font-bold"><span id="kpi-valid">{{ batch.valid_rows }}</span></div>
     </div>
     <div class="rounded-lg border border-amber-200 bg-amber-50 p-4 text-amber-900">
       <div class="text-xs uppercase text-amber-700">Warnings</div>
-      <div class="text-2xl font-bold">{{ batch.warning_rows }}</div>
+      <div class="text-2xl font-bold"><span id="kpi-warning">{{ batch.warning_rows }}</span></div>
     </div>
     <div class="rounded-lg border border-rose-200 bg-rose-50 p-4 text-rose-900">
       <div class="text-xs uppercase text-rose-700">Errors</div>
-      <div class="text-2xl font-bold">{{ batch.error_rows }}</div>
+      <div class="text-2xl font-bold"><span id="kpi-error">{{ batch.error_rows }}</span></div>
     </div>
     <div class="rounded-lg bg-white p-4 text-gray-900 shadow-sm">
       <div class="text-xs uppercase text-gray-500">Status</div>
@@ -168,10 +168,21 @@
 
   <!-- Filter Tabs -->
   <div class="flex flex-wrap items-center gap-2 text-sm">
-    <a href="?" class="rounded-lg px-3 py-1.5 font-medium {% if not status_filter %}bg-emerald-600 text-white{% else %}bg-slate-800 text-slate-300 hover:bg-slate-700{% endif %}">All ({{ batch.total_rows }})</a>
-    <a href="?status=OK" class="rounded-lg px-3 py-1.5 font-medium {% if status_filter == 'OK' %}bg-emerald-600 text-white{% else %}bg-slate-800 text-slate-300 hover:bg-slate-700{% endif %}">OK ({{ batch.valid_rows }})</a>
-    <a href="?status=WARNING" class="rounded-lg px-3 py-1.5 font-medium {% if status_filter == 'WARNING' %}bg-amber-600 text-white{% else %}bg-slate-800 text-slate-300 hover:bg-slate-700{% endif %}">Warnings ({{ batch.warning_rows }})</a>
-    <a href="?status=ERROR" class="rounded-lg px-3 py-1.5 font-medium {% if status_filter == 'ERROR' %}bg-rose-600 text-white{% else %}bg-slate-800 text-slate-300 hover:bg-slate-700{% endif %}">Errors ({{ batch.error_rows }})</a>
+    <a href="?" class="rounded-lg px-3 py-1.5 font-medium {% if not status_filter %}bg-emerald-600 text-white{% else %}bg-slate-800 text-slate-300 hover:bg-slate-700{% endif %}">All (<span id="tab-count-all">{{ batch.total_rows }}</span>)</a>
+    <a href="?status=OK" class="rounded-lg px-3 py-1.5 font-medium {% if status_filter == 'OK' %}bg-emerald-600 text-white{% else %}bg-slate-800 text-slate-300 hover:bg-slate-700{% endif %}">OK (<span id="tab-count-ok">{{ batch.valid_rows }}</span>)</a>
+    <a href="?status=WARNING" class="rounded-lg px-3 py-1.5 font-medium {% if status_filter == 'WARNING' %}bg-amber-600 text-white{% else %}bg-slate-800 text-slate-300 hover:bg-slate-700{% endif %}">Warnings (<span id="tab-count-warning">{{ batch.warning_rows }}</span>)</a>
+    <a href="?status=ERROR" class="rounded-lg px-3 py-1.5 font-medium {% if status_filter == 'ERROR' %}bg-rose-600 text-white{% else %}bg-slate-800 text-slate-300 hover:bg-slate-700{% endif %}">Errors (<span id="tab-count-error">{{ batch.error_rows }}</span>)</a>
+    {% if batch.status == 'STAGED' %}
+      <form method="post"
+            action="{% url 'import_data:branch_ai_import_delete_excluded' batch.pk %}"
+            onsubmit="return confirm('Remove all unchecked / excluded rows from this staging batch?');"
+            class="inline-block">
+        {% csrf_token %}
+        <button type="submit" class="inline-flex items-center rounded-lg border border-rose-500/40 bg-rose-950/60 px-3 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-900/70">
+          <i class="fa-solid fa-trash-can mr-1.5"></i> Remove Excluded (<span id="excluded-rows-count">{{ excluded_rows_count }}</span>)
+        </button>
+      </form>
+    {% endif %}
     {% if total_filtered > 300 %}
       <span class="ml-auto text-xs text-slate-400">Showing first 300 of {{ total_filtered }} filtered rows</span>
     {% endif %}
@@ -194,7 +205,7 @@
           <th class="px-2 py-3 text-left">Plan Match</th>
           <th class="px-2 py-3 text-left">Ext. Cover / Rate</th>
           <th class="px-2 py-3 text-left">Validation (Col Y)</th>
-          <th class="px-2 py-3 text-center">Save</th>
+          <th class="px-2 py-3 text-center">Actions</th>
         </tr>
       </thead>
       <tbody class="divide-y divide-gray-100">

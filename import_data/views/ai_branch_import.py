@@ -1114,6 +1114,7 @@ def branch_ai_import_preview(request, batch_id):
         if _clean_sa_id(s) != s:
             dirty_id_count += 1
 
+    excluded_rows_count = batch.rows.filter(include_in_import=False).count()
     scheme_count = len({p.scheme_id for p in branch_plans})
     return render(request, 'import_data/branch_ai_import_preview.html', {
         'batch': batch,
@@ -1127,10 +1128,11 @@ def branch_ai_import_preview(request, batch_id):
         'unmatched_rows_count': unmatched_rows_count,
         'duplicate_main_count': duplicate_main_count,
         'dirty_id_count': dirty_id_count,
+        'excluded_rows_count': excluded_rows_count,
     })
 
 
-def _revalidate_staged_row(row):
+def _revalidate_staged_row(row, preserve_include=False):
     """Extract missing DOB/gender, run Col-Y validation, and fill missing pricing from matched_plan."""
     dob_obj = _parse_date_str(row.date_of_birth)
     if dob_obj:
@@ -1180,7 +1182,11 @@ def _revalidate_staged_row(row):
 
     row.validation_status = val_status
     row.validation_notes = val_notes
-    row.include_in_import = (val_status != 'ERROR')
+    if preserve_include:
+        if val_status == 'ERROR':
+            row.include_in_import = False
+    else:
+        row.include_in_import = (val_status != 'ERROR')
 
 
 @login_required
@@ -1367,32 +1373,73 @@ def branch_ai_import_row_update(request, row_id):
         pk=row_id,
         batch__branch__in=branches,
     )
+    if row.batch.status == 'COMMITTED':
+        if request.headers.get('HX-Request') == 'true':
+            target_scheme = _resolve_batch_target_scheme(row.batch)
+            branch_plans, _, _ = _get_live_branch_plans(row.batch.branch, default_scheme=target_scheme)
+            _attach_extended_cover_options([row])
+            return render(request, 'import_data/partials/branch_ai_row.html', {
+                'batch': row.batch,
+                'row': row,
+                'branch_plans': branch_plans,
+                'show_scheme_in_plan_label': len({p.scheme_id for p in branch_plans}) > 1,
+            })
+        messages.info(request, f'Batch #{row.batch_id} has already been committed.')
+        return redirect('import_data:branch_ai_import_preview', batch_id=row.batch_id)
 
     was_error = (row.validation_status == 'ERROR')
-    row.include_in_import = request.POST.get('include_in_import') == 'on'
+    old_id = _clean_sa_id(row.id_number)
+    if 'row_edit_submitted' in request.POST:
+        desired_include = request.POST.get('include_in_import') == 'on'
+    elif 'include_in_import' in request.POST:
+        desired_include = request.POST.get('include_in_import') == 'on'
+    else:
+        desired_include = row.include_in_import
+
+    if 'scheme_name' in request.POST:
+        row.scheme_name = _clean_cell(request.POST.get('scheme_name'))[:200]
     row.policy_number = _clean_policy_no(request.POST.get('policy_number') or row.policy_number)[:80]
     if 'relationship_type' in request.POST:
         raw_rel = (request.POST.get('relationship_type') or '').strip()
         if raw_rel:
             row.relationship_type = raw_rel[:50]
-    row.first_name = _clean_cell(request.POST.get('first_name') or row.first_name)[:255]
-    row.last_name = _clean_cell(request.POST.get('last_name') or row.last_name)[:255]
-    row.id_number = _clean_sa_id(request.POST.get('id_number') or '')[:30]
-    if 'date_of_birth' in request.POST:
+    if 'first_name' in request.POST:
+        row.first_name = _clean_cell(request.POST.get('first_name'))[:255]
+    if 'last_name' in request.POST:
+        row.last_name = _clean_cell(request.POST.get('last_name'))[:255]
+    if 'id_number' in request.POST:
+        row.id_number = _clean_sa_id(request.POST.get('id_number'))[:30]
+
+    id_changed = bool(row.id_number and row.id_number != old_id)
+    synced_dob_from_id = False
+    if id_changed and len(row.id_number) == 13 and row.id_number.isdigit():
+        id_dob = extract_dob_from_id(row.id_number)
+        if id_dob:
+            row.date_of_birth = id_dob.isoformat()
+            synced_dob_from_id = True
+        id_g = extract_gender_from_id(row.id_number)
+        if id_g in ('M', 'F'):
+            row.gender = 'Male' if id_g == 'M' else 'Female'
+    if not synced_dob_from_id and 'date_of_birth' in request.POST:
         raw_dob = _clean_cell(request.POST.get('date_of_birth'))
         parsed_dob = _parse_date_str(raw_dob)
         row.date_of_birth = (parsed_dob.isoformat() if parsed_dob else raw_dob)[:30]
+
     if 'underwriter_cover' in request.POST:
         parsed_cov = _parse_decimal_opt(request.POST.get('underwriter_cover'))
         if parsed_cov is not None:
             row.underwriter_cover = parsed_cov
 
-    row.plan_name = _clean_cell(request.POST.get('plan_name') or row.plan_name)[:200]
-    plan_id = request.POST.get('matched_plan')
-    if plan_id:
-        row.matched_plan = Plan.objects.filter(pk=plan_id, scheme__branch=row.batch.branch).first()
-        if row.matched_plan:
-            row.plan_name = row.matched_plan.name[:200]
+    if 'plan_name' in request.POST:
+        row.plan_name = _clean_cell(request.POST.get('plan_name'))[:200]
+    if 'matched_plan' in request.POST:
+        plan_id = (request.POST.get('matched_plan') or '').strip()
+        if plan_id:
+            row.matched_plan = Plan.objects.filter(pk=plan_id, scheme__branch=row.batch.branch).first()
+            if row.matched_plan:
+                row.plan_name = row.matched_plan.name[:200]
+        else:
+            row.matched_plan = None
 
     # Clear prior auto-excluded flag before re-evaluating duplicate status
     if 'Auto-excluded:' in (row.validation_notes or ''):
@@ -1412,9 +1459,13 @@ def branch_ai_import_row_update(request, row_id):
         if _is_duplicate_of_main_member(row, m_ids, m_names):
             row.validation_notes = 'Auto-excluded: duplicate of Main Member on same policy'
 
-    _revalidate_staged_row(row)
-    if was_error and row.validation_status in ('OK', 'WARNING') and 'Auto-excluded:' not in (row.validation_notes or ''):
+    _revalidate_staged_row(row, preserve_include=True)
+    if 'Auto-excluded:' in (row.validation_notes or '') or row.validation_status == 'ERROR':
+        row.include_in_import = False
+    elif was_error and row.validation_status in ('OK', 'WARNING'):
         row.include_in_import = True
+    else:
+        row.include_in_import = desired_include
 
     row.save()
     _recompute_batch_counts(row.batch)
@@ -1423,12 +1474,77 @@ def branch_ai_import_row_update(request, row_id):
         target_scheme = _resolve_batch_target_scheme(row.batch)
         branch_plans, _, _ = _get_live_branch_plans(row.batch.branch, default_scheme=target_scheme)
         _attach_extended_cover_options([row])
+        excluded_rows_count = row.batch.rows.filter(include_in_import=False).count()
         return render(request, 'import_data/partials/branch_ai_row.html', {
+            'batch': row.batch,
             'row': row,
             'branch_plans': branch_plans,
             'show_scheme_in_plan_label': len({p.scheme_id for p in branch_plans}) > 1,
+            'just_saved': True,
+            'include_oob_counts': True,
+            'excluded_rows_count': excluded_rows_count,
         })
     return redirect('import_data:branch_ai_import_preview', batch_id=row.batch_id)
+
+
+@login_required
+@require_POST
+def branch_ai_import_row_delete(request, row_id):
+    """Delete a single staged row from an uncommitted AI import batch."""
+    if not can_use_ai_branch_import(request.user):
+        raise PermissionDenied('Permission denied.')
+
+    branches = get_user_branches(request.user)
+    row = get_object_or_404(
+        BranchAIImportRow.objects.select_related('batch__branch'),
+        pk=row_id,
+        batch__branch__in=branches,
+    )
+    batch = row.batch
+    if batch.status == 'COMMITTED':
+        if request.headers.get('HX-Request') == 'true':
+            return HttpResponse('Batch already committed.', status=400)
+        messages.info(request, f'Batch #{batch.pk} has already been committed.')
+        return redirect('import_data:branch_ai_import_preview', batch_id=batch.pk)
+
+    row.delete()
+    _recompute_batch_counts(batch)
+    excluded_rows_count = batch.rows.filter(include_in_import=False).count()
+
+    if request.headers.get('HX-Request') == 'true':
+        return render(request, 'import_data/partials/branch_ai_oob_counts.html', {
+            'batch': batch,
+            'excluded_rows_count': excluded_rows_count,
+        })
+
+    messages.success(request, 'Staged row removed from import batch.')
+    return redirect('import_data:branch_ai_import_preview', batch_id=batch.pk)
+
+
+@login_required
+@require_POST
+def branch_ai_import_delete_excluded(request, batch_id):
+    """Remove all unchecked / excluded rows from an uncommitted staged import batch."""
+    if not can_use_ai_branch_import(request.user):
+        raise PermissionDenied('Permission denied.')
+
+    branches = get_user_branches(request.user)
+    batch = get_object_or_404(
+        BranchAIImportBatch.objects.select_related('branch'),
+        pk=batch_id,
+        branch__in=branches,
+    )
+    if batch.status == 'COMMITTED':
+        messages.info(request, f'Batch #{batch.pk} has already been committed.')
+        return redirect('import_data:branch_ai_import_preview', batch_id=batch.pk)
+
+    deleted_count, _ = batch.rows.filter(include_in_import=False).delete()
+    _recompute_batch_counts(batch)
+    if deleted_count:
+        messages.success(request, f'Removed {deleted_count} excluded row(s) from Batch #{batch.pk}.')
+    else:
+        messages.info(request, 'No excluded rows to remove.')
+    return redirect('import_data:branch_ai_import_preview', batch_id=batch.pk)
 
 
 @login_required
