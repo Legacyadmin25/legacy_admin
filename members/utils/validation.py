@@ -78,9 +78,11 @@ def validate_sa_id(id_number):
         month_str = clean_id[2:4]
         day_str = clean_id[4:6]
         
-        # Determine century (19xx or 20xx)
-        year_prefix = '19' if int(year_str) > 50 else '20'
-        year = int(year_prefix + year_str)
+        # Determine century dynamically based on today's date, rolling back 100 years if DOB would be in the future
+        today = datetime.date.today()
+        yy = int(year_str)
+        current_yy = today.year % 100
+        year = (2000 + yy) if yy <= current_yy else (1900 + yy)
         month = int(month_str)
         day = int(day_str)
         
@@ -90,6 +92,8 @@ def validate_sa_id(id_number):
             
         # Create date object
         date_of_birth = datetime.date(year, month, day)
+        if date_of_birth > today:
+            date_of_birth = datetime.date(year - 100, month, day)
         
         # Extract gender from ID number
         # Digits 7-10 represent gender (0000-4999 = female, 5000-9999 = male)

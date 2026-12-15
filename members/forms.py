@@ -229,6 +229,10 @@ class DependentForm(forms.ModelForm):
             'gender': forms.Select(attrs={'class': 'form-select rounded-md shadow-sm mt-1 block w-full'}),
         }
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['gender'].required = False
+
     def clean(self):
         data = super().clean()
         rel = data.get('relationship')

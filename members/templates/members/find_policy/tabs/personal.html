@@ -217,10 +217,17 @@
       var yy = parseInt(id.slice(0, 2), 10);
       var mm = parseInt(id.slice(2, 4), 10);
       var dd = parseInt(id.slice(4, 6), 10);
-      var nowYy = new Date().getFullYear() % 100;
+      var today = new Date();
+      today.setHours(0, 0, 0, 0);
+      var nowYy = today.getFullYear() % 100;
       var year = (yy <= nowYy ? 2000 : 1900) + yy;
       var dt = new Date(year, mm - 1, dd);
       if (dt.getFullYear() !== year || dt.getMonth() !== mm - 1 || dt.getDate() !== dd) return null;
+      if (dt > today) {
+        year -= 100;
+        dt = new Date(year, mm - 1, dd);
+        if (dt.getFullYear() !== year || dt.getMonth() !== mm - 1 || dt.getDate() !== dd) return null;
+      }
 
       var sum = 0;
       for (var i = 0; i < 13; i++) {

@@ -462,6 +462,16 @@ def policy_detail(request, policy_id):
                     f"Dependent {dep.first_name} {dep.last_name} {'updated' if is_update else 'added'}.",
                 )
                 return redirect(f"{reverse('members:policy_detail', args=[policy.id])}?tab=dependents")
+            err_parts = []
+            for field_name, field_errs in form_obj.errors.items():
+                label = form_obj.fields[field_name].label if field_name in form_obj.fields and form_obj.fields[field_name].label else field_name.replace('_', ' ').title()
+                err_text = ', '.join(str(e) for e in field_errs)
+                err_parts.append(err_text if field_name == '__all__' else f"{label}: {err_text}")
+            err_summary = '; '.join(err_parts) if err_parts else 'Please check the highlighted fields.'
+            messages.error(
+                request,
+                f"Could not {'update' if is_update else 'add'} dependent: {err_summary}",
+            )
             if is_update:
                 edit_dep_form = form_obj
             else:

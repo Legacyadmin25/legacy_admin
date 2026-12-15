@@ -1688,3 +1688,92 @@ class Stage2PolicyServicingAndEnrollmentTests(TestCase):
         self.assertEqual(dep.id_number, dep_female_id)
         self.assertEqual(dep.date_of_birth, date(2004, 11, 5))
         self.assertEqual(dep.gender, 'Female')
+
+    def test_edit_imported_pre_1951_and_blank_gender_dependent_relationship(self):
+        from django.contrib.messages import get_messages
+        from members.utils import validate_sa_id
+
+        self.assertEqual(validate_sa_id('4612020129084'), (True, date(1946, 12, 2), 'Female'))
+        self.assertEqual(validate_sa_id('4001150100083'), (True, date(1940, 1, 15), 'Female'))
+
+        self.client.force_login(self.superuser)
+        detail_url = reverse('members:policy_detail', args=[self.policy.id])
+
+        # 1. Pre-1951 imported dependent with blank gender -> change relationship to Extended Family
+        dep_pre51 = Dependent.objects.create(
+            policy=self.policy,
+            relationship='Dependent',
+            first_name='Chendramah',
+            last_name='Munusamy',
+            gender='',
+            date_of_birth=date(1946, 12, 2),
+            id_number='4612020129084',
+        )
+        resp_pre51 = self.client.post(
+            f"{detail_url}?tab=dependents&edit_dep_id={dep_pre51.id}#edit-dependent-form",
+            {
+                'update_dependent': '1',
+                'tab': 'dependents',
+                'edit_dep_id': str(dep_pre51.id),
+                'edit_dep-relationship': 'Extended Family',
+                'edit_dep-id_number': '4612020129084',
+                'edit_dep-first_name': 'Chendramah',
+                'edit_dep-last_name': 'Munusamy',
+                'edit_dep-gender': '',
+                'edit_dep-date_of_birth': '1946-12-02',
+            },
+        )
+        self.assertEqual(resp_pre51.status_code, 302)
+        dep_pre51.refresh_from_db()
+        self.assertEqual(dep_pre51.relationship, 'Extended Family')
+        self.assertEqual(dep_pre51.date_of_birth, date(1946, 12, 2))
+        self.assertEqual(dep_pre51.gender, 'Female')
+
+        # 2. Imported dependent without SA ID and blank gender -> change relationship to Extended Family
+        dep_no_id = Dependent.objects.create(
+            policy=self.policy,
+            relationship='Dependent',
+            first_name='Fana',
+            last_name='Gabela',
+            gender='',
+            date_of_birth=date(1959, 12, 31),
+            id_number='',
+        )
+        resp_no_id = self.client.post(
+            f"{detail_url}?tab=dependents&edit_dep_id={dep_no_id.id}#edit-dependent-form",
+            {
+                'update_dependent': '1',
+                'tab': 'dependents',
+                'edit_dep_id': str(dep_no_id.id),
+                'edit_dep-relationship': 'Extended Family',
+                'edit_dep-id_number': '',
+                'edit_dep-first_name': 'Fana',
+                'edit_dep-last_name': 'Gabela',
+                'edit_dep-gender': '',
+                'edit_dep-date_of_birth': '1959-12-31',
+            },
+        )
+        self.assertEqual(resp_no_id.status_code, 302)
+        dep_no_id.refresh_from_db()
+        self.assertEqual(dep_no_id.relationship, 'Extended Family')
+
+        # 3. Invalid edit surfaces an error alert in messages & rendered HTML
+        resp_invalid = self.client.post(
+            f"{detail_url}?tab=dependents&edit_dep_id={dep_no_id.id}#edit-dependent-form",
+            {
+                'update_dependent': '1',
+                'tab': 'dependents',
+                'edit_dep_id': str(dep_no_id.id),
+                'edit_dep-relationship': 'Extended Family',
+                'edit_dep-id_number': '1234567890123',
+                'edit_dep-first_name': 'Fana',
+                'edit_dep-last_name': 'Gabela',
+                'edit_dep-gender': '',
+                'edit_dep-date_of_birth': '1959-12-31',
+            },
+        )
+        self.assertEqual(resp_invalid.status_code, 200)
+        msg_texts = [str(m) for m in get_messages(resp_invalid.wsgi_request)]
+        self.assertTrue(any('Could not update dependent' in m for m in msg_texts))
+        self.assertContains(resp_invalid, 'Invalid South African ID number')
+        self.assertContains(resp_invalid, 'Please fix the highlighted dependent errors below before saving.')
