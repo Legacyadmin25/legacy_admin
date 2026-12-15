@@ -1006,3 +1006,115 @@ class PlanCatalogAndParlourRetailPricingTests(TestCase):
         self.assertEqual(res2['updated'], 5)
         self.assertEqual(PlanMemberTier.objects.filter(plan=fam50, user_type__in=['Extended', 'Extended Child']).count(), 25)
         self.assertEqual(PlanMemberTier.objects.filter(plan=fam15, user_type__in=['Extended', 'Extended Child']).count(), 10)
+
+    def test_plan_catalog_grouping_underwriter_tabs_and_bulk_pull_with_isolation(self):
+        second_master = Plan.objects.create(
+            name='Second KZN Clientele Single 10K',
+            plan_type_group='CLIENTELE SINGLE MEMBER',
+            template_code='CNT_SGL_10K',
+            is_master_template=True,
+            is_wholesale=True,
+            catalog_scope='branch',
+            master_branch=self.branch,
+            underwriter='CLIENTELE',
+            policy_type='service',
+            scheme=self.master_plan.scheme,
+            main_cover=Decimal('10000.00'),
+            main_uw_cover=Decimal('10000.00'),
+            main_uw_premium=Decimal('30.00'),
+            binder_rate=Decimal('40.00'),
+            wholesale_rate=Decimal('55.00'),
+            premium=Decimal('90.00'),
+            main_premium=Decimal('90.00'),
+            is_active=True,
+        )
+
+        # Other branch master plan must be blocked from cross-branch bulk pull
+        other_branch = Branch.objects.create(name='Limpopo Branch', code='LP01', bank=self.branch.bank)
+        other_wholesale = Scheme.objects.create(
+            branch=other_branch,
+            name='LP Wholesale Hub',
+            prefix='LPWH',
+            registration_no='REG-LP',
+            fsp_number='FSP-LP',
+            email='lp@example.com',
+            phone='0150001111',
+            debit_order_no='DO-LP',
+            account_no='62000999',
+        )
+        other_master = Plan.objects.create(
+            name='Limpopo Secret Plan',
+            plan_type_group='RMA FAMILY',
+            template_code='LP_SEC_10K',
+            is_master_template=True,
+            is_wholesale=True,
+            catalog_scope='branch',
+            master_branch=other_branch,
+            underwriter='RMA',
+            policy_type='cash',
+            scheme=other_wholesale,
+            main_cover=Decimal('10000.00'),
+            main_uw_cover=Decimal('10000.00'),
+            main_uw_premium=Decimal('45.00'),
+            binder_rate=Decimal('60.00'),
+            wholesale_rate=Decimal('75.00'),
+            premium=Decimal('110.00'),
+            main_premium=Decimal('110.00'),
+            is_active=True,
+        )
+
+        # 1. Branch Owner gets grouped catalog, underwriter tabs, and NEVER sees Net Risk
+        self.client.force_login(self.branch_user)
+        resp = self.client.get(reverse('schemes:plan_catalog'))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.context['view_mode'], 'master')
+        self.assertGreaterEqual(len(resp.context['grouped_catalog']), 2)
+        self.assertTrue(any(tab['name'] == 'CLIENTELE' for tab in resp.context['underwriter_tabs']))
+        html = resp.content.decode('utf-8')
+        self.assertIn('Bulk Pull', html)
+        self.assertIn('Show Cost Breakdown', html)
+        self.assertNotIn('Net Risk', html)
+
+        # 2. Bulk pull clones multiple plans into Ubuntu Parlour Scheme in one POST
+        bulk_resp = self.client.post(
+            reverse('schemes:bulk_pull_plans_to_scheme'),
+            {
+                'target_scheme': self.parlour_scheme.pk,
+                'plan_ids': [self.master_plan.pk, second_master.pk],
+                'skip_existing': 'on',
+            },
+        )
+        self.assertEqual(bulk_resp.status_code, 302)
+        self.assertTrue(Plan.objects.filter(scheme=self.parlour_scheme, template_code='GR-FAM-10K').exists())
+        self.assertTrue(Plan.objects.filter(scheme=self.parlour_scheme, template_code='CNT_SGL_10K').exists())
+
+        # 3. Repeating bulk pull skips existing plans without error or duplicate creation
+        count_before = Plan.objects.filter(scheme=self.parlour_scheme).count()
+        repeat_resp = self.client.post(
+            reverse('schemes:bulk_pull_plans_to_scheme'),
+            {
+                'target_scheme': self.parlour_scheme.pk,
+                'plan_ids_csv': f'{self.master_plan.pk},{second_master.pk}',
+                'skip_existing': 'on',
+            },
+            follow=True,
+        )
+        self.assertEqual(repeat_resp.status_code, 200)
+        self.assertEqual(Plan.objects.filter(scheme=self.parlour_scheme).count(), count_before)
+
+        # 4. Target scheme preview marks already-pulled plans with In <Scheme> badge
+        target_view = self.client.get(
+            reverse('schemes:plan_catalog'),
+            {'target_scheme': str(self.parlour_scheme.pk)},
+        )
+        self.assertContains(target_view, f'In {self.parlour_scheme.name}')
+
+        # 5. Cross-branch bulk pull is denied (403)
+        forbidden_bulk = self.client.post(
+            reverse('schemes:bulk_pull_plans_to_scheme'),
+            {
+                'target_scheme': self.parlour_scheme.pk,
+                'plan_ids': [other_master.pk],
+            },
+        )
+        self.assertEqual(forbidden_bulk.status_code, 403)

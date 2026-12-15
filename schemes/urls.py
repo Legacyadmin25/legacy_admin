@@ -4,6 +4,7 @@ from schemes.views import (
     SchemeUpdateView, SchemeDeleteView
 )
 from schemes.views_catalog import (
+    bulk_pull_plans_to_scheme_view,
     download_branch_rate_sheet_view,
     download_executive_master_template,
     import_branch_rate_sheet_view,
@@ -34,6 +35,7 @@ urlpatterns = [
     path('plan-catalog/download-branch-sheet/', download_branch_rate_sheet_view, name='download_branch_rate_sheet'),
     path('plan-catalog/import-branch-sheet/', import_branch_rate_sheet_view, name='import_branch_rate_sheet'),
     path('plan-catalog/pull/', pull_plan_to_scheme_view, name='pull_plan_to_scheme'),
+    path('plan-catalog/bulk-pull/', bulk_pull_plans_to_scheme_view, name='bulk_pull_plans_to_scheme'),
     path('plan-catalog/sync/<int:plan_id>/', sync_plan_from_master_view, name='sync_plan_from_master'),
     # Scheme / Parlour Retail Pricing & Markup Governance
     path('retail-pricing/', retail_pricing_workspace, name='retail_pricing'),

@@ -13,15 +13,17 @@ from decimal import Decimal, InvalidOperation
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db.models import Count
+from django.db.models import Count, Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.views.decorators.http import require_POST
 
 from branches.models import Branch
 from config.permissions import get_user_branches, get_user_schemes, is_read_only_user, user_has_role
 from schemes.models import Plan, Scheme
 from schemes.services_plan_catalog import (
+    can_user_access_catalog_plan,
     get_central_catalog_plans,
     pull_plan_from_code,
     sync_plan_rules_from_master,
@@ -75,7 +77,10 @@ def plan_catalog_view(request):
     underwriter_filter = (request.GET.get('underwriter') or '').strip()
     branch_filter = (request.GET.get('branch') or '').strip()
     plan_group_filter = (request.GET.get('plan_group') or '').strip()
-    master_only = request.GET.get('master_only') == '1'
+    scheme_filter = (request.GET.get('scheme') or '').strip()
+    target_scheme_id = (request.GET.get('target_scheme') or '').strip()
+    raw_view = (request.GET.get('view') or '').strip().lower()
+    master_only_param = request.GET.get('master_only') == '1'
 
     can_see_net_risk = user.is_superuser or user_has_role(
         user, 'Administrator', 'Finance Officer', 'Compliance Auditor'
@@ -85,45 +90,139 @@ def plan_catalog_view(request):
     is_exec_admin = _is_executive_admin(user)
 
     base_scoped = get_central_catalog_plans(user=user)
-    catalog_plans = get_central_catalog_plans(
+    master_q = Q(is_master_template=True) | Q(is_wholesale=True)
+    master_count = base_scoped.filter(master_q).count()
+    all_count = base_scoped.count()
+
+    if raw_view in ('master', 'scheme', 'all'):
+        view_mode = raw_view
+    elif master_only_param:
+        view_mode = 'master'
+    elif scheme_filter.isdigit():
+        view_mode = 'scheme'
+    else:
+        view_mode = 'master' if master_count > 0 else 'all'
+    master_only = (view_mode == 'master')
+
+    catalog_qs = get_central_catalog_plans(
         user=user,
         search=search,
         underwriter=underwriter_filter,
         branch_id=branch_filter or None,
         plan_type_group=plan_group_filter,
         master_only=master_only,
-    ).annotate(
-        derived_count=Count('derived_plans', distinct=True),
-        member_tier_count=Count('tiers', distinct=True),
-        plan_tier_count=Count('plan_tiers', distinct=True),
+    )
+    if view_mode == 'scheme' and scheme_filter.isdigit():
+        catalog_qs = catalog_qs.filter(scheme_id=int(scheme_filter))
+
+    catalog_plans = list(
+        catalog_qs.annotate(
+            derived_count=Count('derived_plans', distinct=True),
+            member_tier_count=Count('tiers', distinct=True),
+            plan_tier_count=Count('plan_tiers', distinct=True),
+        )
     )
 
     accessible_schemes = get_user_schemes(user).filter(active=True).select_related('branch').order_by('branch__name', 'name')
     accessible_branches = get_user_branches(user).order_by('name')
 
-    underwriters = (
-        base_scoped.exclude(underwriter='')
-        .values_list('underwriter', flat=True)
-        .distinct()
-        .order_by('underwriter')
+    selected_target_scheme = None
+    existing_target_codes = set()
+    existing_target_names = set()
+    if target_scheme_id.isdigit():
+        selected_target_scheme = accessible_schemes.filter(pk=int(target_scheme_id)).first()
+        if selected_target_scheme:
+            for tc, nm in Plan.objects.filter(scheme=selected_target_scheme).values_list('template_code', 'name'):
+                if tc:
+                    existing_target_codes.add(tc.strip().upper())
+                if nm:
+                    existing_target_names.add(nm.strip().lower())
+
+    view_base = get_central_catalog_plans(
+        user=user,
+        search=search,
+        branch_id=branch_filter or None,
+        master_only=master_only,
     )
+    if view_mode == 'scheme' and scheme_filter.isdigit():
+        view_base = view_base.filter(scheme_id=int(scheme_filter))
+    uw_rows = view_base.exclude(underwriter='').values('underwriter').annotate(cnt=Count('id')).order_by('underwriter')
+    underwriter_tabs = [
+        {'name': row['underwriter'], 'count': row['cnt']}
+        for row in uw_rows
+    ]
+    all_uw_total = view_base.count()
+    underwriters = [row['name'] for row in underwriter_tabs]
+
+    plan_groups_qs = view_base
+    if underwriter_filter:
+        plan_groups_qs = plan_groups_qs.filter(underwriter__iexact=underwriter_filter)
     plan_groups = (
-        base_scoped.exclude(plan_type_group='')
+        plan_groups_qs.exclude(plan_type_group='')
         .values_list('plan_type_group', flat=True)
         .distinct()
         .order_by('plan_type_group')
     )
 
+    groups_map = {}
+    for plan in catalog_plans:
+        code_norm = (plan.template_code or '').strip().upper()
+        name_norm = (plan.name or '').strip().lower()
+        plan.already_in_target = bool(
+            selected_target_scheme
+            and (
+                (code_norm and code_norm in existing_target_codes)
+                or (name_norm and name_norm in existing_target_names)
+            )
+        )
+        uw_label = (plan.underwriter or '').strip() or 'Other / Unassigned'
+        grp_label = (plan.plan_type_group or '').strip() or 'General Plans'
+        gkey = f"{uw_label}::{grp_label}"
+        if gkey not in groups_map:
+            groups_map[gkey] = {
+                'group_key': gkey,
+                'underwriter': uw_label,
+                'plan_group': grp_label,
+                'plans': [],
+                'plan_ids': [],
+                'missing_plan_ids': [],
+                'count': 0,
+                'already_count': 0,
+            }
+        grp = groups_map[gkey]
+        grp['plans'].append(plan)
+        grp['plan_ids'].append(plan.pk)
+        if plan.already_in_target:
+            grp['already_count'] += 1
+        else:
+            grp['missing_plan_ids'].append(plan.pk)
+        grp['count'] += 1
+
+    grouped_catalog = sorted(
+        groups_map.values(),
+        key=lambda g: (g['underwriter'].lower(), g['plan_group'].lower()),
+    )
+
     return render(request, 'schemes/plan_catalog.html', {
         'catalog_plans': catalog_plans,
+        'grouped_catalog': grouped_catalog,
+        'total_matching_count': len(catalog_plans),
+        'master_count': master_count,
+        'all_count': all_count,
         'accessible_schemes': accessible_schemes,
         'accessible_branches': accessible_branches,
         'underwriters': underwriters,
+        'underwriter_tabs': underwriter_tabs,
+        'all_uw_total': all_uw_total,
         'plan_groups': plan_groups,
         'search': search,
         'underwriter_filter': underwriter_filter,
         'branch_filter': branch_filter,
         'plan_group_filter': plan_group_filter,
+        'scheme_filter': scheme_filter,
+        'selected_target_scheme': selected_target_scheme,
+        'target_scheme_id': str(selected_target_scheme.pk) if selected_target_scheme else '',
+        'view_mode': view_mode,
         'master_only': master_only,
         'is_global_viewer': can_see_net_risk,
         'is_exec_admin': is_exec_admin,
@@ -371,6 +470,106 @@ def pull_plan_to_scheme_view(request):
         messages.error(request, err)
 
     return redirect('schemes:plan_catalog')
+
+
+@login_required
+@require_POST
+def bulk_pull_plans_to_scheme_view(request):
+    """Clone multiple checked master/catalog plans into a selected target scheme in one click."""
+    user = request.user
+    if not _can_pull_catalog_plans(user):
+        raise PermissionDenied('Only Branch Owners and Administrators can pull central plans into schemes.')
+
+    scheme_id = (request.POST.get('target_scheme') or '').strip()
+    if not scheme_id.isdigit():
+        messages.error(request, 'Please select a Target Scheme / Funeral Parlour before pulling plans.')
+        return redirect('schemes:plan_catalog')
+
+    accessible_schemes = get_user_schemes(user)
+    target_scheme = get_object_or_404(accessible_schemes, pk=int(scheme_id))
+
+    raw_ids = list(request.POST.getlist('plan_ids'))
+    csv_ids = (request.POST.get('plan_ids_csv') or '').strip()
+    if csv_ids:
+        raw_ids.extend(csv_ids.split(','))
+    parsed_ids = []
+    seen_ids = set()
+    for val in raw_ids:
+        s = str(val or '').strip()
+        if s.isdigit():
+            pk_int = int(s)
+            if pk_int not in seen_ids:
+                seen_ids.add(pk_int)
+                parsed_ids.append(pk_int)
+
+    if not parsed_ids:
+        messages.warning(request, 'Please select at least one plan to pull into the scheme.')
+        return redirect(f"{reverse('schemes:plan_catalog')}?target_scheme={target_scheme.pk}")
+
+    source_plans = list(
+        Plan.objects.select_related('scheme', 'scheme__branch', 'master_branch')
+        .filter(pk__in=parsed_ids)
+        .order_by('underwriter', 'template_code', 'name')
+    )
+    for src in source_plans:
+        if not can_user_access_catalog_plan(user, src):
+            raise PermissionDenied('You do not have access to one or more selected plans.')
+        if src.catalog_scope != 'global':
+            src_branch_id = src.master_branch_id or (src.scheme.branch_id if src.scheme_id else None)
+            if target_scheme.branch_id and src_branch_id and src_branch_id != target_scheme.branch_id:
+                raise PermissionDenied('One or more selected plans belong to a different branch.')
+
+    skip_existing = request.POST.get('skip_existing', 'on') == 'on'
+    pulled_count = 0
+    skipped_count = 0
+    errors = []
+
+    for src in source_plans:
+        if skip_existing:
+            dup_name = Plan.objects.filter(scheme=target_scheme, name__iexact=src.name).exists()
+            dup_code = bool(
+                src.template_code
+                and Plan.objects.filter(
+                    scheme=target_scheme,
+                    template_code__iexact=src.template_code,
+                    underwriter__iexact=src.underwriter or '',
+                ).exists()
+            )
+            if dup_name or dup_code:
+                skipped_count += 1
+                continue
+        try:
+            pull_plan_from_code(
+                plan_code=src.template_code,
+                target_scheme=target_scheme,
+                master_plan_id=src.pk,
+                underwriter=src.underwriter,
+                user=user,
+                request=request,
+            )
+            pulled_count += 1
+        except (ValidationError, ValueError) as exc:
+            err = '; '.join(exc.messages) if isinstance(exc, ValidationError) else str(exc)
+            if 'already exists' in err.lower() and skip_existing:
+                skipped_count += 1
+            else:
+                errors.append(f'{src.template_code or src.name}: {err}')
+
+    if pulled_count or skipped_count:
+        skip_note = f' ({skipped_count} already existed and skipped)' if skipped_count else ''
+        messages.success(request, f'Pulled {pulled_count} plan(s) into {target_scheme.name}{skip_note}.')
+    elif not errors:
+        messages.info(request, 'No new plans were pulled.')
+
+    for err in errors[:6]:
+        messages.warning(request, err)
+    if len(errors) > 6:
+        messages.warning(request, f'... and {len(errors) - 6} more warning(s).')
+
+    next_url = (request.POST.get('next') or '').strip()
+    if next_url.startswith('/'):
+        return redirect(next_url)
+    return redirect(f"{reverse('schemes:plan_catalog')}?target_scheme={target_scheme.pk}")
 
 
 @login_required

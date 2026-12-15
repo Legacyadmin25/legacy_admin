@@ -3,10 +3,14 @@
 {% block title %}Central Plan Code Catalog — Legacy Core{% endblock %}
 
 {% block content %}
-<div class="space-y-6" x-data="{
+<div class="space-y-5 pb-20" x-data="{
   pullModalOpen: false,
+  bulkModalOpen: false,
   execImportModalOpen: false,
   branchSheetModalOpen: false,
+  importMenuOpen: false,
+  ratesMenuOpen: false,
+  showCosts: false,
   masterPlanId: '',
   planCode: '',
   planName: '',
@@ -15,6 +19,42 @@
   wholesaleRate: '',
   retailRate: '',
   binderRate: '',
+  selectedIds: [],
+  bulkGroupLabel: '',
+  bulkGroupIds: [],
+  bulkTargetScheme: '{{ target_scheme_id|default:'' }}',
+  openGroups: {
+    {% for grp in grouped_catalog %}
+      'g{{ forloop.counter0 }}': {% if search or plan_group_filter or grouped_catalog|length <= 3 %}true{% else %}{% if forloop.first %}true{% else %}false{% endif %}{% endif %}{% if not forloop.last %},{% endif %}
+    {% endfor %}
+  },
+  toggleGroup(key) {
+    this.openGroups[key] = !this.openGroups[key];
+  },
+  expandAll() {
+    Object.keys(this.openGroups).forEach(k => { this.openGroups[k] = true; });
+  },
+  collapseAll() {
+    Object.keys(this.openGroups).forEach(k => { this.openGroups[k] = false; });
+  },
+  isGroupSelected(ids) {
+    return ids.length > 0 && ids.every(id => this.selectedIds.includes(id));
+  },
+  toggleGroupSelection(ids) {
+    if (this.isGroupSelected(ids)) {
+      this.selectedIds = this.selectedIds.filter(id => !ids.includes(id));
+    } else {
+      const merged = new Set([...this.selectedIds, ...ids]);
+      this.selectedIds = Array.from(merged);
+    }
+  },
+  togglePlanSelection(id) {
+    if (this.selectedIds.includes(id)) {
+      this.selectedIds = this.selectedIds.filter(x => x !== id);
+    } else {
+      this.selectedIds = [...this.selectedIds, id];
+    }
+  },
   openPullModal(id, code, name, underwriter, scope, wholesale, retail, binder) {
     this.masterPlanId = id;
     this.planCode = code;
@@ -25,210 +65,437 @@
     this.retailRate = retail;
     this.binderRate = binder;
     this.pullModalOpen = true;
+  },
+  openBulkModal(ids, label) {
+    this.bulkGroupIds = ids;
+    this.bulkGroupLabel = label;
+    this.bulkModalOpen = true;
   }
 }">
-  {% if messages %}
-    <div class="space-y-2">
-      {% for message in messages %}
-        <div class="rounded-xl border px-4 py-3 text-sm {% if 'error' in message.tags %}border-rose-400/40 bg-rose-950/60 text-rose-100{% elif 'warning' in message.tags %}border-amber-400/40 bg-amber-950/60 text-amber-100{% else %}border-emerald-400/40 bg-emerald-950/60 text-emerald-100{% endif %}">
-          {{ message }}
-        </div>
-      {% endfor %}
-    </div>
-  {% endif %}
 
+  <!-- Clean Header with 3 Action Controls -->
   <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
     <div>
       <div class="text-xs uppercase tracking-wider text-indigo-400 font-semibold">Per-Branch &amp; Per-Underwriter Product Registry</div>
       <h1 class="text-2xl font-bold text-white mt-0.5">Central Plan Code Catalog</h1>
       <p class="mt-1 text-sm text-slate-300">
-        Manage isolated master plans per branch and underwriter. Pull standardized plans, cover limits, age rules, waiting/lapse periods, and dependent tiers into any scheme in one click.
+        Browse plans by underwriter and product group, then bulk-pull into any Funeral Parlour / Scheme in one click.
       </p>
     </div>
-    <div class="flex flex-wrap gap-2">
+
+    <div class="flex flex-wrap items-center gap-2">
       {% if is_exec_admin %}
-      <a href="{% url 'schemes:download_master_template' %}?mode=blank" class="inline-flex items-center rounded-lg border border-sky-400/50 bg-sky-950/70 px-3.5 py-2 text-xs font-semibold text-sky-100 hover:bg-sky-900/80">
-        <i class="fa-solid fa-file-excel mr-1.5 text-sky-300"></i> Download 2-Tab Template (Blank)
-      </a>
-      <a href="{% url 'schemes:download_master_template' %}?mode=clientele" class="inline-flex items-center rounded-lg border border-indigo-400/50 bg-indigo-950/70 px-3.5 py-2 text-xs font-semibold text-indigo-100 hover:bg-indigo-900/80">
-        <i class="fa-solid fa-file-excel mr-1.5 text-emerald-400"></i> Download 144-Plan Clientele Template
-      </a>
-      <button type="button" @click="execImportModalOpen = true" class="inline-flex items-center rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700">
-        <i class="fa-solid fa-cloud-arrow-up mr-1.5"></i> Import Executive Master (2-Tab)
-      </button>
+      <div class="relative" @click.away="importMenuOpen = false">
+        <button type="button" @click="importMenuOpen = !importMenuOpen"
+                class="inline-flex items-center rounded-lg border border-indigo-400/50 bg-indigo-950/70 px-3.5 py-2 text-xs font-semibold text-indigo-100 hover:bg-indigo-900/80">
+          <i class="fa-solid fa-cloud-arrow-up mr-1.5 text-indigo-300"></i> Import &amp; Templates
+          <i class="fa-solid fa-chevron-down ml-1.5 text-[10px]"></i>
+        </button>
+        <div x-cloak x-show="importMenuOpen"
+             class="absolute right-0 z-30 mt-2 w-64 rounded-xl border border-slate-700 bg-slate-900 p-1.5 shadow-xl text-xs">
+          <button type="button" @click="importMenuOpen = false; execImportModalOpen = true"
+                  class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left font-semibold text-white hover:bg-indigo-600/30">
+            <i class="fa-solid fa-file-import text-indigo-400 w-4"></i> Import Executive Master (2-Tab)
+          </button>
+          <a href="{% url 'schemes:download_master_template' %}?mode=blank"
+             class="flex items-center gap-2 rounded-lg px-3 py-2 text-slate-200 hover:bg-slate-800">
+            <i class="fa-solid fa-file-excel text-sky-400 w-4"></i> Download 2-Tab Template (Blank)
+          </a>
+          <a href="{% url 'schemes:download_master_template' %}?mode=clientele"
+             class="flex items-center gap-2 rounded-lg px-3 py-2 text-slate-200 hover:bg-slate-800">
+            <i class="fa-solid fa-file-excel text-emerald-400 w-4"></i> Download 144-Plan Clientele Template
+          </a>
+        </div>
+      </div>
       {% endif %}
+
+      <div class="relative" @click.away="ratesMenuOpen = false">
+        <button type="button" @click="ratesMenuOpen = !ratesMenuOpen"
+                class="inline-flex items-center rounded-lg border border-slate-600 bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-100 hover:bg-slate-700">
+          <i class="fa-solid fa-tags mr-1.5 text-emerald-400"></i> Rate Sheets &amp; Pricing
+          <i class="fa-solid fa-chevron-down ml-1.5 text-[10px]"></i>
+        </button>
+        <div x-cloak x-show="ratesMenuOpen"
+             class="absolute right-0 z-30 mt-2 w-64 rounded-xl border border-slate-700 bg-slate-900 p-1.5 shadow-xl text-xs">
+          {% if can_pull %}
+          <a href="{% url 'schemes:download_branch_rate_sheet' %}?underwriter={{ underwriter_filter|urlencode }}&branch={{ branch_filter|urlencode }}&plan_group={{ plan_group_filter|urlencode }}"
+             class="flex items-center gap-2 rounded-lg px-3 py-2 text-slate-200 hover:bg-slate-800">
+            <i class="fa-solid fa-file-arrow-down text-emerald-400 w-4"></i> Download Branch Rate Sheet
+          </a>
+          <button type="button" @click="ratesMenuOpen = false; branchSheetModalOpen = true"
+                  class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-slate-200 hover:bg-slate-800">
+            <i class="fa-solid fa-file-arrow-up text-emerald-400 w-4"></i> Upload Branch Rate Sheet
+          </button>
+          {% endif %}
+          <a href="{% url 'schemes:retail_pricing' %}"
+             class="flex items-center gap-2 rounded-lg px-3 py-2 font-semibold text-emerald-300 hover:bg-slate-800">
+            <i class="fa-solid fa-sliders text-emerald-400 w-4"></i> Parlour Retail Pricing
+          </a>
+        </div>
+      </div>
+
       {% if can_pull %}
-      <a href="{% url 'schemes:download_branch_rate_sheet' %}?underwriter={{ underwriter_filter|urlencode }}&branch={{ branch_filter|urlencode }}&plan_group={{ plan_group_filter|urlencode }}"
-         class="inline-flex items-center rounded-lg border border-emerald-400/50 bg-emerald-950/70 px-3.5 py-2 text-xs font-semibold text-emerald-100 hover:bg-emerald-900/80">
-        <i class="fa-solid fa-file-arrow-down mr-1.5"></i> Download Branch Rate Sheet
-      </a>
-      <button type="button" @click="branchSheetModalOpen = true" class="inline-flex items-center rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700">
-        <i class="fa-solid fa-file-arrow-up mr-1.5"></i> Upload Branch Rate Sheet
-      </button>
       <a href="{% url 'settings:plan_create' %}" class="inline-flex items-center rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700">
         <i class="fa-solid fa-plus mr-1.5"></i> Create Master Plan
       </a>
       {% endif %}
-      <a href="{% url 'schemes:retail_pricing' %}" class="inline-flex items-center rounded-lg border border-slate-600 bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700">
-        <i class="fa-solid fa-tags mr-1.5 text-emerald-400"></i> Parlour Retail Pricing
-      </a>
     </div>
   </div>
 
-  <!-- Filters -->
-  <form method="get" class="flex flex-wrap items-center gap-3 rounded-xl border border-slate-700 bg-slate-900/60 p-4">
-    <input type="text" name="q" value="{{ search }}" placeholder="Search Plan Code (e.g. CNTFAM1864R10K), Name, or Underwriter..." class="!mt-0 flex-1 min-w-[220px] !py-2 !px-3 text-sm">
+  <!-- View Mode Pills & Underwriter Tabs -->
+  <div class="flex flex-col gap-3 rounded-xl border border-slate-700 bg-slate-900/70 p-4">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <!-- View Mode Pills -->
+      <div class="inline-flex rounded-lg border border-slate-700 bg-slate-950/60 p-1 text-xs">
+        <a href="?view=master{% if search %}&q={{ search|urlencode }}{% endif %}{% if underwriter_filter %}&underwriter={{ underwriter_filter|urlencode }}{% endif %}{% if branch_filter %}&branch={{ branch_filter|urlencode }}{% endif %}{% if target_scheme_id %}&target_scheme={{ target_scheme_id }}{% endif %}"
+           class="rounded-md px-3 py-1.5 font-semibold transition {% if view_mode == 'master' %}bg-indigo-600 text-white{% else %}text-slate-300 hover:text-white{% endif %}">
+          Master Templates <span class="ml-1 opacity-75">({{ master_count }})</span>
+        </a>
+        <a href="?view=scheme{% if scheme_filter %}&scheme={{ scheme_filter }}{% endif %}{% if search %}&q={{ search|urlencode }}{% endif %}{% if underwriter_filter %}&underwriter={{ underwriter_filter|urlencode }}{% endif %}{% if target_scheme_id %}&target_scheme={{ target_scheme_id }}{% endif %}"
+           class="rounded-md px-3 py-1.5 font-semibold transition {% if view_mode == 'scheme' %}bg-indigo-600 text-white{% else %}text-slate-300 hover:text-white{% endif %}">
+          By Scheme
+        </a>
+        <a href="?view=all{% if search %}&q={{ search|urlencode }}{% endif %}{% if underwriter_filter %}&underwriter={{ underwriter_filter|urlencode }}{% endif %}{% if branch_filter %}&branch={{ branch_filter|urlencode }}{% endif %}{% if target_scheme_id %}&target_scheme={{ target_scheme_id }}{% endif %}"
+           class="rounded-md px-3 py-1.5 font-semibold transition {% if view_mode == 'all' %}bg-indigo-600 text-white{% else %}text-slate-300 hover:text-white{% endif %}">
+          All Plans <span class="ml-1 opacity-75">({{ all_count }})</span>
+        </a>
+      </div>
 
-    <select name="branch" class="!mt-0 !w-auto !py-2 !px-3 text-sm">
-      <option value="">All Accessible Scopes</option>
-      <option value="global" {% if branch_filter == 'global' %}selected{% endif %}>Global (All Branches)</option>
-      {% for b in accessible_branches %}
-        <option value="{{ b.pk }}" {% if branch_filter == b.pk|stringformat:'s' %}selected{% endif %}>Branch: {{ b.name }}</option>
-      {% endfor %}
-    </select>
-
-    <select name="underwriter" class="!mt-0 !w-auto !py-2 !px-3 text-sm">
-      <option value="">All Underwriters</option>
-      {% for uw in underwriters %}
-        <option value="{{ uw }}" {% if underwriter_filter == uw %}selected{% endif %}>{{ uw }}</option>
-      {% endfor %}
-    </select>
-
-    {% if plan_groups %}
-    <select name="plan_group" class="!mt-0 !w-auto !py-2 !px-3 text-sm">
-      <option value="">All Plan Groups</option>
-      {% for pg in plan_groups %}
-        <option value="{{ pg }}" {% if plan_group_filter == pg %}selected{% endif %}>{{ pg }}</option>
-      {% endfor %}
-    </select>
-    {% endif %}
-
-    <label class="inline-flex items-center gap-2 text-xs text-slate-200">
-      <input type="checkbox" name="master_only" value="1" {% if master_only %}checked{% endif %} class="!w-4 !h-4 rounded">
-      Master / Wholesale Only
-    </label>
-    <button type="submit" class="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700">Filter</button>
-    {% if search or underwriter_filter or branch_filter or plan_group_filter or master_only %}
-      <a href="{% url 'schemes:plan_catalog' %}" class="text-xs text-slate-300 hover:text-white underline">Reset</a>
-    {% endif %}
-  </form>
-
-  <!-- Catalog Table -->
-  <section class="rounded-xl border border-gray-200 bg-white text-gray-900 shadow-sm overflow-x-auto">
-    <table class="min-w-full text-sm">
-      <thead class="bg-gray-50 text-xs uppercase text-gray-600">
-        <tr>
-          <th class="px-4 py-3 text-left">Plan Code &amp; Scope</th>
-          <th class="px-3 py-3 text-left">Plan, Underwriter &amp; Group</th>
-          <th class="px-3 py-3 text-left">Rules (Cover / Age / Wait / Allowances)</th>
-          <th class="px-3 py-3 text-center">Tiers</th>
-          {% if can_see_net_risk %}
-            <th class="px-3 py-3 text-right">Net Risk</th>
-          {% endif %}
-          {% if can_see_binder %}
-            <th class="px-3 py-3 text-right">{% if can_see_net_risk %}Binder Rate{% else %}Branch Rate{% endif %}</th>
-          {% endif %}
-          <th class="px-3 py-3 text-right">Wholesale</th>
-          <th class="px-3 py-3 text-right">Retail</th>
-          {% if can_pull %}
-            <th class="px-4 py-3 text-right">Actions</th>
-          {% endif %}
-        </tr>
-      </thead>
-      <tbody class="divide-y divide-gray-100">
-        {% for plan in catalog_plans %}
-        <tr class="hover:bg-gray-50 align-top">
-          <td class="px-4 py-3">
-            <span class="inline-flex items-center rounded-md bg-indigo-100 px-2.5 py-1 font-mono text-xs font-bold text-indigo-900">
-              {{ plan.template_code }}
-            </span>
-            <div class="mt-1.5 flex flex-wrap gap-1">
-              {% if plan.catalog_scope == 'global' and plan.is_master_template %}
-                <span class="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-semibold text-sky-800">Global</span>
-              {% elif plan.effective_branch %}
-                <span class="rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-semibold text-purple-800">Branch: {{ plan.effective_branch.name }}</span>
-              {% endif %}
-              {% if plan.is_master_template %}
-                <span class="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">Master</span>
-              {% elif plan.is_wholesale %}
-                <span class="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">Wholesale</span>
-              {% endif %}
-              {% if plan.derived_count %}
-                <span class="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-700">{{ plan.derived_count }} linked</span>
-              {% endif %}
-            </div>
-          </td>
-          <td class="px-3 py-3">
-            <div class="font-semibold text-gray-900">{{ plan.name }}</div>
-            <div class="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-gray-500">
-              {% if plan.underwriter %}
-                <span class="rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-700">{{ plan.underwriter }}</span>
-              {% endif %}
-              {% if plan.plan_type_group %}
-                <span class="text-indigo-700 font-medium">{{ plan.plan_type_group }}</span>
-              {% endif %}
-            </div>
-            <div class="text-xs text-gray-400 mt-0.5">{{ plan.scheme.name }}</div>
-            {% if plan.master_plan %}
-              <div class="mt-0.5 text-[11px] text-indigo-700">Linked to master: <strong>{{ plan.master_plan.template_code|default:plan.master_plan.name }}</strong></div>
-            {% endif %}
-          </td>
-          <td class="px-3 py-3 text-xs text-gray-700">
-            <div>Cover: <strong>R{{ plan.main_cover|floatformat:2 }}</strong> ({{ plan.get_policy_type_display }})</div>
-            <div class="text-gray-500">
-              Age {{ plan.main_age_from }}&ndash;{{ plan.main_age_to }} &middot; Wait {{ plan.waiting_period }}m &middot; Lapse {{ plan.lapse_period }}m
-            </div>
-            <div class="text-gray-500">
-              Spouses: {{ plan.spouses_allowed }} &middot; Children: {{ plan.children_allowed }} &middot; Extended: {{ plan.extended_allowed }}
-              {% if plan.spouse_counts_as_extended %}
-                <span class="ml-1 rounded bg-amber-100 px-1 py-0.5 text-[10px] font-semibold text-amber-800">Spouse+Ext Cap: {{ plan.total_extended_and_spouse_allowed }}</span>
-              {% endif %}
-            </div>
-          </td>
-          <td class="px-3 py-3 text-center text-xs font-semibold text-gray-700">
-            {% if plan.member_tier_count %}{{ plan.member_tier_count }}{% else %}{{ plan.plan_tier_count }}{% endif %}
-          </td>
-          {% if can_see_net_risk %}
-            <td class="px-3 py-3 text-right text-slate-700">R{{ plan.effective_net_risk_rate|floatformat:2 }}</td>
-          {% endif %}
-          {% if can_see_binder %}
-            <td class="px-3 py-3 text-right text-indigo-700 font-medium">R{{ plan.effective_binder_rate|floatformat:2 }}</td>
-          {% endif %}
-          <td class="px-3 py-3 text-right text-amber-800 font-medium">R{{ plan.effective_wholesale_rate|floatformat:2 }}</td>
-          <td class="px-3 py-3 text-right font-bold text-emerald-800">R{{ plan.effective_retail_rate|floatformat:2 }}</td>
-          {% if can_pull %}
-          <td class="px-4 py-3 text-right whitespace-nowrap">
-            <div class="flex flex-col items-end gap-1.5">
-              <button type="button"
-                @click="openPullModal('{{ plan.pk }}', '{{ plan.template_code|escapejs }}', '{{ plan.name|escapejs }}', '{{ plan.underwriter|default:'-'|escapejs }}', '{% if plan.catalog_scope == 'global' %}Global{% elif plan.effective_branch %}{{ plan.effective_branch.name|escapejs }}{% else %}Branch{% endif %}', '{{ plan.effective_wholesale_rate|floatformat:2 }}', '{{ plan.effective_retail_rate|floatformat:2 }}', '{{ plan.effective_binder_rate|floatformat:2 }}')"
-                class="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700">
-                <i class="fa-solid fa-download mr-1"></i> Pull into Scheme
-              </button>
-              {% if plan.master_plan %}
-              <form method="post" action="{% url 'schemes:sync_plan_from_master' plan.pk %}">
-                {% csrf_token %}
-                <input type="hidden" name="sync_tiers" value="on">
-                <button type="submit" class="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100">
-                  <i class="fa-solid fa-arrows-rotate mr-1"></i> Sync Rules
-                </button>
-              </form>
-              {% endif %}
-            </div>
-          </td>
-          {% endif %}
-        </tr>
-        {% empty %}
-        <tr>
-          <td colspan="9" class="px-4 py-8 text-center text-gray-500">
-            No coded plans found for this filter. Open <a href="{% url 'settings:plan_create' %}" class="text-blue-600 underline">Plan Creator</a> and assign a <strong>Plan Code</strong> and <strong>Underwriter</strong> to publish plans into the Central Catalog.
-          </td>
-        </tr>
+      <!-- Underwriter Tabs -->
+      <div class="flex flex-wrap items-center gap-1.5 text-xs">
+        <a href="?view={{ view_mode }}{% if scheme_filter %}&scheme={{ scheme_filter }}{% endif %}{% if branch_filter %}&branch={{ branch_filter|urlencode }}{% endif %}{% if search %}&q={{ search|urlencode }}{% endif %}{% if target_scheme_id %}&target_scheme={{ target_scheme_id }}{% endif %}"
+           class="rounded-full px-3 py-1 font-semibold transition {% if not underwriter_filter %}bg-emerald-600 text-white{% else %}bg-slate-800 text-slate-300 hover:bg-slate-700{% endif %}">
+          All Underwriters ({{ all_uw_total }})
+        </a>
+        {% for uw in underwriter_tabs %}
+        <a href="?view={{ view_mode }}&underwriter={{ uw.name|urlencode }}{% if scheme_filter %}&scheme={{ scheme_filter }}{% endif %}{% if branch_filter %}&branch={{ branch_filter|urlencode }}{% endif %}{% if search %}&q={{ search|urlencode }}{% endif %}{% if target_scheme_id %}&target_scheme={{ target_scheme_id }}{% endif %}"
+           class="rounded-full px-3 py-1 font-semibold transition {% if underwriter_filter|upper == uw.name|upper %}bg-emerald-600 text-white{% else %}bg-slate-800 text-slate-300 hover:bg-slate-700{% endif %}">
+          {{ uw.name }} ({{ uw.count }})
+        </a>
         {% endfor %}
-      </tbody>
-    </table>
-  </section>
+      </div>
+    </div>
+
+    <!-- Search, Target Scheme & Display Controls -->
+    <form method="get" class="flex flex-wrap items-center gap-2.5 pt-2 border-t border-slate-800">
+      <input type="hidden" name="view" value="{{ view_mode }}">
+      {% if underwriter_filter %}<input type="hidden" name="underwriter" value="{{ underwriter_filter }}">{% endif %}
+
+      <input type="text" name="q" value="{{ search }}" placeholder="Search code, name, or cover (e.g. R30 000)..." class="!mt-0 flex-1 min-w-[200px] !py-1.5 !px-3 text-xs">
+
+      {% if view_mode == 'scheme' %}
+      <select name="scheme" class="!mt-0 !w-auto !py-1.5 !px-3 text-xs">
+        <option value="">All Accessible Schemes</option>
+        {% for s in accessible_schemes %}
+          <option value="{{ s.pk }}" {% if scheme_filter == s.pk|stringformat:'s' %}selected{% endif %}>{{ s.name }} ({{ s.branch.name }})</option>
+        {% endfor %}
+      </select>
+      {% else %}
+      <select name="branch" class="!mt-0 !w-auto !py-1.5 !px-3 text-xs">
+        <option value="">All Accessible Scopes</option>
+        <option value="global" {% if branch_filter == 'global' %}selected{% endif %}>Global (All Branches)</option>
+        {% for b in accessible_branches %}
+          <option value="{{ b.pk }}" {% if branch_filter == b.pk|stringformat:'s' %}selected{% endif %}>Branch: {{ b.name }}</option>
+        {% endfor %}
+      </select>
+      {% endif %}
+
+      {% if plan_groups %}
+      <select name="plan_group" class="!mt-0 !w-auto !py-1.5 !px-3 text-xs">
+        <option value="">All Plan Groups</option>
+        {% for pg in plan_groups %}
+          <option value="{{ pg }}" {% if plan_group_filter == pg %}selected{% endif %}>{{ pg }}</option>
+        {% endfor %}
+      </select>
+      {% endif %}
+
+      {% if can_pull %}
+      <select name="target_scheme" onchange="this.form.submit()" class="!mt-0 !w-auto !py-1.5 !px-3 text-xs border-indigo-500/60 bg-indigo-950/50 text-indigo-100">
+        <option value="">Target Scheme (for Bulk Pull)...</option>
+        {% for s in accessible_schemes %}
+          <option value="{{ s.pk }}" {% if target_scheme_id == s.pk|stringformat:'s' %}selected{% endif %}>Target: {{ s.name }}</option>
+        {% endfor %}
+      </select>
+      {% endif %}
+
+      <button type="submit" class="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700">Apply</button>
+      {% if search or underwriter_filter or branch_filter or plan_group_filter or scheme_filter or target_scheme_id %}
+        <a href="{% url 'schemes:plan_catalog' %}" class="text-xs text-slate-300 hover:text-white underline">Reset</a>
+      {% endif %}
+
+      <div class="ml-auto flex flex-wrap items-center gap-3 text-xs text-slate-300">
+        {% if can_see_binder %}
+        <label class="inline-flex items-center gap-1.5 cursor-pointer mb-0">
+          <input type="checkbox" x-model="showCosts" class="!w-3.5 !h-3.5 rounded">
+          <span>Show Cost Breakdown</span>
+        </label>
+        {% endif %}
+        <button type="button" @click="expandAll()" class="rounded border border-slate-700 bg-slate-800 px-2.5 py-1 hover:bg-slate-700">Expand All</button>
+        <button type="button" @click="collapseAll()" class="rounded border border-slate-700 bg-slate-800 px-2.5 py-1 hover:bg-slate-700">Collapse All</button>
+      </div>
+    </form>
+
+    {% if can_see_binder %}
+    <!-- Concise Rate Tier Legend (only shown when Cost Breakdown is toggled on) -->
+    <div x-cloak x-show="showCosts" class="rounded-lg border border-slate-700 bg-slate-950/70 px-3.5 py-2 text-[11px] text-slate-300 flex flex-wrap gap-x-4 gap-y-1">
+      {% if can_see_net_risk %}
+      <span><strong class="text-slate-100">1. Underwriting (Net Risk):</strong> Insurer base cost (e.g. Clientele / RMA)</span>
+      {% endif %}
+      <span><strong class="text-indigo-300">{% if can_see_net_risk %}2. Binder / Branch Rate:{% else %}1. Branch Rate:{% endif %}</strong> Base cost to Branch</span>
+      <span><strong class="text-amber-300">Wholesale Rate:</strong> Branch price charged to Funeral Parlours (Binder + branch fees)</span>
+      <span><strong class="text-emerald-300">Retail Rate (Monthly Premium):</strong> Price sold to end-client</span>
+    </div>
+    {% endif %}
+  </div>
+
+  <!-- Summary Status Line -->
+  <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+    <span>
+      Showing <strong class="text-white">{{ total_matching_count }}</strong> plan(s) across
+      <strong class="text-white">{{ grouped_catalog|length }}</strong> product group(s)
+      {% if selected_target_scheme %}
+        &middot; Checking availability against <strong class="text-indigo-300">{{ selected_target_scheme.name }}</strong>
+      {% endif %}
+    </span>
+    {% if can_pull %}
+    <span class="text-slate-400">Tip: Tick checkboxes or click <strong class="text-indigo-300">Pull Group</strong> to copy plans into a scheme in bulk.</span>
+    {% endif %}
+  </div>
+
+  <!-- Collapsible Plan Group Accordions -->
+  <div class="space-y-3">
+    {% for grp in grouped_catalog %}
+    <section class="rounded-xl border border-gray-200 bg-white text-gray-900 shadow-sm overflow-hidden">
+      <!-- Accordion Group Header -->
+      <div class="flex flex-wrap items-center justify-between gap-3 bg-gray-50 px-4 py-3 border-b border-gray-200">
+        <div class="flex items-center gap-3">
+          {% if can_pull %}
+          <input type="checkbox"
+                 :checked="isGroupSelected({{ grp.plan_ids|safe }})"
+                 @change="toggleGroupSelection({{ grp.plan_ids|safe }})"
+                 title="Select all plans in {{ grp.plan_group }}"
+                 class="!w-4 !h-4 rounded text-indigo-600">
+          {% endif %}
+          <button type="button" @click="toggleGroup('g{{ forloop.counter0 }}')" class="flex items-center gap-2.5 text-left">
+            <i class="fa-solid fa-chevron-right text-xs text-gray-500 transition-transform"
+               :class="openGroups['g{{ forloop.counter0 }}'] ? 'rotate-90 text-indigo-600' : ''"></i>
+            <span class="rounded bg-slate-200 px-2 py-0.5 text-[11px] font-bold text-slate-800">{{ grp.underwriter }}</span>
+            <span class="text-sm font-bold text-gray-900">{{ grp.plan_group }}</span>
+            <span class="rounded-full bg-indigo-100 px-2.5 py-0.5 text-xs font-semibold text-indigo-800">{{ grp.count }} plan{{ grp.count|pluralize }}</span>
+            {% if selected_target_scheme and grp.already_count > 0 %}
+              <span class="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800">
+                {{ grp.already_count }}/{{ grp.count }} in {{ selected_target_scheme.name }}
+              </span>
+            {% endif %}
+          </button>
+        </div>
+
+        {% if can_pull %}
+        <div class="flex items-center gap-2">
+          {% if selected_target_scheme %}
+            {% if grp.missing_plan_ids %}
+            <form method="post" action="{% url 'schemes:bulk_pull_plans_to_scheme' %}" class="inline">
+              {% csrf_token %}
+              <input type="hidden" name="target_scheme" value="{{ selected_target_scheme.pk }}">
+              <input type="hidden" name="skip_existing" value="on">
+              {% for pid in grp.missing_plan_ids %}
+                <input type="hidden" name="plan_ids" value="{{ pid }}">
+              {% endfor %}
+              <button type="submit" class="inline-flex items-center rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700">
+                <i class="fa-solid fa-download mr-1.5"></i> Pull {{ grp.missing_plan_ids|length }} Missing into {{ selected_target_scheme.name }}
+              </button>
+            </form>
+            {% else %}
+            <span class="inline-flex items-center rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-xs font-semibold text-emerald-700">
+              <i class="fa-solid fa-check mr-1"></i> All in {{ selected_target_scheme.name }}
+            </span>
+            {% endif %}
+          {% else %}
+            <button type="button"
+                    @click="openBulkModal({{ grp.plan_ids|safe }}, '{{ grp.underwriter|escapejs }} · {{ grp.plan_group|escapejs }}')"
+                    class="inline-flex items-center rounded-lg border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-800 hover:bg-indigo-100">
+              <i class="fa-solid fa-layer-group mr-1.5"></i> Pull Group ({{ grp.count }})
+            </button>
+          {% endif %}
+        </div>
+        {% endif %}
+      </div>
+
+      <!-- Group Plans Table -->
+      <div x-show="openGroups['g{{ forloop.counter0 }}']" class="overflow-x-auto">
+        <table class="min-w-full text-sm">
+          <thead class="bg-gray-50/70 text-[11px] uppercase text-gray-500 border-b border-gray-100">
+            <tr>
+              {% if can_pull %}<th class="w-10 px-3 py-2.5 text-center"></th>{% endif %}
+              <th class="px-3 py-2.5 text-left">Plan &amp; Code</th>
+              <th class="px-3 py-2.5 text-left">Cover, Age &amp; Allowances</th>
+              <th x-cloak x-show="showCosts" class="px-3 py-2.5 text-center">Tiers</th>
+              {% if can_see_net_risk %}
+              <th x-cloak x-show="showCosts" class="px-3 py-2.5 text-right">Net Risk</th>
+              {% endif %}
+              {% if can_see_binder %}
+              <th x-cloak x-show="showCosts" class="px-3 py-2.5 text-right">{% if can_see_net_risk %}Binder Rate{% else %}Branch Rate{% endif %}</th>
+              {% endif %}
+              <th class="px-3 py-2.5 text-right">Wholesale</th>
+              <th class="px-3 py-2.5 text-right">Retail / Premium</th>
+              {% if can_pull %}<th class="px-4 py-2.5 text-right">Actions</th>{% endif %}
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-gray-100">
+            {% for plan in grp.plans %}
+            <tr class="hover:bg-gray-50 align-middle">
+              {% if can_pull %}
+              <td class="px-3 py-2.5 text-center">
+                <input type="checkbox"
+                       :checked="selectedIds.includes({{ plan.pk }})"
+                       @change="togglePlanSelection({{ plan.pk }})"
+                       class="!w-4 !h-4 rounded text-indigo-600">
+              </td>
+              {% endif %}
+              <td class="px-3 py-2.5">
+                <div class="font-semibold text-gray-900 text-xs sm:text-sm">{{ plan.name }}</div>
+                <div class="mt-1 flex flex-wrap items-center gap-1.5">
+                  <span class="rounded bg-indigo-100 px-2 py-0.5 font-mono text-[11px] font-bold text-indigo-900">{{ plan.template_code }}</span>
+                  {% if plan.catalog_scope == 'global' and plan.is_master_template %}
+                    <span class="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-semibold text-sky-800">Global</span>
+                  {% elif plan.effective_branch %}
+                    <span class="rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-semibold text-purple-800">{{ plan.effective_branch.name }}</span>
+                  {% endif %}
+                  {% if plan.is_master_template %}
+                    <span class="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">Master</span>
+                  {% else %}
+                    <span class="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] text-slate-600">{{ plan.scheme.name }}</span>
+                  {% endif %}
+                  {% if plan.already_in_target %}
+                    <span class="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-semibold text-white">In {{ selected_target_scheme.name }}</span>
+                  {% endif %}
+                </div>
+              </td>
+              <td class="px-3 py-2.5 text-xs text-gray-700">
+                <div>
+                  Cover: <strong class="text-gray-900">R{{ plan.main_cover|floatformat:2 }}</strong>
+                  <span class="text-gray-400">({{ plan.get_policy_type_display }})</span>
+                </div>
+                <div class="text-gray-500">
+                  Age {{ plan.main_age_from }}&ndash;{{ plan.main_age_to }} &middot;
+                  Wait {{ plan.waiting_period }}m &middot;
+                  Sp: {{ plan.spouses_allowed }} / Ch: {{ plan.children_allowed }} / Ext: {{ plan.extended_allowed }}
+                  {% if plan.spouse_counts_as_extended %}
+                    <span class="ml-1 rounded bg-amber-100 px-1 py-0.5 text-[10px] font-semibold text-amber-800">Pool: {{ plan.total_extended_and_spouse_allowed }}</span>
+                  {% endif %}
+                </div>
+              </td>
+              <td x-cloak x-show="showCosts" class="px-3 py-2.5 text-center text-xs font-semibold text-gray-700">
+                {% if plan.member_tier_count %}{{ plan.member_tier_count }}{% else %}{{ plan.plan_tier_count }}{% endif %}
+              </td>
+              {% if can_see_net_risk %}
+              <td x-cloak x-show="showCosts" class="px-3 py-2.5 text-right text-xs text-slate-700">R{{ plan.effective_net_risk_rate|floatformat:2 }}</td>
+              {% endif %}
+              {% if can_see_binder %}
+              <td x-cloak x-show="showCosts" class="px-3 py-2.5 text-right text-xs font-medium text-indigo-700">R{{ plan.effective_binder_rate|floatformat:2 }}</td>
+              {% endif %}
+              <td class="px-3 py-2.5 text-right text-xs font-semibold text-amber-800">R{{ plan.effective_wholesale_rate|floatformat:2 }}</td>
+              <td class="px-3 py-2.5 text-right text-sm font-bold text-emerald-800">R{{ plan.effective_retail_rate|floatformat:2 }}</td>
+              {% if can_pull %}
+              <td class="px-4 py-2.5 text-right whitespace-nowrap">
+                <div class="inline-flex items-center gap-1.5">
+                  <button type="button"
+                    @click="openPullModal('{{ plan.pk }}', '{{ plan.template_code|escapejs }}', '{{ plan.name|escapejs }}', '{{ plan.underwriter|default:'-'|escapejs }}', '{% if plan.catalog_scope == 'global' %}Global{% elif plan.effective_branch %}{{ plan.effective_branch.name|escapejs }}{% else %}Branch{% endif %}', '{{ plan.effective_wholesale_rate|floatformat:2 }}', '{{ plan.effective_retail_rate|floatformat:2 }}', '{{ plan.effective_binder_rate|floatformat:2 }}')"
+                    class="rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700">
+                    <i class="fa-solid fa-download mr-1"></i> Pull
+                  </button>
+                  {% if plan.master_plan %}
+                  <form method="post" action="{% url 'schemes:sync_plan_from_master' plan.pk %}" class="inline">
+                    {% csrf_token %}
+                    <input type="hidden" name="sync_tiers" value="on">
+                    <button type="submit" title="Sync rules from Master" class="rounded-lg border border-slate-300 bg-slate-50 px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100">
+                      <i class="fa-solid fa-arrows-rotate"></i>
+                    </button>
+                  </form>
+                  {% endif %}
+                </div>
+              </td>
+              {% endif %}
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+    {% empty %}
+    <div class="rounded-xl border border-gray-200 bg-white px-6 py-10 text-center text-sm text-gray-500">
+      No coded plans matched your current filters. Try switching to <a href="?view=all" class="text-blue-600 underline font-semibold">All Plans</a> or create a new Master Plan.
+    </div>
+    {% endfor %}
+  </div>
 
   {% if can_pull %}
+  <!-- Sticky Bulk Pull Bar -->
+  <div x-cloak x-show="selectedIds.length > 0"
+       class="fixed bottom-4 left-1/2 z-40 w-[95%] max-w-4xl -translate-x-1/2 rounded-2xl border border-indigo-400/50 bg-slate-900/95 px-5 py-3.5 text-white shadow-2xl backdrop-blur-md">
+    <form method="post" action="{% url 'schemes:bulk_pull_plans_to_scheme' %}" class="flex flex-wrap items-center justify-between gap-3">
+      {% csrf_token %}
+      <input type="hidden" name="plan_ids_csv" :value="selectedIds.join(',')">
+      <input type="hidden" name="skip_existing" value="on">
+      <div class="flex items-center gap-2.5 text-sm">
+        <span class="rounded-full bg-indigo-600 px-2.5 py-0.5 text-xs font-bold" x-text="selectedIds.length"></span>
+        <span class="font-semibold">plan(s) selected</span>
+      </div>
+      <div class="flex flex-wrap items-center gap-2.5">
+        <select name="target_scheme" x-model="bulkTargetScheme" required class="!mt-0 !w-auto !py-1.5 !px-3 text-xs bg-slate-800 text-white border-slate-600 rounded-lg">
+          <option value="">— Choose Target Scheme —</option>
+          {% for s in accessible_schemes %}
+            <option value="{{ s.pk }}">{{ s.name }} ({{ s.branch.name }})</option>
+          {% endfor %}
+        </select>
+        <button type="submit" class="inline-flex items-center rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500">
+          <i class="fa-solid fa-download mr-1.5"></i> Pull Selected Plans
+        </button>
+        <button type="button" @click="selectedIds = []" class="rounded-lg border border-slate-600 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800">
+          Clear
+        </button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Bulk Pull Group Modal (when no Target Scheme preselected) -->
+  <div x-cloak x-show="bulkModalOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm" @keydown.escape.window="bulkModalOpen = false">
+    <div class="w-full max-w-md rounded-2xl border border-gray-200 bg-white p-6 text-gray-900 shadow-2xl" @click.away="bulkModalOpen = false">
+      <div class="flex items-start justify-between border-b border-gray-100 pb-3">
+        <div>
+          <h3 class="!mb-0 text-base font-bold">Pull Group into Scheme</h3>
+          <p class="mt-0.5 text-xs text-gray-500"><span x-text="bulkGroupLabel"></span> (<span x-text="bulkGroupIds.length"></span> plans)</p>
+        </div>
+        <button type="button" @click="bulkModalOpen = false" class="text-gray-400 hover:text-gray-600">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <form method="post" action="{% url 'schemes:bulk_pull_plans_to_scheme' %}" class="mt-4 space-y-4">
+        {% csrf_token %}
+        <input type="hidden" name="plan_ids_csv" :value="bulkGroupIds.join(',')">
+        <div>
+          <label class="block text-xs font-semibold text-gray-700 mb-1">Target Scheme / Funeral Parlour*</label>
+          <select name="target_scheme" required class="!mt-0 !py-2 !px-3 !text-sm !rounded-lg">
+            <option value="">— Select Scheme —</option>
+            {% for s in accessible_schemes %}
+              <option value="{{ s.pk }}">{{ s.name }} ({{ s.branch.name }})</option>
+            {% endfor %}
+          </select>
+        </div>
+        <label class="inline-flex items-center gap-2 text-xs text-gray-700">
+          <input type="checkbox" name="skip_existing" checked class="!w-4 !h-4 rounded">
+          Skip plans that already exist in the selected scheme
+        </label>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" @click="bulkModalOpen = false" class="rounded-lg border border-gray-300 px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50">Cancel</button>
+          <button type="submit" class="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700">
+            Pull Group Plans
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Pull Central Plan into Scheme Modal -->
   <div x-cloak x-show="pullModalOpen" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm" @keydown.escape.window="pullModalOpen = false">
     <div class="w-full max-w-lg rounded-2xl border border-gray-200 bg-white p-6 text-gray-900 shadow-2xl" @click.away="pullModalOpen = false">
@@ -253,7 +520,7 @@
 
         <div>
           <label class="block text-xs font-semibold text-gray-700 mb-1">Target Scheme / Funeral Parlour*</label>
-          <select name="target_scheme" required class="!mt-0 !py-2 !px-3 !text-sm !rounded-lg">
+          <select name="target_scheme" x-model="bulkTargetScheme" required class="!mt-0 !py-2 !px-3 !text-sm !rounded-lg">
             <option value="">— Select Scheme —</option>
             {% for s in accessible_schemes %}
               <option value="{{ s.pk }}">{{ s.name }} ({{ s.branch.name }})</option>
