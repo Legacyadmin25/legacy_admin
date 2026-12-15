@@ -2252,3 +2252,49 @@ class Stage2PolicyServicingAndEnrollmentTests(TestCase):
         self.assertEqual(self.member.spouse_last_name, 'Raphunga')
         self.assertEqual(self.member.spouse_date_of_birth, date(1970, 2, 13))
         self.assertFalse(Dependent.objects.filter(pk=dep.pk).exists())
+
+    def test_person_names_auto_formatted_to_title_case(self):
+        from members.models import format_person_name
+
+        self.assertEqual(format_person_name('TSHILIDZI'), 'Tshilidzi')
+        self.assertEqual(format_person_name('MANDISWA   MAVIS'), 'Mandiswa Mavis')
+        self.assertEqual(format_person_name('sipho'), 'Sipho')
+        self.assertEqual(format_person_name('MARY-ANN'), 'Mary-Ann')
+        self.assertEqual(format_person_name("O'CONNOR"), "O'Connor")
+
+        m = Member.objects.create(
+            first_name='MANDISWA   MAVIS',
+            last_name='TSHILILO',
+            gender='Female',
+            date_of_birth=date(1985, 5, 10),
+            phone_number='0820001111',
+            spouse_first_name='gidion',
+            spouse_last_name='RAPHUNGA-SMITH',
+            spouse_gender='Male',
+            spouse_date_of_birth=date(1970, 2, 13),
+        )
+        self.assertEqual(m.first_name, 'Mandiswa Mavis')
+        self.assertEqual(m.last_name, 'Tshililo')
+        self.assertEqual(m.spouse_first_name, 'Gidion')
+        self.assertEqual(m.spouse_last_name, 'Raphunga-Smith')
+
+        dep = Dependent.objects.create(
+            policy=self.policy,
+            relationship='Child',
+            first_name='angel',
+            last_name="O'CONNOR",
+            gender='Female',
+            date_of_birth=date(2015, 1, 1),
+        )
+        self.assertEqual(dep.first_name, 'Angel')
+        self.assertEqual(dep.last_name, "O'Connor")
+
+        ben = Beneficiary.objects.create(
+            policy=self.policy,
+            relationship_to_main_member='Spouse',
+            first_name='THANDI   JOYCE',
+            last_name='DLAMINI',
+            share=100,
+        )
+        self.assertEqual(ben.first_name, 'Thandi Joyce')
+        self.assertEqual(ben.last_name, 'Dlamini')

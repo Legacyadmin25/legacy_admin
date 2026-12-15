@@ -40,7 +40,7 @@ from config.permissions import (
     get_user_branches,
 )
 from import_data.models import BranchAIImportBatch, BranchAIImportRow, ImportLog
-from members.models import Dependent, Member, Policy
+from members.models import Dependent, Member, Policy, format_person_name
 from members.services_policy_pricing import (
     calculate_age,
     plan_includes_extended_members,
@@ -704,6 +704,8 @@ def _stage_normalized_row(
     if first_name and not last_name and ' ' in first_name:
         parts = first_name.split()
         first_name, last_name = ' '.join(parts[:-1]), parts[-1]
+    first_name = format_person_name(first_name)
+    last_name = format_person_name(last_name)
 
     gender = _clean_cell(mapped_vals.get('gender'))
     if not gender and id_number and len(id_number) == 13 and id_number.isdigit():
@@ -1410,9 +1412,9 @@ def branch_ai_import_row_update(request, row_id):
         if raw_rel:
             row.relationship_type = raw_rel[:50]
     if 'first_name' in request.POST:
-        row.first_name = _clean_cell(request.POST.get('first_name'))[:255]
+        row.first_name = format_person_name(_clean_cell(request.POST.get('first_name')))[:255]
     if 'last_name' in request.POST:
-        row.last_name = _clean_cell(request.POST.get('last_name'))[:255]
+        row.last_name = format_person_name(_clean_cell(request.POST.get('last_name')))[:255]
     if 'id_number' in request.POST:
         row.id_number = _clean_sa_id(request.POST.get('id_number'))[:30]
 

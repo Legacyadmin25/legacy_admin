@@ -1,3 +1,4 @@
+import re
 from decimal import Decimal
 from django.conf import settings
 from django.db import models
@@ -7,6 +8,21 @@ from django.urls import reverse
 from django.utils.translation import gettext_lazy as _
 from django.db.models import Max
 from encrypted_model_fields.fields import EncryptedCharField
+
+
+def format_person_name(value):
+    """Normalize person name(s) / surname to Title Case (capital first letter per word/segment, rest lowercase)."""
+    text = re.sub(r'\s+', ' ', str(value or '').strip())
+    if not text:
+        return ''
+    return ' '.join(
+        re.sub(
+            r"([A-Za-zÀ-ÖØ-öø-ÿ])([A-Za-zÀ-ÖØ-öø-ÿ]*)",
+            lambda m: m.group(1).upper() + m.group(2).lower(),
+            part,
+        )
+        for part in text.split(' ')
+    )
 
 
 class Member(models.Model):
@@ -68,6 +84,13 @@ class Member(models.Model):
         """Validate South African ID number using Luhn algorithm"""
         from members.utils import luhn_check
         return luhn_check(id_number)
+
+    def save(self, *args, **kwargs):
+        self.first_name = format_person_name(self.first_name)
+        self.last_name = format_person_name(self.last_name)
+        self.spouse_first_name = format_person_name(self.spouse_first_name)
+        self.spouse_last_name = format_person_name(self.spouse_last_name)
+        super().save(*args, **kwargs)
 
     @property
     def full_name(self):
@@ -488,6 +511,13 @@ class Dependent(models.Model):
     cover_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     premium_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
 
+    def save(self, *args, **kwargs):
+        self.first_name = format_person_name(self.first_name)
+        self.last_name = format_person_name(self.last_name)
+        self.spouse_first_name = format_person_name(self.spouse_first_name)
+        self.spouse_last_name = format_person_name(self.spouse_last_name)
+        super().save(*args, **kwargs)
+
     @property
     def full_name(self):
         return f"{self.first_name} {self.last_name}".strip()
@@ -504,6 +534,11 @@ class Dependent(models.Model):
     @property
     def is_included_free(self):
         return Decimal(self.premium_amount or 0) == Decimal('0')
+
+    def save(self, *args, **kwargs):
+        self.first_name = format_person_name(self.first_name)
+        self.last_name = format_person_name(self.last_name)
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.first_name} {self.last_name} ({self.relationship})"
@@ -528,6 +563,8 @@ class Beneficiary(models.Model):
         return f"{self.first_name} {self.last_name} ({self.share}% share)"
         
     def save(self, *args, **kwargs):
+        self.first_name = format_person_name(self.first_name)
+        self.last_name = format_person_name(self.last_name)
         # If we have an ID number but no date of birth or gender, try to extract them
         if self.id_number and (not self.date_of_birth or not self.gender):
             try:
