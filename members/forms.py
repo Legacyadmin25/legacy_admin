@@ -265,8 +265,8 @@ class DependentForm(forms.ModelForm):
             and (self.instance.id_number or '').strip() != idn
         )
 
-        # For Spouse, Main Member, and Beneficiary - ID is required with Luhn validation
-        if rel in ['Spouse', 'Main Member', 'Beneficiary']:
+        # For Main Member and Beneficiary - ID is required with Luhn validation
+        if rel in ['Main Member', 'Beneficiary']:
             if not idn:
                 self.add_error('id_number', _('ID number is required.'))
                 return data  # Skip further validation if no ID provided

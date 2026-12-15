@@ -14,16 +14,29 @@
     </div>
 
     <!-- Spouse Section (Inline Add / Edit / Remove + Insurer Amendment Log) -->
-    <div x-data="{ editSpouse: {% if spouse_form.errors %}true{% else %}false{% endif %} }" class="rounded-lg border border-indigo-200 bg-white overflow-hidden">
+    <div id="spouse-card" x-data="{ editSpouse: {% if spouse_form.errors %}true{% else %}false{% endif %} }" @open-spouse-editor.window="editSpouse = true" class="rounded-lg border border-indigo-200 bg-white overflow-hidden">
       <div class="px-5 py-3.5 border-b border-indigo-200 bg-indigo-50/40 flex flex-wrap items-center justify-between gap-3">
         <div>
           <div class="text-xs font-semibold uppercase tracking-wide text-indigo-700">
             Spouse on Policy (Plan allows: {{ plan_allowances.spouses_allowed|default:0 }})
           </div>
           {% if member.spouse_first_name %}
-            <div class="mt-0.5 text-sm font-semibold text-gray-900">{{ member.spouse_first_name }} {{ member.spouse_last_name }}</div>
+            <div class="mt-0.5 flex flex-wrap items-center gap-2 text-sm font-semibold text-gray-900">
+              <span>{{ member.spouse_first_name }} {{ member.spouse_last_name }}</span>
+              {% if spouse_cover %}
+                <span class="rounded-full bg-indigo-100 px-2 py-0.5 text-[11px] font-mono font-semibold text-indigo-800">Cover: R{{ spouse_cover|floatformat:2 }}</span>
+              {% endif %}
+              {% if spouse_extra_premium and spouse_extra_premium > 0 %}
+                <span class="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">+R{{ spouse_extra_premium|floatformat:2 }}/mo</span>
+              {% else %}
+                <span class="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">Included</span>
+              {% endif %}
+              {% if not member.spouse_id_number and not member.spouse_passport_number %}
+                <span class="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">No ID / Passport (Override)</span>
+              {% endif %}
+            </div>
             <div class="text-xs text-gray-600">
-              ID / Passport: <span class="font-mono">{{ member.spouse_id_number|default:member.spouse_passport_number|default:"—" }}</span>
+              ID / Passport: <span class="font-mono">{{ member.spouse_id_number|default:member.spouse_passport_number|default:"No ID (Override)" }}</span>
               {% if member.spouse_date_of_birth %}&middot; DOB: {{ member.spouse_date_of_birth|date:"d M Y" }}{% endif %}
               {% if member.spouse_phone_number %}&middot; {{ member.spouse_phone_number }}{% endif %}
             </div>
@@ -151,9 +164,9 @@
     <!-- Dependents Table -->
     <div class="rounded-lg border border-gray-200 bg-white overflow-x-auto">
       <div class="px-5 py-3 border-b border-gray-200 bg-gray-50 flex items-center justify-between">
-        <h3 class="text-sm font-bold text-gray-800">Current Dependents ({{ dependents|length }})</h3>
+        <h3 class="text-sm font-bold text-gray-800">Current Dependents ({{ covered_dependents_count }})</h3>
       </div>
-      {% if dependents %}
+      {% if spouse_present or dependents %}
       <table class="min-w-full divide-y divide-gray-200 text-sm">
         <thead class="bg-gray-50 text-xs uppercase text-gray-600">
           <tr>
@@ -167,6 +180,40 @@
           </tr>
         </thead>
         <tbody class="divide-y divide-gray-100">
+          {% if spouse_present %}
+          <tr class="bg-indigo-50/30 hover:bg-indigo-50/50">
+            <td class="px-4 py-3 font-medium text-gray-900">{{ member.spouse_first_name }} {{ member.spouse_last_name }}</td>
+            <td class="px-4 py-3">
+              <span class="inline-flex items-center rounded-full bg-indigo-100 px-2 py-0.5 text-xs font-semibold text-indigo-800">Spouse</span>
+            </td>
+            <td class="px-4 py-3 font-mono text-xs text-gray-700">{{ member.spouse_id_number|default:member.spouse_passport_number|default:"No ID (Override)" }}</td>
+            <td class="px-4 py-3 text-gray-700">{{ member.spouse_date_of_birth|date:"d M Y"|default:"—" }}</td>
+            <td class="px-4 py-3 text-right font-mono text-gray-900">
+              {% if spouse_cover %}R{{ spouse_cover|floatformat:2 }}{% else %}—{% endif %}
+            </td>
+            <td class="px-4 py-3 text-right">
+              {% if spouse_extra_premium and spouse_extra_premium > 0 %}
+                <span class="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">
+                  +R{{ spouse_extra_premium|floatformat:2 }}/mo
+                </span>
+              {% else %}
+                <span class="inline-flex items-center rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">
+                  Included
+                </span>
+              {% endif %}
+            </td>
+            {% if can_edit_policy %}
+            <td class="px-4 py-3 text-right whitespace-nowrap text-xs font-medium space-x-3">
+              <button type="button" onclick="window.dispatchEvent(new CustomEvent('open-spouse-editor')); document.getElementById('spouse-card')?.scrollIntoView({behavior:'smooth', block:'start'});" class="text-blue-600 hover:text-blue-800">Edit</button>
+              <form method="post" action="{% url 'members:policy_detail' policy.id %}?tab=dependents" class="inline w-auto" onsubmit="return confirm('Remove spouse from this policy? This will be logged for the insurer.');">
+                {% csrf_token %}
+                <input type="hidden" name="tab" value="dependents">
+                <button type="submit" name="remove_spouse" class="text-rose-600 hover:text-rose-800">Delete</button>
+              </form>
+            </td>
+            {% endif %}
+          </tr>
+          {% endif %}
           {% for dependent in dependents %}
           <tr class="{% if editing_dependent and editing_dependent.pk == dependent.pk %}bg-amber-50{% else %}hover:bg-gray-50{% endif %}">
             <td class="px-4 py-3 font-medium text-gray-900">

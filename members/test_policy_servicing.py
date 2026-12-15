@@ -2183,3 +2183,72 @@ class Stage2PolicyServicingAndEnrollmentTests(TestCase):
             resp_step6 = self.client.get(reverse('members:step6_payment_options', args=[fresh_policy.pk]))
             self.assertEqual(resp_step6.status_code, 200)
             self.assertContains(resp_step6, 'Currently not available')
+
+    def test_spouse_appears_in_current_dependents_table_and_dependent_promotion_without_id(self):
+        self.client.force_login(self.superuser)
+        detail_url = reverse('members:policy_detail', args=[self.policy.id])
+
+        # 1. Add spouse via no-ID override -> appears in both Dependents tab count and Current Dependents table
+        res_override = self.client.post(
+            f"{detail_url}?tab=dependents",
+            {
+                'save_spouse': '1',
+                'tab': 'dependents',
+                'spouse-spouse_first_name': 'Gidion',
+                'spouse-spouse_last_name': 'Raphunga',
+                'spouse-spouse_id_number': '',
+                'spouse-spouse_passport_number': '',
+                'spouse-spouse_date_of_birth': '1970-02-13',
+                'spouse-spouse_gender': 'Male',
+                'spouse-spouse_phone_number': '',
+                'spouse-spouse_email': '',
+                'spouse-spouse_no_id_override': 'on',
+                'spouse-spouse_override_reason': 'Awaiting replacement ID',
+            },
+        )
+        self.assertEqual(res_override.status_code, 302)
+        resp = self.client.get(f"{detail_url}?tab=dependents")
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'Dependents (1)')
+        self.assertContains(resp, 'Current Dependents (1)')
+        self.assertContains(resp, 'Gidion Raphunga')
+        self.assertContains(resp, 'No ID (Override)')
+        self.assertContains(resp, f"R{self.plan_a.main_cover:.2f}")
+
+        # 2. Clear spouse and test promoting an existing Dependent without an ID to Spouse
+        Member.objects.filter(pk=self.member.pk).update(
+            spouse_first_name='',
+            spouse_last_name='',
+            spouse_id_number=None,
+            spouse_passport_number=None,
+            spouse_date_of_birth=None,
+            spouse_gender='',
+        )
+        dep = Dependent.objects.create(
+            policy=self.policy,
+            relationship='Extended Family',
+            first_name='Gidion',
+            last_name='Raphunga',
+            gender='Male',
+            date_of_birth=date(1970, 2, 13),
+        )
+        promo_resp = self.client.post(
+            f"{detail_url}?tab=dependents&edit_dep_id={dep.pk}",
+            {
+                'update_dependent': '1',
+                'tab': 'dependents',
+                'edit_dep_id': str(dep.pk),
+                'edit_dep-relationship': 'Spouse',
+                'edit_dep-id_number': '',
+                'edit_dep-first_name': 'Gidion',
+                'edit_dep-last_name': 'Raphunga',
+                'edit_dep-gender': 'Male',
+                'edit_dep-date_of_birth': '1970-02-13',
+            },
+        )
+        self.assertEqual(promo_resp.status_code, 302)
+        self.member.refresh_from_db()
+        self.assertEqual(self.member.spouse_first_name, 'Gidion')
+        self.assertEqual(self.member.spouse_last_name, 'Raphunga')
+        self.assertEqual(self.member.spouse_date_of_birth, date(1970, 2, 13))
+        self.assertFalse(Dependent.objects.filter(pk=dep.pk).exists())

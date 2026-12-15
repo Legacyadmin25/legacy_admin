@@ -472,6 +472,52 @@ def policy_detail(request, policy_id):
             if form_obj.is_valid():
                 dep = form_obj.save(commit=False)
                 dep.policy = policy
+                if dep.relationship == 'Spouse':
+                    had_spouse = bool((policy.member.spouse_first_name or '').strip())
+                    if had_spouse and not is_update:
+                        messages.error(
+                            request,
+                            'A spouse is already recorded on this policy. Use "Edit Spouse" above to update their details.',
+                        )
+                        return redirect(f"{reverse('members:policy_detail', args=[policy.id])}?tab=dependents")
+                    member_obj = policy.member
+                    old_spouse_label = f"{member_obj.spouse_first_name} {member_obj.spouse_last_name}".strip()
+                    member_obj.spouse_first_name = dep.first_name
+                    member_obj.spouse_last_name = dep.last_name
+                    member_obj.spouse_id_number = (dep.id_number or '').strip() or None
+                    member_obj.spouse_date_of_birth = dep.date_of_birth
+                    member_obj.spouse_gender = dep.gender or member_obj.spouse_gender or ''
+                    member_obj.save()
+                    if is_update and editing_dependent is not None:
+                        editing_dependent.delete()
+                    pricing = recalculate_policy_pricing(policy, save=True)
+                    id_label = (
+                        member_obj.spouse_id_number
+                        or (f"Passport {member_obj.spouse_passport_number}" if member_obj.spouse_passport_number else 'No ID/passport (override)')
+                    )
+                    missing_id = not bool(member_obj.spouse_id_number or member_obj.spouse_passport_number)
+                    new_spouse_name = f"{member_obj.spouse_first_name} {member_obj.spouse_last_name}".strip()
+                    _log_policy_amendment(
+                        policy,
+                        request.user,
+                        request,
+                        field='spouse_updated' if had_spouse else 'spouse_added',
+                        old_value=old_spouse_label if had_spouse else old_dep_summary,
+                        new_value=f"{new_spouse_name} ({id_label})",
+                        note_text=(
+                            f"Spouse {'updated' if had_spouse else 'added'}: {new_spouse_name} ({id_label}). "
+                            f"Monthly premium adjusted from R{old_premium:.2f} to R{pricing['total_premium']:.2f}."
+                            + (" Added without ID/passport; please obtain ID/passport." if missing_id else '')
+                        ),
+                        reason='Spouse promoted from dependents list' if is_update else 'Spouse amendment for insurer',
+                        needs_follow_up=missing_id,
+                        extra_tags='spouse-no-id-override' if missing_id else '',
+                    )
+                    messages.success(
+                        request,
+                        f"Spouse {new_spouse_name} saved (Cover R{pricing.get('spouse_cover', 0):,.2f}, Monthly premium: R{pricing['total_premium']:.2f}).",
+                    )
+                    return redirect(f"{reverse('members:policy_detail', args=[policy.id])}?tab=dependents")
                 tier_info = resolve_dependent_tier(
                     policy.plan,
                     dep.relationship,
@@ -911,6 +957,12 @@ def policy_detail(request, policy_id):
         ]
         dependent_tiers_json = json.dumps(dep_tiers)
 
+    spouse_present = bool((policy.member.spouse_first_name or '').strip())
+    policy_pricing = recalculate_policy_pricing(policy, save=False)
+    spouse_cover = policy_pricing.get('spouse_cover', Decimal('0.00'))
+    spouse_extra_premium = policy_pricing.get('spouse_extra_premium', Decimal('0.00'))
+    covered_dependents_count = len(dependents) + (1 if spouse_present else 0)
+
     context = {
         'policy': policy,
         'member': policy.member,
@@ -952,6 +1004,10 @@ def policy_detail(request, policy_id):
         'payfast_onceoff_create_url': payfast_onceoff_create_url,
         'payfast_sandbox': payfast_sandbox,
         'dependents': dependents,
+        'spouse_present': spouse_present,
+        'spouse_cover': spouse_cover,
+        'spouse_extra_premium': spouse_extra_premium,
+        'covered_dependents_count': covered_dependents_count,
         'beneficiaries': beneficiaries,
         'can_edit_policy': can_edit,
         'can_delete_policy': can_delete_policy,
