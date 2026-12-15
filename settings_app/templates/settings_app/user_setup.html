@@ -4,6 +4,65 @@
 {% block content %}
 <div class="w-full px-4 py-4 space-y-5">
 
+  {% if generated_enrollment_url or latest_enrollment_url %}
+  {% with active_link=generated_enrollment_link|default:latest_enrollment_link active_url=generated_enrollment_url|default:latest_enrollment_url active_wa=generated_enrollment_whatsapp_url|default:latest_enrollment_whatsapp_url %}
+  <div class="bg-emerald-950/60 border border-emerald-500/50 rounded-xl p-5 shadow space-y-3 text-slate-100">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <h2 class="text-base font-bold text-emerald-300 flex items-center gap-2">
+          <i class="fa-solid fa-link"></i> Client Signup Link
+        </h2>
+        <p class="text-xs text-slate-300 mt-0.5">
+          {% if generated_enrollment_url %}
+            A new client signup link was generated for this user — ready to copy or share below.
+          {% else %}
+            Latest available client signup link for this user.
+          {% endif %}
+        </p>
+      </div>
+      {% if active_link.short_url %}
+      <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+        Short Link ({{ active_link.short_url_provider|upper|default:"SHORT" }})
+      </span>
+      {% endif %}
+    </div>
+
+    <div class="flex flex-col md:flex-row gap-2">
+      <input id="generatedEnrollmentLink"
+             type="text"
+             readonly
+             value="{{ active_url }}"
+             class="flex-1 px-3 py-2 text-sm border border-emerald-500/40 rounded-lg bg-slate-900/90 text-slate-100 font-mono">
+      <button type="button"
+              id="copyEnrollmentLink"
+              class="px-4 py-2 rounded-lg bg-emerald-600 text-sm font-semibold text-white hover:bg-emerald-700 shrink-0">
+        Copy Link
+      </button>
+      {% if active_wa %}
+      <a href="{{ active_wa }}"
+         target="_blank"
+         rel="noopener"
+         class="inline-flex items-center justify-center px-4 py-2 rounded-lg bg-green-600 text-sm font-semibold text-white hover:bg-green-700 shrink-0">
+        <i class="fa-brands fa-whatsapp mr-1.5"></i> WhatsApp
+      </a>
+      {% endif %}
+      <a href="{{ active_url }}"
+         target="_blank"
+         rel="noopener"
+         class="inline-flex items-center justify-center px-4 py-2 rounded-lg border border-slate-600 bg-slate-800 text-sm font-medium text-slate-200 hover:bg-slate-700 shrink-0">
+        Open Link
+      </a>
+    </div>
+
+    <div class="flex flex-wrap gap-x-6 gap-y-1 text-xs text-slate-300">
+      <div><span class="text-slate-400">Branch:</span> <strong class="text-slate-100">{{ active_link.branch.name }}</strong></div>
+      <div><span class="text-slate-400">Scheme:</span> <strong class="text-slate-100">{{ active_link.scheme.name }}</strong></div>
+      <div><span class="text-slate-400">Linked Agent:</span> <strong class="text-slate-100">{{ active_link.agent.full_name|default:"Not attached" }}</strong></div>
+    </div>
+  </div>
+  {% endwith %}
+  {% endif %}
+
   <!-- Compact Form Card -->
   <div class="bg-slate-900/75 border border-slate-700/80 p-5 rounded-xl shadow space-y-5">
     <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-700/70 pb-3">
@@ -275,38 +334,6 @@
     </form>
   </div>
 
-  {% if generated_enrollment_url or latest_enrollment_url %}
-  <div class="bg-white p-6 rounded-lg shadow mt-8">
-    <h2 class="text-xl font-bold mb-4">Client Signup Link</h2>
-    {% if generated_enrollment_url %}
-      <p class="text-sm text-green-700 mb-3">A new signup link was generated for this user.</p>
-    {% else %}
-      <p class="text-sm text-gray-600 mb-3">Latest available signup link for this user.</p>
-    {% endif %}
-
-    {% with active_link=generated_enrollment_link|default:latest_enrollment_link active_url=generated_enrollment_url|default:latest_enrollment_url %}
-    <div class="space-y-4">
-      <div>
-        <label class="block font-semibold mb-1">Shareable Link</label>
-        <div class="flex flex-col md:flex-row gap-3">
-          <input id="generatedEnrollmentLink" type="text" readonly value="{{ active_url }}" class="w-full px-4 py-2 border rounded bg-gray-50">
-          <button type="button" id="copyEnrollmentLink" class="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700">Copy Link</button>
-        </div>
-        {% if active_link.short_url %}
-          <p class="text-sm text-gray-500 mt-1">Shortened via {{ active_link.short_url_provider|upper|default:"short link service" }}.</p>
-        {% endif %}
-      </div>
-
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm text-gray-700">
-        <div><span class="font-semibold">Branch:</span> {{ active_link.branch.name }}</div>
-        <div><span class="font-semibold">Scheme:</span> {{ active_link.scheme.name }}</div>
-        <div><span class="font-semibold">Linked Agent:</span> {{ active_link.agent.full_name|default:"Not attached" }}</div>
-      </div>
-    </div>
-    {% endwith %}
-  </div>
-  {% endif %}
-
   <!-- Existing Users -->
   <div class="bg-white p-6 rounded-lg shadow mt-8">
     <h2 class="text-xl font-bold mb-4">Existing Users</h2>
@@ -343,7 +370,15 @@
             {% endif %}
           </td>
           <td class="px-6 py-2">{{ u.date_joined|date:"d-m-Y" }}</td>
-          <td class="px-6 py-2 text-right space-x-2">
+          <td class="px-6 py-2 text-right space-x-2 whitespace-nowrap">
+            {% if u.signup_link_url %}
+            <button type="button"
+                    data-copy-url="{{ u.signup_link_url }}"
+                    title="Copy client signup link"
+                    class="inline-flex items-center px-2 py-1 rounded bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 text-xs font-medium">
+              Copy Link
+            </button>
+            {% endif %}
             <a href="{% url 'settings:user_edit' u.pk %}" class="hover:text-blue-600">✏️</a>
             <a href="{% url 'settings:user_delete' u.pk %}" class="hover:text-red-600">🗑️</a>
           </td>
@@ -359,35 +394,40 @@
 
 </div>
 
-{% if generated_enrollment_url or latest_enrollment_url %}
 <script>
   document.addEventListener('DOMContentLoaded', function () {
-    const copyButton = document.getElementById('copyEnrollmentLink');
-    const linkField = document.getElementById('generatedEnrollmentLink');
-
-    if (!copyButton || !linkField) {
-      return;
+    async function copyTextWithFeedback(text, button, defaultLabel) {
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch (error) {
+        const tmp = document.createElement('textarea');
+        tmp.value = text;
+        document.body.appendChild(tmp);
+        tmp.select();
+        document.execCommand('copy');
+        document.body.removeChild(tmp);
+      }
+      button.textContent = 'Copied!';
+      window.setTimeout(function () {
+        button.textContent = defaultLabel;
+      }, 1500);
     }
 
-    copyButton.addEventListener('click', async function () {
-      try {
-        await navigator.clipboard.writeText(linkField.value);
-        copyButton.textContent = 'Copied';
-        window.setTimeout(function () {
-          copyButton.textContent = 'Copy Link';
-        }, 1500);
-      } catch (error) {
-        linkField.select();
-        document.execCommand('copy');
-        copyButton.textContent = 'Copied';
-        window.setTimeout(function () {
-          copyButton.textContent = 'Copy Link';
-        }, 1500);
-      }
+    const copyButton = document.getElementById('copyEnrollmentLink');
+    const linkField = document.getElementById('generatedEnrollmentLink');
+    if (copyButton && linkField) {
+      copyButton.addEventListener('click', function () {
+        copyTextWithFeedback(linkField.value, copyButton, 'Copy Link');
+      });
+    }
+
+    document.querySelectorAll('[data-copy-url]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        copyTextWithFeedback(btn.dataset.copyUrl, btn, 'Copy Link');
+      });
     });
   });
 </script>
-{% endif %}
 
 <script>
   document.addEventListener('DOMContentLoaded', function () {

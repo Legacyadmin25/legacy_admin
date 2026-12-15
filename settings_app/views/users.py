@@ -1,3 +1,4 @@
+from urllib.parse import quote
 from django.shortcuts import render, redirect, get_object_or_404
 from django.views.generic import ListView, CreateView, UpdateView, DeleteView
 from django.contrib import messages
@@ -90,25 +91,49 @@ class UserEnrollmentLinkMixin:
             return None
         return agent.enrollment_links.select_related('scheme', 'branch', 'agent').order_by('-created_at').first()
 
+    def _get_user_signup_link(self, user):
+        link = self._get_latest_enrollment_link(user)
+        if not link:
+            return None
+        return link.get_share_url(self.request)
+
+    def _attach_user_display_fields(self, users):
+        for u in users:
+            u.branch_display_name = _get_user_branch_name(u)
+            u.signup_link_url = self._get_user_signup_link(u)
+        return users
+
+    def _build_whatsapp_share_url(self, link, share_url):
+        if not link or not share_url:
+            return None
+        scheme_name = link.scheme.name if link.scheme_id else 'our'
+        return f"https://wa.me/?text={quote(f'Apply online for {scheme_name} funeral cover: {share_url}')}"
+
     def _build_enrollment_link_context(self, user=None):
         context = {
             'generated_enrollment_link': None,
             'generated_enrollment_url': None,
+            'generated_enrollment_whatsapp_url': None,
             'latest_enrollment_link': None,
             'latest_enrollment_url': None,
+            'latest_enrollment_whatsapp_url': None,
         }
         generated_link_id = self.request.GET.get('generated_link')
         if generated_link_id:
             link = EnrollmentLink.objects.select_related('scheme', 'branch', 'agent').filter(pk=generated_link_id).first()
             if link:
+                share_url = link.get_share_url(self.request)
                 context['generated_enrollment_link'] = link
-                context['generated_enrollment_url'] = link.get_share_url(self.request)
+                context['generated_enrollment_url'] = share_url
+                context['generated_enrollment_whatsapp_url'] = self._build_whatsapp_share_url(link, share_url)
 
         if user and not context['generated_enrollment_link']:
             latest_link = self._get_latest_enrollment_link(user)
             if latest_link:
+                latest_url = latest_link.get_share_url(self.request)
                 context['latest_enrollment_link'] = latest_link
-                context['latest_enrollment_url'] = latest_link.get_share_url(self.request)
+                context['latest_enrollment_url'] = latest_url
+                context['latest_enrollment_whatsapp_url'] = self._build_whatsapp_share_url(latest_link, latest_url)
 
         return context
 
@@ -170,13 +195,17 @@ class UserListView(UserEnrollmentLinkMixin, LoginRequiredMixin, ListView):
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx['form'] = UserSetupForm()
-        for user in ctx['users']:
-            user.branch_display_name = _get_user_branch_name(user)
+        self._attach_user_display_fields(ctx['users'])
         ctx.update(self._build_enrollment_link_context())
         return ctx
 
     def get_queryset(self):
-        return User.objects.all().select_related('branch').prefetch_related('assigned_schemes', 'groups').order_by('username')
+        return (
+            User.objects.all()
+            .select_related('branch', 'userprofile__latest_enrollment_link')
+            .prefetch_related('assigned_schemes', 'groups')
+            .order_by('username')
+        )
 
 
 # ─── User Create View ───────────────────────────────────────────────────────
@@ -189,9 +218,13 @@ class UserCreateView(UserEnrollmentLinkMixin, LoginRequiredMixin, CreateView):
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx['editing'] = False
-        users = User.objects.all().select_related('branch').prefetch_related('assigned_schemes', 'groups').order_by('username')
-        for u in users:
-            u.branch_display_name = _get_user_branch_name(u)
+        users = (
+            User.objects.all()
+            .select_related('branch', 'userprofile__latest_enrollment_link')
+            .prefetch_related('assigned_schemes', 'groups')
+            .order_by('username')
+        )
+        self._attach_user_display_fields(users)
         ctx['users'] = users
         return ctx
 
@@ -218,9 +251,13 @@ class UserUpdateView(UserEnrollmentLinkMixin, LoginRequiredMixin, UpdateView):
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx['editing'] = True
-        users = User.objects.all().select_related('branch').prefetch_related('assigned_schemes', 'groups').order_by('username')
-        for user in users:
-            user.branch_display_name = _get_user_branch_name(user)
+        users = (
+            User.objects.all()
+            .select_related('branch', 'userprofile__latest_enrollment_link')
+            .prefetch_related('assigned_schemes', 'groups')
+            .order_by('username')
+        )
+        self._attach_user_display_fields(users)
         ctx['users'] = users
         ctx.update(self._build_enrollment_link_context(self.object))
         return ctx

@@ -345,6 +345,7 @@ class UserSetupForm(forms.ModelForm):
 
     shorten_enrollment_link = forms.BooleanField(
         required=False,
+        initial=True,
         label="Use a shorter share link"
     )
 

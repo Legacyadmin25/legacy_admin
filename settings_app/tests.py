@@ -254,3 +254,11 @@ class UserSetupViewTests(TestCase):
 		self.assertContains(link_resp, 'New User')
 		self.assertContains(link_resp, 'Client Signup Link')
 		self.assertEqual(link_resp.context['form'].initial, {})
+
+		# Client Signup Link card renders above the New User heading and appears in Existing Users table
+		html = link_resp.content.decode('utf-8')
+		self.assertLess(html.index('Client Signup Link'), html.index('New User'))
+		siya = get_user_model().objects.get(username='siya_zulu')
+		self.assertIsNotNone(siya.userprofile.latest_enrollment_link)
+		expected_share_url = siya.userprofile.latest_enrollment_link.get_share_url(link_resp.wsgi_request)
+		self.assertIn(f'data-copy-url="{expected_share_url}"', html)

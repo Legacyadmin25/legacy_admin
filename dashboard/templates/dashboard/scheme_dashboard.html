@@ -92,6 +92,64 @@
     </a>
   </div>
 
+  {% if scheme_signup_url %}
+  <!-- Client Online Signup Link (DIY) -->
+  <section class="rounded-xl border border-emerald-500/40 bg-emerald-950/40 p-5 text-slate-100 shadow-sm">
+    <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div class="flex-1 space-y-2.5">
+        <div class="flex flex-wrap items-center gap-2">
+          <h2 class="text-base font-bold text-emerald-300 flex items-center gap-2">
+            <i class="fa-solid fa-link"></i> Client Online Signup Link (DIY)
+          </h2>
+          <span class="inline-flex items-center rounded-full bg-emerald-500/20 border border-emerald-500/40 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-200">
+            {{ scheme_enrollment_link.times_used|default:0 }} visits
+          </span>
+          {% if scheme_enrollment_link.agent %}
+          <span class="inline-flex items-center rounded-full bg-blue-500/20 border border-blue-500/40 px-2.5 py-0.5 text-[11px] font-semibold text-blue-200">
+            Agent: {{ scheme_enrollment_link.agent.full_name }}
+          </span>
+          {% endif %}
+        </div>
+        <p class="text-xs text-slate-300">Share this link or QR code with clients so they can apply online under {{ scheme.name }}.</p>
+        <div class="flex flex-col sm:flex-row gap-2">
+          <input id="schemeSignupLinkInput"
+                 type="text"
+                 readonly
+                 value="{{ scheme_signup_url }}"
+                 class="flex-1 rounded-lg border border-emerald-500/40 bg-slate-900/90 px-3 py-2 text-sm text-slate-100 font-mono">
+          <button type="button"
+                  id="copySchemeSignupLink"
+                  class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 shrink-0">
+            Copy Link
+          </button>
+          <a href="{{ scheme_signup_whatsapp_url }}"
+             target="_blank"
+             rel="noopener"
+             class="inline-flex items-center justify-center rounded-lg bg-green-600 px-4 py-2 text-sm font-semibold text-white hover:bg-green-700 shrink-0">
+            <i class="fa-brands fa-whatsapp mr-1.5"></i> Share via WhatsApp
+          </a>
+          <a href="{{ scheme_signup_url }}"
+             target="_blank"
+             rel="noopener"
+             class="inline-flex items-center justify-center rounded-lg border border-slate-600 bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700 shrink-0">
+            Open Signup Page
+          </a>
+        </div>
+      </div>
+      <div class="flex flex-col items-center shrink-0">
+        <div class="rounded-lg bg-white p-1.5 shadow">
+          <img src="https://api.qrserver.com/v1/create-qr-code/?size=110x110&data={{ scheme_signup_url|urlencode }}&margin=4"
+               alt="Client signup QR code"
+               width="110"
+               height="110"
+               class="block">
+        </div>
+        <span class="mt-1 text-[11px] text-slate-400">Scan to apply</span>
+      </div>
+    </div>
+  </section>
+  {% endif %}
+
   <!-- Financial KPIs (Scheme View: Retail -> Wholesale Payable to Branch -> Scheme Markup Profit) -->
   <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
     <div class="rounded-xl border border-gray-200 bg-white p-4 text-gray-900 shadow-sm">
@@ -360,4 +418,27 @@
   </div>
   {% endif %}
 </div>
+{% if scheme_signup_url %}
+<script>
+  document.addEventListener('DOMContentLoaded', function () {
+    const copyBtn = document.getElementById('copySchemeSignupLink');
+    const linkInput = document.getElementById('schemeSignupLinkInput');
+    if (!copyBtn || !linkInput) {
+      return;
+    }
+    copyBtn.addEventListener('click', async function () {
+      try {
+        await navigator.clipboard.writeText(linkInput.value);
+      } catch (err) {
+        linkInput.select();
+        document.execCommand('copy');
+      }
+      copyBtn.textContent = 'Copied!';
+      window.setTimeout(function () {
+        copyBtn.textContent = 'Copy Link';
+      }, 1500);
+    });
+  });
+</script>
+{% endif %}
 {% endblock %}

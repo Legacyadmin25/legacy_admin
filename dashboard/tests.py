@@ -421,3 +421,42 @@ class DashboardRoleAndFinancialWaterfallTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp['Content-Type'], 'application/pdf')
         self.assertTrue(resp.content.startswith(b'%PDF'))
+
+    # ── 7. Scheme Owner Dashboard Client Online Signup Link (DIY) ─────────────
+    def test_scheme_manager_dashboard_shows_and_auto_creates_signup_link(self):
+        from members.models_public_enrollment import EnrollmentLink
+        from settings_app.models import UserProfile
+
+        # 1. With no pre-existing EnrollmentLink, Scheme Manager landing on dashboard:index
+        #    is redirected to scheme_dashboard and auto-gets an active short signup link.
+        self.assertEqual(EnrollmentLink.objects.filter(scheme=self.scheme_a1).count(), 0)
+        self.client.force_login(self.scheme_manager)
+        resp = self.client.get(reverse('dashboard:index'), follow=True)
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'Client Online Signup Link (DIY)')
+
+        created_link = EnrollmentLink.objects.filter(scheme=self.scheme_a1, is_active=True).first()
+        self.assertIsNotNone(created_link)
+        expected_short = created_link.get_internal_short_url(resp.wsgi_request)
+        self.assertEqual(resp.context['scheme_signup_url'], expected_short)
+        self.assertContains(resp, expected_short)
+
+        # Short link redirects cleanly to /apply/<token>/
+        short_resp = self.client.get(reverse('public_enrollment:short_link', args=[created_link.pk]))
+        self.assertEqual(short_resp.status_code, 302)
+        self.assertIn(f'/apply/{created_link.token}/', short_resp['Location'])
+
+        # 2. If the user's profile has a latest_enrollment_link for this scheme, reuse it
+        custom_link = EnrollmentLink.objects.create(
+            scheme=self.scheme_a1,
+            branch=self.branch_a,
+            created_by=self.superuser,
+        )
+        profile, _ = UserProfile.objects.get_or_create(user=self.scheme_manager)
+        profile.latest_enrollment_link = custom_link
+        profile.save(update_fields=['latest_enrollment_link'])
+
+        resp2 = self.client.get(reverse('dashboard:scheme_dashboard', kwargs={'scheme_id': self.scheme_a1.pk}))
+        self.assertEqual(resp2.status_code, 200)
+        self.assertEqual(resp2.context['scheme_enrollment_link'].pk, custom_link.pk)
+        self.assertContains(resp2, custom_link.get_internal_short_url(resp2.wsgi_request))

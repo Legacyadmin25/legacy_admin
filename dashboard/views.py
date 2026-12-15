@@ -7,9 +7,10 @@ Role-based Dashboards for Legacyadmin with 4-tier pricing confidentiality:
 """
 import io
 import json
+from urllib.parse import quote
 
 from django.contrib.auth.decorators import login_required
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
 from django.db.models import Count, Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -27,6 +28,7 @@ from config.permissions import (
 )
 from dashboard.services import build_financial_snapshot, parse_dashboard_month
 from members.models import Policy
+from members.models_public_enrollment import EnrollmentLink
 from payments.models import PaymentAllocation
 from reports.services import get_plan_rate_breakdown
 from schemes.models import Plan, RetailMarkupRequest, Scheme
@@ -262,6 +264,51 @@ def branch_dashboard(request, branch_id=None):
     })
 
 
+def _get_or_create_scheme_enrollment_link(request, user, scheme):
+    """Resolve the user's or scheme's active public DIY enrollment link, creating one if needed."""
+    try:
+        profile = user.userprofile
+        profile_link = getattr(profile, 'latest_enrollment_link', None)
+    except (AttributeError, ObjectDoesNotExist):
+        profile_link = None
+
+    if profile_link and profile_link.scheme_id == scheme.pk and profile_link.is_valid():
+        return profile_link
+
+    try:
+        agent = user.agent
+    except (AttributeError, ObjectDoesNotExist):
+        agent = None
+
+    if agent:
+        for link in agent.enrollment_links.filter(scheme=scheme, is_active=True).order_by('-created_at'):
+            if link.is_valid():
+                return link
+
+    for link in EnrollmentLink.objects.filter(scheme=scheme, is_active=True, agent__isnull=True).order_by('-created_at'):
+        if link.is_valid():
+            return link
+
+    for link in EnrollmentLink.objects.filter(scheme=scheme, is_active=True).order_by('-created_at'):
+        if link.is_valid():
+            return link
+
+    if not scheme.branch_id:
+        return None
+
+    link = EnrollmentLink.objects.create(
+        scheme=scheme,
+        branch=scheme.branch,
+        created_by=user,
+    )
+    short_url = link.get_internal_short_url(request)
+    if short_url:
+        link.short_url = short_url
+        link.short_url_provider = 'internal'
+        link.save(update_fields=['short_url', 'short_url_provider'])
+    return link
+
+
 # ─── SCHEME OPERATIONS DASHBOARD ──────────────────────────────────────────────
 @login_required
 def scheme_dashboard(request, scheme_id):
@@ -363,6 +410,17 @@ def scheme_dashboard(request, scheme_id):
         )
     )
 
+    scheme_enrollment_link = _get_or_create_scheme_enrollment_link(request, user, scheme)
+    scheme_signup_url = (
+        (scheme_enrollment_link.short_url or scheme_enrollment_link.get_internal_short_url(request))
+        if scheme_enrollment_link else ''
+    )
+    scheme_full_signup_url = scheme_enrollment_link.get_apply_url(request) if scheme_enrollment_link else ''
+    scheme_signup_whatsapp_url = (
+        f"https://wa.me/?text={quote(f'Apply online for {scheme.name} funeral cover: {scheme_signup_url}')}"
+        if scheme_signup_url else ''
+    )
+
     return render(request, 'dashboard/scheme_dashboard.html', {
         'scheme': scheme,
         'accessible_schemes': accessible_schemes,
@@ -375,6 +433,10 @@ def scheme_dashboard(request, scheme_id):
         'scheme_markup_requests': scheme_markup_requests,
         'pending_markup_requests_count': pending_markup_requests_count,
         'can_request_retail_markup': can_request_retail_markup,
+        'scheme_enrollment_link': scheme_enrollment_link,
+        'scheme_signup_url': scheme_signup_url,
+        'scheme_full_signup_url': scheme_full_signup_url,
+        'scheme_signup_whatsapp_url': scheme_signup_whatsapp_url,
         'trend_chart_json': json.dumps(trend_payload),
         'can_see_net_risk': can_see_net_risk,
         'can_see_binder': can_see_binder,
