@@ -176,3 +176,54 @@ class UserSetupViewTests(TestCase):
 		self.assertEqual(created.branch_id, self.branch.pk)
 		self.assertEqual(list(created.assigned_schemes.values_list('pk', flat=True)), [self.scheme.pk])
 		self.assertTrue(created.groups.filter(name='Scheme Manager').exists())
+
+	def test_agent_postal_code_separated_from_agent_code_and_join_fallback(self):
+		from django.urls import reverse
+		from members.views_short_links import _resolve_agent_for_join
+
+		# 1. Creating an Agent with postal_code and blank code auto-generates Scheme prefix code
+		agent = Agent.objects.create(
+			full_name='Thabo',
+			surname='Mokoena',
+			contact_number='0825551234',
+			email='thabo@raph.co.za',
+			address1='10 Main St',
+			address2='Centurion',
+			address3='Gauteng',
+			postal_code='0157',
+			scheme=self.scheme,
+		)
+		self.assertEqual(agent.postal_code, '0157')
+		self.assertTrue(agent.code.startswith('RAPH-'))
+		self.assertNotEqual(agent.code, '0157')
+		self.assertNotEqual(agent.code, '250655')
+		# Legacy /join/<old_postal_code>/ still resolves if unique
+		self.assertEqual(_resolve_agent_for_join('0157').pk, agent.pk)
+		self.assertEqual(_resolve_agent_for_join(agent.code).pk, agent.pk)
+
+		# 2. Creating a User with Agent Profile stores postal code separately and auto-generates Agent Code
+		self.client.force_login(self.superuser)
+		resp = self.client.post(
+			reverse('settings:user_create'),
+			{
+				'first_name': 'Nomsa',
+				'last_name': 'Nkosi',
+				'email': 'nomsa@raph.co.za',
+				'username': 'nomsa_ag',
+				'password': 'Raph@2026!',
+				'confirm_password': 'Raph@2026!',
+				'code': '4001',
+				'branch': str(self.branch.pk),
+				'assigned_scheme': str(self.scheme.pk),
+				'is_active': 'on',
+				'is_agent_profile': 'on',
+				'agent_scheme': str(self.scheme.pk),
+				'agent_code': '',
+			},
+		)
+		self.assertEqual(resp.status_code, 302)
+		created_user = get_user_model().objects.get(username='nomsa_ag')
+		linked_agent = created_user.agent
+		self.assertEqual(linked_agent.postal_code, '4001')
+		self.assertTrue(linked_agent.code.startswith('RAPH-'))
+		self.assertNotEqual(linked_agent.code, '4001')

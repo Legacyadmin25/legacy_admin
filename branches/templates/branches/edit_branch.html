@@ -37,19 +37,17 @@
 <script>
 document.addEventListener('DOMContentLoaded', function () {
   const bankSelect = document.getElementById('{{ form.bank.id_for_label }}');
-  const codeInput = document.getElementById('{{ form.code.id_for_label }}');
-  if (!bankSelect || !codeInput) return;
+  const bankCodeInput = document.getElementById('id_bank_branch_code');
+  if (!bankSelect || !bankCodeInput) return;
 
-  function syncCode(onlyIfEmpty) {
+  function syncBankBranchCode() {
     const opt = bankSelect.options[bankSelect.selectedIndex];
     const code = opt && opt.dataset ? (opt.dataset.branchCode || '') : '';
-    if (code && (!onlyIfEmpty || !codeInput.value.trim())) {
-      codeInput.value = code;
-    }
+    bankCodeInput.value = code;
   }
 
-  bankSelect.addEventListener('change', function () { syncCode(false); });
-  syncCode(true);
+  bankSelect.addEventListener('change', syncBankBranchCode);
+  syncBankBranchCode();
 });
 </script>
 {% endblock %}

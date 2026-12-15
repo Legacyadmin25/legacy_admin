@@ -91,7 +91,8 @@ class Agent(models.Model):
     address1 = models.CharField(max_length=255)
     address2 = models.CharField(max_length=255)
     address3 = models.CharField(max_length=255)
-    code = models.CharField(max_length=10)
+    postal_code = models.CharField(max_length=20, blank=True, default='', verbose_name='Postal Code')
+    code = models.CharField(max_length=20, blank=True, default='', verbose_name='Agent Code')
 
     # ─── Internal Notes ─────────────────────────────────────────────
     notes = models.TextField(
@@ -172,10 +173,25 @@ class Agent(models.Model):
         domain = getattr(settings, "SITE_URL", "https://legacyadmin.co.za").rstrip('/')
         return f"{domain}{short_path}"
 
+    def generate_agent_code(self):
+        raw_prefix = getattr(self.scheme, 'prefix', '') if self.scheme_id else ''
+        clean_prefix = re.sub(r'[^A-Za-z0-9]', '', (raw_prefix or '').strip()).upper()[:6] or 'AG'
+        base = f"{clean_prefix}-{self.pk:04d}" if self.pk else f"{clean_prefix}-0001"
+        candidate = base[:20]
+        suffix = 1
+        while Agent.objects.filter(code__iexact=candidate).exclude(pk=self.pk).exists():
+            candidate = f"{clean_prefix}-{self.pk:04d}-{suffix}"[:20]
+            suffix += 1
+        return candidate
+
     def save(self, *args, **kwargs):
         # First save the agent to get a primary key
         super().save(*args, **kwargs)
-        
+
+        if not (self.code or '').strip():
+            self.code = self.generate_agent_code()
+            Agent.objects.filter(pk=self.pk).update(code=self.code)
+
         # Only then generate a DIY token if needed
         if not self.diy_token:
             self.generate_diy_token()

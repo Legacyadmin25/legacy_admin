@@ -124,7 +124,8 @@ class AgentForm(forms.ModelForm):
             'address1': forms.TextInput(attrs={'class': 'form-control'}),
             'address2': forms.TextInput(attrs={'class': 'form-control'}),
             'address3': forms.TextInput(attrs={'class': 'form-control'}),
-            'code': forms.TextInput(attrs={'class': 'form-control'}),
+            'postal_code': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'e.g. 4001'}),
+            'code': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'Auto-generated if left blank'}),
             'notes': forms.Textarea(attrs={'class': 'form-control', 'rows': 3}),
         }
 
@@ -138,16 +139,21 @@ class AgentForm(forms.ModelForm):
             if field_name in self.fields:
                 self.fields[field_name].required = True
         
-        # Add help text for required fields
-        for field_name, field in self.fields.items():
-            if field.required:
-                field.help_text = f"{field.help_text or ''} Required field.".strip()
-        
         # Make address fields required
         self.fields['address1'].required = True
         self.fields['address2'].required = True
         self.fields['address3'].required = True
-        self.fields['code'].required = True
+        self.fields['postal_code'].required = False
+        self.fields['postal_code'].label = 'Postal Code'
+
+        # Add help text for required fields (Agent Code is optional & auto-generated if blank)
+        for field_name, field in self.fields.items():
+            if field.required:
+                field.help_text = f"{field.help_text or ''} Required field.".strip()
+
+        self.fields['code'].required = False
+        self.fields['code'].label = 'Agent Code'
+        self.fields['code'].help_text = 'Optional. Leave blank to auto-generate (e.g. RAPH-0001).'
         
         # Make ID number and passport number optional
         self.fields['id_number'].required = False
@@ -161,6 +167,7 @@ class AgentForm(forms.ModelForm):
             self.fields['address1'].initial = ''
             self.fields['address2'].initial = ''
             self.fields['address3'].initial = ''
+            self.fields['postal_code'].initial = ''
             self.fields['code'].initial = ''
 
         if user and not (user.is_superuser or user_has_role(user, 'Administrator')):
@@ -354,6 +361,12 @@ class UserSetupForm(forms.ModelForm):
         label="Agent Scheme"
     )
 
+    agent_code = forms.CharField(
+        required=False,
+        max_length=20,
+        label="Agent Code"
+    )
+
     agent_commission_percentage = forms.DecimalField(
         required=False,
         max_digits=5,
@@ -473,6 +486,9 @@ class UserSetupForm(forms.ModelForm):
             if agent:
                 self.fields['is_agent_profile'].initial = True
                 self.fields['agent_scheme'].initial = agent.scheme
+                self.fields['agent_code'].initial = agent.code
+                if not self.fields['code'].initial and agent.postal_code:
+                    self.fields['code'].initial = agent.postal_code
                 self.fields['agent_commission_percentage'].initial = agent.commission_percentage
                 self.fields['agent_commission_rand_value'].initial = agent.commission_rand_value
                 self.fields['agent_notes'].initial = agent.notes
@@ -584,7 +600,12 @@ class UserSetupForm(forms.ModelForm):
         agent.address1 = self.cleaned_data.get('physical_address', '').strip()
         agent.address2 = self.cleaned_data.get('street', '').strip()
         agent.address3 = self.cleaned_data.get('town', '').strip() or self.cleaned_data.get('province', '').strip()
-        agent.code = self.cleaned_data.get('code', '').strip()
+        agent.postal_code = self.cleaned_data.get('code', '').strip()
+        supplied_agent_code = (self.cleaned_data.get('agent_code') or '').strip()
+        if supplied_agent_code:
+            agent.code = supplied_agent_code
+        elif existing_agent and (existing_agent.code or '').strip():
+            agent.code = existing_agent.code
         agent.commission_percentage = self.cleaned_data.get('agent_commission_percentage')
         agent.commission_rand_value = self.cleaned_data.get('agent_commission_rand_value')
         agent.notes = self.cleaned_data.get('agent_notes', '').strip()

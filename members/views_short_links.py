@@ -63,7 +63,10 @@ def _resolve_agent_for_join(agent_ref: str):
     if m:
         pk = int(m.group(1))
         candidate = Agent.objects.select_related('scheme', 'scheme__branch').filter(pk=pk).first()
-        if candidate and candidate.get_join_slug().lower() == ref.lower():
+        if candidate and (
+            candidate.get_join_slug().lower() == ref.lower()
+            or (candidate.postal_code and ref.lower().endswith(f"-{candidate.postal_code.lower()}-{candidate.pk}"))
+        ):
             return candidate
 
     matches = list(Agent.objects.select_related('scheme', 'scheme__branch').filter(code__iexact=ref)[:2])
@@ -71,7 +74,15 @@ def _resolve_agent_for_join(agent_ref: str):
         return matches[0]
 
     if ref.isdigit() and len(matches) == 0:
-        return Agent.objects.select_related('scheme', 'scheme__branch').filter(pk=int(ref)).first()
+        pk_match = Agent.objects.select_related('scheme', 'scheme__branch').filter(pk=int(ref)).first()
+        if pk_match:
+            return pk_match
+
+    postal_matches = list(
+        Agent.objects.select_related('scheme', 'scheme__branch').filter(postal_code__iexact=ref)[:2]
+    )
+    if len(postal_matches) == 1:
+        return postal_matches[0]
 
     return None
 

@@ -105,3 +105,22 @@ class SouthAfricanBanksSeedAndWidgetTests(TestCase):
             self.assertIn("Bank Zero (888000)", rendered)
             self.assertIn('data-branch-code="352000"', rendered)
             self.assertIn("OM Bank (Old Mutual Bank) (352000)", rendered)
+
+    def test_branch_form_preserves_company_code_separate_from_bank_branch_code(self):
+        fnb = Bank.objects.get(name="FNB")
+        form = BranchForm(
+            data={
+                "name": "LGGS Head Office",
+                "code": "LGGS",
+                "bank": str(fnb.pk),
+                "account_no": "62000123456",
+            }
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        saved = form.save()
+        self.assertEqual(saved.code, "LGGS")
+        self.assertNotEqual(saved.code, fnb.branch_code)
+
+        edit_form = BranchForm(instance=saved)
+        self.assertEqual(edit_form.fields["bank_branch_code"].initial, fnb.branch_code)
+        self.assertEqual(edit_form["code"].value(), "LGGS")

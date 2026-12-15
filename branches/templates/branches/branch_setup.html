@@ -39,11 +39,21 @@
 
         <!-- Branch Code -->
         <div class="md:col-span-1">
-          <label for="{{ form.code.id_for_label }}" class="block font-medium mb-1">{{ form.code.label }}</label>
+          <label for="{{ form.code.id_for_label }}" class="block font-medium mb-1">Branch Code</label>
           {{ form.code|add_class:"w-full px-3 py-2 border rounded" }}
+          <p class="text-xs text-gray-500 mt-1">Your internal branch code, e.g. LGGS or TFSG.</p>
           {% if form.code.errors %}
             <p class="text-red-600 text-xs mt-1">{{ form.code.errors.0 }}</p>
           {% endif %}
+        </div>
+
+        <!-- Bank Universal Branch Code (read-only) -->
+        <div class="md:col-span-1">
+          <label for="bankUniversalBranchCode" class="block font-medium mb-1">Bank Universal Branch Code</label>
+          <input type="text" id="bankUniversalBranchCode" readonly
+                 value="{{ form.bank_branch_code.value|default:'' }}"
+                 placeholder="Auto-filled from selected bank"
+                 class="w-full px-3 py-2 border rounded bg-gray-100 text-gray-700 font-mono">
         </div>
 
         <!-- Account Number -->
@@ -175,41 +185,23 @@
 <script>
 function updateBranchCode() {
     const bankSelect = document.getElementById('bankSelect');
-    const branchCode = document.getElementById('{{ form.code.id_for_label }}');
+    const bankBranchCode = document.getElementById('bankUniversalBranchCode');
     const bankIdField = document.getElementById('bank_id_field');
-    
-    if (bankSelect && branchCode) {
+
+    if (bankSelect && bankBranchCode) {
         const selectedOption = bankSelect.options[bankSelect.selectedIndex];
-        if (selectedOption.dataset.branchCode) {
-            branchCode.value = selectedOption.dataset.branchCode;
-        }
-        if (bankIdField) {
+        bankBranchCode.value = (selectedOption && selectedOption.dataset.branchCode) ? selectedOption.dataset.branchCode : '';
+        if (bankIdField && selectedOption) {
             bankIdField.value = selectedOption.value;
         }
     }
 }
 
-// Initialize the form when the page loads
 document.addEventListener('DOMContentLoaded', function() {
     const bankSelect = document.getElementById('bankSelect');
-    const branchCode = document.getElementById('{{ form.code.id_for_label }}');
-    
-    // If we have a branch code but no bank is selected, try to find a matching bank
-    if (bankSelect && branchCode && branchCode.value && !bankSelect.value) {
-        for (let i = 0; i < bankSelect.options.length; i++) {
-            if (bankSelect.options[i].dataset.branchCode === branchCode.value) {
-                bankSelect.selectedIndex = i;
-                break;
-            }
-        }
-    }
-    
-    // Set up the change event for the bank select
     if (bankSelect) {
         bankSelect.addEventListener('change', updateBranchCode);
     }
-    
-    // Update the branch code when the page loads
     updateBranchCode();
 });
 </script>

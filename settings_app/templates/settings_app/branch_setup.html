@@ -28,16 +28,9 @@
             {{ form.name.errors }}
           </div>
           <div>
-            <label class="block font-semibold mb-1">Bank & Branch Code</label>
-            <div class="flex gap-2">
-              <select id="bankSelect" class="w-3/4 px-4 py-2 border rounded" onchange="updateBranchCode()">
-                <option value="">-- Select Bank --</option>
-                {% for bank in banks %}
-                <option value="{{ bank.branch_code }}" {% if form.code.value == bank.branch_code %}selected{% endif %}>{{ bank.name }} ({{ bank.branch_code }})</option>
-                {% endfor %}
-              </select>
-              {% render_field form.code id="branchCode" class="w-1/4 px-4 py-2 border rounded" %}
-            </div>
+            <label for="{{ form.code.id_for_label }}" class="block font-semibold mb-1">Branch Code</label>
+            {% render_field form.code id="branchCode" class="w-full px-4 py-2 border rounded" placeholder="e.g. LGGS, TFSG" %}
+            <p class="text-xs text-gray-500 mt-1">Company branch code (separate from Bank Universal Branch Codes).</p>
             {{ form.code.errors }}
           </div>
           <div>
@@ -178,28 +171,4 @@
 </div>
 {% endblock %}
 
-{% block extra_js %}
-<script>
-function updateBranchCode() {
-    const bankSelect = document.getElementById('bankSelect');
-    const branchCode = document.getElementById('branchCode');
-    branchCode.value = bankSelect.value;
-}
-
-// Set the branch code from the bank select on page load if a bank is selected
-document.addEventListener('DOMContentLoaded', function() {
-    const bankSelect = document.getElementById('bankSelect');
-    const branchCode = document.getElementById('branchCode');
-    
-    // If branch code already has a value, try to select the corresponding bank
-    if (branchCode.value) {
-        for (let i = 0; i < bankSelect.options.length; i++) {
-            if (bankSelect.options[i].value === branchCode.value) {
-                bankSelect.selectedIndex = i;
-                break;
-            }
-        }
-    }
-});
-</script>
 {% endblock %}

@@ -233,17 +233,17 @@
 
                                     <!-- Postal Code -->
                                     <div>
-                                        <label for="{{ form.code.id_for_label }}" class="block text-sm font-medium text-gray-700">
-                                            Postal Code <span class="text-red-500">*</span>
+                                        <label for="{{ form.postal_code.id_for_label }}" class="block text-sm font-medium text-gray-700">
+                                            Postal Code
                                         </label>
                                         <div class="mt-1">
-                                            {{ form.code|add_class:"shadow-sm focus:ring-indigo-500 focus:border-indigo-500 block w-full sm:text-sm border-gray-300 rounded-md" }}
+                                            {{ form.postal_code|add_class:"shadow-sm focus:ring-indigo-500 focus:border-indigo-500 block w-full sm:text-sm border-gray-300 rounded-md" }}
                                         </div>
-                                        {% if form.code.help_text %}
-                                            <p class="mt-1 text-xs text-gray-500">{{ form.code.help_text }}</p>
+                                        {% if form.postal_code.help_text %}
+                                            <p class="mt-1 text-xs text-gray-500">{{ form.postal_code.help_text }}</p>
                                         {% endif %}
-                                        {% if form.code.errors %}
-                                            <p class="mt-1 text-xs text-red-600">{{ form.code.errors|striptags }}</p>
+                                        {% if form.postal_code.errors %}
+                                            <p class="mt-1 text-xs text-red-600">{{ form.postal_code.errors|striptags }}</p>
                                         {% endif %}
                                     </div>
                                 </div>
@@ -264,6 +264,22 @@
                                     {% endif %}
                                     {% if form.scheme.errors %}
                                         <p class="mt-1 text-xs text-red-600">{{ form.scheme.errors|striptags }}</p>
+                                    {% endif %}
+                                </div>
+
+                                <!-- Agent Code -->
+                                <div>
+                                    <label for="{{ form.code.id_for_label }}" class="block text-sm font-medium text-gray-700">
+                                        Agent Code <span class="text-xs text-gray-500">(Optional &mdash; auto-generated if blank)</span>
+                                    </label>
+                                    <div class="mt-1">
+                                        {{ form.code|add_class:"shadow-sm focus:ring-indigo-500 focus:border-indigo-500 block w-full sm:text-sm border-gray-300 rounded-md" }}
+                                    </div>
+                                    {% if form.code.help_text %}
+                                        <p class="mt-1 text-xs text-gray-500">{{ form.code.help_text }}</p>
+                                    {% endif %}
+                                    {% if form.code.errors %}
+                                        <p class="mt-1 text-xs text-red-600">{{ form.code.errors|striptags }}</p>
                                     {% endif %}
                                 </div>
                             </div>
