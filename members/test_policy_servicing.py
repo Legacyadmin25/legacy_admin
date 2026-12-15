@@ -1871,3 +1871,39 @@ class Stage2PolicyServicingAndEnrollmentTests(TestCase):
         dep.refresh_from_db()
         self.assertEqual(dep.relationship, 'Child')
         self.assertEqual(dep.cover_amount, Decimal('15000.00'))
+
+    def test_policy_detail_flash_messages_consumed_before_branch_ai_import(self):
+        dep = Dependent.objects.create(
+            policy=self.policy,
+            relationship='Child',
+            first_name='Sibusiso',
+            last_name='Dlamini',
+            gender='Male',
+            date_of_birth=date(2016, 4, 10),
+        )
+        self.client.force_login(self.superuser)
+        detail_url = reverse('members:policy_detail', args=[self.policy.id])
+
+        resp_update = self.client.post(
+            f"{detail_url}?tab=dependents&edit_dep_id={dep.id}",
+            {
+                'update_dependent': '1',
+                'tab': 'dependents',
+                'edit_dep_id': str(dep.id),
+                'edit_dep-relationship': 'Child',
+                'edit_dep-id_number': '',
+                'edit_dep-first_name': 'Sibusiso',
+                'edit_dep-last_name': 'Dlamini',
+                'edit_dep-gender': 'Male',
+                'edit_dep-date_of_birth': '2016-04-10',
+            },
+            follow=True,
+        )
+        self.assertEqual(resp_update.status_code, 200)
+        self.assertContains(resp_update, 'Dependent Sibusiso Dlamini updated')
+        self.assertContains(resp_update, 'id="django-flash-messages"')
+
+        resp_import = self.client.get(reverse('import_data:branch_ai_import'))
+        self.assertEqual(resp_import.status_code, 200)
+        self.assertNotContains(resp_import, 'Dependent Sibusiso Dlamini updated')
+        self.assertNotContains(resp_import, 'id="django-flash-messages"')

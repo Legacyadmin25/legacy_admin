@@ -17,16 +17,6 @@
     <a href="{% url 'import_data:branch_ai_import' %}" class="inline-flex items-center rounded-lg border border-slate-600 bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700">New AI Import</a>
   </div>
 
-  {% if messages %}
-  <div class="space-y-2">
-    {% for message in messages %}
-      <div class="rounded-lg border px-4 py-3 text-sm {% if 'error' in message.tags %}border-rose-500/40 bg-rose-950/60 text-rose-100{% elif 'warning' in message.tags %}border-amber-500/40 bg-amber-950/60 text-amber-100{% else %}border-emerald-500/40 bg-emerald-950/60 text-emerald-100{% endif %}">
-        {{ message }}
-      </div>
-    {% endfor %}
-  </div>
-  {% endif %}
-
   {% if batch.ai_notes %}
   <div class="rounded-lg border border-sky-500/30 bg-sky-950/40 px-4 py-3 text-sm text-sky-100">
     <i class="fa-solid fa-circle-info mr-1.5 text-sky-400"></i> {{ batch.ai_notes }}
