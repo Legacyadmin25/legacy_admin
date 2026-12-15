@@ -2099,3 +2099,33 @@ class Stage2PolicyServicingAndEnrollmentTests(TestCase):
         self.assertIsNotNone(note)
         self.assertTrue(note.needs_follow_up)
         self.assertIn('spouse-no-id-override', note.tags)
+
+        # 5. Override takes precedence over invalid/overlong legacy ID or passport and clears them
+        res_override_dirty = self.client.post(
+            f"{detail_url}?tab=dependents",
+            {
+                **base,
+                'spouse-spouse_id_number': 'BAD-OLD-ID-99999',
+                'spouse-spouse_passport_number': 'OLD-PASS',
+                'spouse-spouse_no_id_override': 'on',
+                'spouse-spouse_override_reason': 'N/A',
+            },
+        )
+        self.assertEqual(res_override_dirty.status_code, 302)
+        self.member.refresh_from_db()
+        self.assertFalse(self.member.spouse_id_number)
+        self.assertFalse(self.member.spouse_passport_number)
+
+        # 6. Override missing Gender surfaces clear error feedback in response
+        res_no_gender = self.client.post(
+            f"{detail_url}?tab=dependents",
+            {
+                **base,
+                'spouse-spouse_gender': '',
+                'spouse-spouse_no_id_override': 'on',
+                'spouse-spouse_override_reason': 'Lost ID document',
+            },
+        )
+        self.assertEqual(res_no_gender.status_code, 200)
+        self.assertContains(res_no_gender, 'Could not save spouse details')
+        self.assertContains(res_no_gender, 'Gender is required')

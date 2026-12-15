@@ -411,6 +411,17 @@ def policy_detail(request, policy_id):
                     f"Spouse {new_spouse_name} {'updated' if had_spouse else 'added'} (Monthly premium: R{pricing['total_premium']:.2f}).",
                 )
                 return redirect(f"{reverse('members:policy_detail', args=[policy.id])}?tab=dependents")
+            err_parts = []
+            for field_name, field_errs in spouse_form.errors.items():
+                label = (
+                    spouse_form.fields[field_name].label
+                    if field_name in spouse_form.fields and spouse_form.fields[field_name].label
+                    else field_name.replace('_', ' ').title()
+                )
+                err_text = ', '.join(str(e) for e in field_errs)
+                err_parts.append(err_text if field_name == '__all__' else f"{label}: {err_text}")
+            if err_parts:
+                messages.error(request, 'Could not save spouse details: ' + ' | '.join(err_parts))
             active_tab = 'dependents'
 
         elif 'remove_spouse' in request.POST:

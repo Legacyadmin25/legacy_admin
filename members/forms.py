@@ -653,6 +653,14 @@ class SpouseEditForm(forms.ModelForm):
         self.fields['spouse_last_name'].required = True
         for f in ('spouse_id_number', 'spouse_passport_number', 'spouse_date_of_birth', 'spouse_gender', 'spouse_phone_number', 'spouse_email'):
             self.fields[f].required = False
+        if (
+            self.instance
+            and self.instance.pk
+            and (self.instance.spouse_first_name or '').strip()
+            and not (self.instance.spouse_id_number or '').strip()
+            and not (self.instance.spouse_passport_number or '').strip()
+        ):
+            self.fields['spouse_no_id_override'].initial = True
         self.override_used = False
         self.override_reason = ''
 
@@ -678,28 +686,33 @@ class SpouseEditForm(forms.ModelForm):
         self.override_used = False
         self.override_reason = ''
 
-        if not idn and not passport:
-            if not override:
-                self.add_error(
-                    'spouse_id_number',
-                    _('Provide a South African ID number, a passport number, or tick the no-ID override with a reason.'),
-                )
-                return cleaned
-            if len(reason) < 5:
-                self.add_error('spouse_override_reason', _('Please give a reason (at least 5 characters) for the override.'))
+        if override:
+            self._errors.pop('spouse_id_number', None)
+            self._errors.pop('spouse_passport_number', None)
+            cleaned['spouse_id_number'] = None
+            cleaned['spouse_passport_number'] = None
+            if len(reason) < 3:
+                self.add_error('spouse_override_reason', _('Please give a short reason (at least 3 characters) for the override.'))
+            if not cleaned.get('spouse_date_of_birth'):
+                self.add_error('spouse_date_of_birth', _('Date of birth is required for a spouse without ID or passport.'))
+            if not cleaned.get('spouse_gender'):
+                self.add_error('spouse_gender', _('Gender is required for a spouse without ID or passport.'))
             self.override_used = True
             self.override_reason = reason
+            return cleaned
+
+        if not idn and not passport:
+            self.add_error(
+                'spouse_id_number',
+                _('Provide a South African ID number, a passport number, or tick the no-ID override with a reason.'),
+            )
+            return cleaned
 
         if passport and not idn:
             if not cleaned.get('spouse_date_of_birth'):
                 self.add_error('spouse_date_of_birth', _('Date of birth is required for a spouse without a SA ID.'))
             if not cleaned.get('spouse_gender'):
                 self.add_error('spouse_gender', _('Gender is required for a spouse without a SA ID.'))
-        elif self.override_used:
-            if not cleaned.get('spouse_date_of_birth'):
-                self.add_error('spouse_date_of_birth', _('Date of birth is required for a spouse without ID or passport.'))
-            if not cleaned.get('spouse_gender'):
-                self.add_error('spouse_gender', _('Gender is required for a spouse without ID or passport.'))
 
         if idn:
             if not idn.isdigit() or len(idn) != 13 or not luhn_check(idn):
@@ -858,9 +871,11 @@ class SpouseInfoForm(forms.ModelForm):
         self.override_reason = ''
 
         if override:
+            self._errors.pop('spouse_id_number', None)
+            self._errors.pop('spouse_passport_number', None)
             # No-ID override: needs reason + DOB + gender (used for age-based pricing)
-            if len(reason) < 5:
-                self.add_error('spouse_override_reason', 'Please give a reason (at least 5 characters) for the override.')
+            if len(reason) < 3:
+                self.add_error('spouse_override_reason', 'Please give a short reason (at least 3 characters) for the override.')
             if not cleaned_data.get('spouse_date_of_birth'):
                 self.add_error('spouse_date_of_birth', 'Date of birth is required for a spouse without ID or passport')
             if not cleaned_data.get('spouse_gender'):

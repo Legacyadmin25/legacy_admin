@@ -57,6 +57,8 @@
         <input type="hidden" name="tab" value="dependents">
         {% if spouse_form.non_field_errors %}
         <div class="rounded-md border border-rose-300 bg-rose-50 p-3 text-xs text-rose-800">{{ spouse_form.non_field_errors }}</div>
+        {% elif spouse_form.errors %}
+        <div class="rounded-md border border-rose-300 bg-rose-50 p-3 text-xs text-rose-800">Please fix the highlighted spouse fields below before saving.</div>
         {% endif %}
         <div class="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
           Spouse identity: enter a <strong>SA ID</strong>, or a <strong>Passport number</strong> (foreign national, DOB &amp; gender required), or tick <strong>No ID / passport available (override)</strong> with a reason. The override is logged on the policy and Insurer Amendments Report for follow-up.
@@ -65,8 +67,8 @@
           {% for field in spouse_form %}
           {% if field.name == 'spouse_no_id_override' %}
           <div class="sm:col-span-2 lg:col-span-2 flex items-end pb-1">
-            <label for="{{ field.id_for_label }}" class="inline-flex items-center gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 cursor-pointer">
-              {% render_field field class="h-4 w-4 rounded border-gray-300 text-indigo-600" %}
+            <label for="{{ field.id_for_label }}" class="!inline-flex items-center gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 cursor-pointer !mb-0">
+              {% render_field field class="!w-4 !h-4 rounded border-gray-300 text-indigo-600" %}
               <span>{{ field.label }}</span>
             </label>
             {% if field.errors %}<p class="mt-1 text-xs text-red-600">{{ field.errors|join:", " }}</p>{% endif %}
@@ -74,7 +76,7 @@
           {% elif field.name == 'spouse_override_reason' %}
           <div id="spouse-override-reason-wrap" class="sm:col-span-2 lg:col-span-2">
             <label for="{{ field.id_for_label }}" class="block text-xs font-semibold text-gray-700 mb-1">
-              {{ field.label }}{% if field.field.required %} <span class="text-red-500">*</span>{% endif %}
+              {{ field.label }} <span class="text-red-500">*</span>
             </label>
             {% render_field field class="block w-full rounded-md border border-gray-300 py-2 px-3 text-sm" placeholder="e.g. Awaiting Home Affairs ID; to follow up" %}
             {% if field.errors %}<p class="mt-1 text-xs text-red-600">{{ field.errors|join:", " }}</p>{% endif %}
@@ -480,13 +482,24 @@
         const spouseOverrideCb = document.getElementById('id_spouse-spouse_no_id_override');
         const spouseOverrideWrap = document.getElementById('spouse-override-reason-wrap');
         const spouseOverrideReasonInput = document.getElementById('id_spouse-spouse_override_reason');
+        const spouseDobInput = document.getElementById('id_spouse-spouse_date_of_birth');
+        const spouseGenderSelect = document.getElementById('id_spouse-spouse_gender');
         if (spouseOverrideCb && spouseOverrideWrap) {
           function syncSpouseOverrideReason() {
+            const isChecked = !!spouseOverrideCb.checked;
             const hasVal = spouseOverrideReasonInput && spouseOverrideReasonInput.value.trim().length > 0;
             const hasErr = !!spouseOverrideWrap.querySelector('.text-red-600');
-            spouseOverrideWrap.classList.toggle('hidden', !spouseOverrideCb.checked && !hasVal && !hasErr);
+            spouseOverrideWrap.classList.toggle('hidden', !isChecked && !hasVal && !hasErr);
+            if (spouseOverrideReasonInput) spouseOverrideReasonInput.required = isChecked;
+            if (spouseDobInput) spouseDobInput.required = isChecked;
+            if (spouseGenderSelect) spouseGenderSelect.required = isChecked;
           }
-          spouseOverrideCb.addEventListener('change', syncSpouseOverrideReason);
+          spouseOverrideCb.addEventListener('change', function() {
+            syncSpouseOverrideReason();
+            if (spouseOverrideCb.checked && spouseOverrideReasonInput && !spouseOverrideReasonInput.value.trim()) {
+              spouseOverrideReasonInput.focus();
+            }
+          });
           syncSpouseOverrideReason();
         }
       });
