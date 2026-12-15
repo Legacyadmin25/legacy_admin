@@ -43,6 +43,11 @@
                                 <p class="text-sm text-gray-700">
                                     <span class="font-medium">Branch / Prefix:</span> {{ sch.branch.name|default:"—" }} ({{ sch.prefix|default:"—" }})
                                 </p>
+                                {% if sch.owner_full_name %}
+                                <p class="text-sm text-gray-700">
+                                    <span class="font-medium">Owner / Contact:</span> {{ sch.owner_full_name }}
+                                </p>
+                                {% endif %}
                                 <p class="text-sm text-gray-700">
                                     <span class="font-medium">Phone / Email:</span> {{ sch.phone|default:"N/A" }} &middot; {{ sch.email|default:"N/A" }}
                                 </p>

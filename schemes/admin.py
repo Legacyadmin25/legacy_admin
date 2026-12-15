@@ -3,8 +3,9 @@ from .models import Scheme, SchemeSubBranch, Plan, RetailMarkupRequest
 
 @admin.register(Scheme)
 class SchemeAdmin(admin.ModelAdmin):
-    list_display = ('name', 'fsp_number', 'email', 'phone', 'allow_direct_retail_pricing', 'active')
+    list_display = ('name', 'owner_first_name', 'owner_last_name', 'fsp_number', 'email', 'phone', 'allow_direct_retail_pricing', 'active')
     list_filter = ('allow_direct_retail_pricing', 'active')
+    search_fields = ('name', 'owner_first_name', 'owner_last_name', 'fsp_number', 'email')
 
 @admin.register(SchemeSubBranch)
 class SchemeSubBranchAdmin(admin.ModelAdmin):

@@ -1333,3 +1333,48 @@ class AIBranchImportTests(TestCase):
         self.assertEqual(pol.member.spouse_passport_number, 'P9988776')
         self.assertEqual(pol.member.spouse_date_of_birth, date(1989, 4, 12))
         self.assertEqual(pol.member.spouse_gender, 'Female')
+
+    def test_ai_branch_import_uses_selected_default_scheme_and_avoids_duplicate_scheme(self):
+        from openpyxl import Workbook
+        from schemes.models import Scheme
+
+        self.client.force_login(self.user)
+        initial_scheme_count = Scheme.objects.count()
+
+        wb = Workbook()
+        ws = wb.active
+        ws.title = 'Different Sheet Name'
+        ws.append(['Scheme', 'Policy No', 'Relationship', 'Name', 'Surname', 'ID No', 'Plan'])
+        ws.append(['Raph Funeral Services', 'NOSDUP001', 'Main member', 'Dineo', 'Mokoena', '8501015009086', self.plan.name])
+        buf = io.BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+
+        upload = SimpleUploadedFile(
+            'selected_scheme.xlsx',
+            buf.read(),
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+        resp = self.client.post(reverse('import_data:branch_ai_import'), {
+            'branch': self.branch.id,
+            'default_scheme': self.scheme.id,
+            'ai_provider': 'heuristic',
+            'import_file': upload,
+        })
+        self.assertEqual(resp.status_code, 302)
+        batch = BranchAIImportBatch.objects.latest('id')
+        row = batch.rows.get(policy_number='NOSDUP001')
+        # Selected default_scheme overrides differing spreadsheet Scheme column
+        self.assertEqual(row.scheme_name, self.scheme.name)
+
+        # Even if auto_create_schemes is accidentally posted 'on', committing into selected scheme creates 0 new schemes
+        commit_resp = self.client.post(reverse('import_data:branch_ai_import_commit', args=[batch.pk]), {
+            'commit_scheme_id': str(self.scheme.id),
+            'auto_create_schemes': 'on',
+            'skip_errors': 'on',
+        })
+        self.assertEqual(commit_resp.status_code, 302)
+        self.assertEqual(Scheme.objects.count(), initial_scheme_count)
+        self.assertFalse(Scheme.objects.filter(name='Raph Funeral Services').exists())
+        pol = Policy.objects.get(membership_number='NOSDUP001')
+        self.assertEqual(pol.scheme_id, self.scheme.id)

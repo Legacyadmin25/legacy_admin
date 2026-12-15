@@ -20,6 +20,8 @@ class Scheme(models.Model):
 
     registration_no = models.CharField(max_length=100)
     fsp_number = models.CharField(max_length=50)
+    owner_first_name = models.CharField(max_length=100, blank=True, default='', verbose_name='Owner / Contact First Name')
+    owner_last_name = models.CharField(max_length=100, blank=True, default='', verbose_name='Owner / Contact Surname')
     email = models.EmailField()
     extra_email = models.EmailField(blank=True, null=True, help_text="Additional email address")
     phone = models.CharField(max_length=20)
@@ -76,7 +78,16 @@ class Scheme(models.Model):
         help_text="EasyPay biller code assigned to this scheme (leave blank if not using EasyPay)",
     )
 
+    @property
+    def owner_full_name(self) -> str:
+        return f"{self.owner_first_name} {self.owner_last_name}".strip()
+
     def save(self, *args, **kwargs):
+        for attr in ('owner_first_name', 'owner_last_name'):
+            raw = (getattr(self, attr, '') or '').strip()
+            if raw and (raw.isupper() or raw.islower()):
+                raw = ' '.join(part.capitalize() for part in raw.split())
+            setattr(self, attr, raw)
         # Update branch_code when bank is set
         if self.bank:
             self.branch_code = self.bank.branch_code

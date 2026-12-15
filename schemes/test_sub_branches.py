@@ -128,3 +128,41 @@ class SchemeSubBranchTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, '<option value="Polokwane" selected>Polokwane</option>', html=False)
         self.assertContains(resp, '<option value="Thohoyandou" >Thohoyandou</option>', html=False)
+
+    def test_scheme_owner_name_and_surname_saved_and_displayed(self):
+        admin_user = User.objects.create_superuser(
+            username='scheme_owner_tester',
+            email='admin@example.com',
+            password='Password@2026!',
+        )
+        self.client.force_login(admin_user)
+
+        resp = self.client.post(
+            reverse('schemes:scheme_create'),
+            {
+                'branch': self.branch.pk,
+                'name': 'MABENA BURIAL',
+                'prefix': 'MAB',
+                'registration_no': 'REG-MAB',
+                'fsp_number': 'FSP-MAB',
+                'owner_first_name': 'TSHUMISANO',
+                'owner_last_name': 'RAPHUNGA',
+                'email': 'mabena@example.com',
+                'phone': '0825550000',
+                'account_no': '620001234',
+                'account_type': 'Savings',
+                'active': 'on',
+            },
+        )
+        self.assertEqual(resp.status_code, 302)
+        created = Scheme.objects.get(name='MABENA BURIAL')
+        self.assertEqual(created.owner_first_name, 'Tshumisano')
+        self.assertEqual(created.owner_last_name, 'Raphunga')
+        self.assertEqual(created.owner_full_name, 'Tshumisano Raphunga')
+
+        list_resp = self.client.get(reverse('schemes:scheme_list'))
+        self.assertContains(list_resp, 'Tshumisano Raphunga')
+
+        dash_resp = self.client.get(reverse('dashboard:scheme_dashboard', args=[created.pk]))
+        self.assertEqual(dash_resp.status_code, 200)
+        self.assertContains(dash_resp, 'Tshumisano Raphunga')

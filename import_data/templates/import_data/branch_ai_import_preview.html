@@ -7,6 +7,9 @@
       <h1 class="text-2xl font-semibold text-white">AI Branch Import Preview &mdash; Batch #{{ batch.pk }}</h1>
       <p class="mt-1 text-sm text-slate-300">
         Target Branch: <strong class="text-white">{{ batch.branch.name }}</strong> &middot;
+        {% if batch.default_scheme %}
+          Target Scheme: <strong class="text-emerald-300">{{ batch.default_scheme.name }}</strong> &middot;
+        {% endif %}
         File: <strong>{{ batch.source_filename }}</strong> &middot;
         Engine: <span class="text-emerald-400">{{ batch.ai_provider_used }} ({{ batch.ai_model_used }})</span>
         {% if batch.popia_zero_pii_mode %}
@@ -53,20 +56,29 @@
   <!-- Commit Bar -->
   {% if batch.status == 'STAGED' %}
   <section class="rounded-xl border border-emerald-300 bg-white p-5 text-gray-900 shadow-sm">
-    <form method="post" action="{% url 'import_data:branch_ai_import_commit' batch.pk %}" class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+    <form method="post" action="{% url 'import_data:branch_ai_import_commit' batch.pk %}" class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
       {% csrf_token %}
-      <div class="flex flex-wrap items-center gap-5 text-sm">
+      <div class="flex flex-wrap items-center gap-4 text-sm">
+        <div class="flex items-center gap-2">
+          <label for="commit_scheme_id" class="font-semibold text-gray-800 whitespace-nowrap mb-0">Commit Into Scheme:</label>
+          <select name="commit_scheme_id" id="commit_scheme_id" class="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-900">
+            <option value="__multi__" {% if not batch.default_scheme_id %}selected{% endif %}>Use row Scheme column (Multi-Scheme)</option>
+            {% for sch in branch_schemes %}
+              <option value="{{ sch.pk }}" {% if batch.default_scheme_id == sch.pk %}selected{% endif %}>{{ sch.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
         <label class="inline-flex items-center gap-2 text-gray-800 mb-0">
-          <input type="checkbox" name="auto_create_schemes" checked class="h-4 w-4 rounded text-emerald-600">
-          <span>Auto-create missing Schemes under {{ batch.branch.name }}</span>
+          <input type="checkbox" name="auto_create_schemes" {% if not batch.default_scheme_id %}checked{% endif %} class="h-4 w-4 rounded text-emerald-600">
+          <span>Auto-create missing Schemes (Multi-Scheme only)</span>
         </label>
         <label class="inline-flex items-center gap-2 text-gray-800 mb-0">
           <input type="checkbox" name="skip_errors" checked class="h-4 w-4 rounded text-emerald-600">
           <span>Skip rows with Errors</span>
         </label>
       </div>
-      <button type="submit" class="inline-flex items-center rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700">
-        <i class="fa-solid fa-database mr-2"></i> Commit Selected Rows to {{ batch.branch.name }}
+      <button type="submit" class="inline-flex items-center rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 shrink-0">
+        <i class="fa-solid fa-database mr-2"></i> Commit Selected Rows to {{ batch.default_scheme.name|default:batch.branch.name }}
       </button>
     </form>
   </section>

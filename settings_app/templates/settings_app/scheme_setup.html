@@ -95,6 +95,18 @@
         </div>
         <!-- RIGHT COLUMN -->
         <div class="space-y-6">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label for="id_owner_first_name" class="block font-semibold mb-1">Owner / Contact Name</label>
+              {% render_field form.owner_first_name class="w-full px-4 py-2 border rounded focus:ring" placeholder="e.g. Raph" %}
+              {{ form.owner_first_name.errors }}
+            </div>
+            <div>
+              <label for="id_owner_last_name" class="block font-semibold mb-1">Owner / Contact Surname</label>
+              {% render_field form.owner_last_name class="w-full px-4 py-2 border rounded focus:ring" placeholder="e.g. Raphunga" %}
+              {{ form.owner_last_name.errors }}
+            </div>
+          </div>
           <div>
             <label for="id_phone" class="block font-semibold mb-1">Cellphone Number</label>
             {% render_field form.phone class="w-full px-4 py-2 border rounded focus:ring" %}

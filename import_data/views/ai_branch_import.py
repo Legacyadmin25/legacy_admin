@@ -768,7 +768,11 @@ def _stage_normalized_row(
         plan_name=plan_name or (matched_plan.name if matched_plan else ''),
     )
 
-    scheme_name = _clean_cell(mapped_vals.get('scheme_name')) or default_scheme_name
+    scheme_name = (
+        batch.default_scheme.name
+        if batch.default_scheme_id
+        else (_clean_cell(mapped_vals.get('scheme_name')) or default_scheme_name)
+    )
     policy_no = _clean_policy_no(mapped_vals.get('policy_number'))
     if not policy_no:
         val_status = 'ERROR'
@@ -889,7 +893,7 @@ def branch_ai_import_upload(request):
                         _stage_normalized_row(
                             batch, 'PDF Extract', idx, r.model_dump(),
                             plans_by_lower, plan_keys,
-                            default_scheme_name=extracted.detected_scheme_name or (default_scheme.name if default_scheme else ''),
+                            default_scheme_name=(default_scheme.name if default_scheme else '') or extracted.detected_scheme_name,
                             plans_by_code=plans_by_code,
                             candidate_plans=branch_plans,
                         )
@@ -1049,7 +1053,7 @@ def branch_ai_import_upload(request):
                         _stage_normalized_row(
                             batch, 'AI Extract', idx, r.model_dump(),
                             plans_by_lower, plan_keys,
-                            default_scheme_name=extracted.detected_scheme_name or (default_scheme.name if default_scheme else ''),
+                            default_scheme_name=(default_scheme.name if default_scheme else '') or extracted.detected_scheme_name,
                             plans_by_code=plans_by_code,
                             candidate_plans=branch_plans,
                         )
@@ -1124,12 +1128,14 @@ def branch_ai_import_preview(request, batch_id):
 
     excluded_rows_count = batch.rows.filter(include_in_import=False).count()
     scheme_count = len({p.scheme_id for p in branch_plans})
+    branch_schemes = Scheme.objects.filter(branch=batch.branch, active=True).order_by('name')
     return render(request, 'import_data/branch_ai_import_preview.html', {
         'batch': batch,
         'rows': preview_rows,
         'total_filtered': rows_qs.count(),
         'status_filter': status_filter,
         'branch_plans': branch_plans,
+        'branch_schemes': branch_schemes,
         'target_scheme': target_scheme,
         'show_scheme_in_plan_label': scheme_count > 1,
         'unmatched_plan_groups': unmatched_plan_groups,
@@ -1570,6 +1576,15 @@ def branch_ai_import_commit(request, batch_id):
 
     auto_create_schemes = request.POST.get('auto_create_schemes') == 'on'
     skip_errors = request.POST.get('skip_errors', 'on') == 'on'
+    commit_scheme_id = (request.POST.get('commit_scheme_id') or '').strip()
+
+    forced_scheme = None
+    if commit_scheme_id == '__multi__':
+        forced_scheme = None
+    elif commit_scheme_id:
+        forced_scheme = Scheme.objects.filter(pk=commit_scheme_id, branch=batch.branch).first()
+    elif batch.default_scheme_id:
+        forced_scheme = batch.default_scheme
 
     rows_qs = batch.rows.filter(include_in_import=True).select_related('matched_plan')
     if skip_errors:
@@ -1585,9 +1600,13 @@ def branch_ai_import_commit(request, batch_id):
     scheme_cache = {s.name.strip().lower(): s for s in Scheme.objects.filter(branch=batch.branch)}
     policy_lookup = {}
 
-    def _get_or_create_scheme(name):
+    def _get_or_create_scheme(name, matched_plan=None):
+        if forced_scheme is not None:
+            return forced_scheme
         clean_name = (name or '').strip()
         if not clean_name:
+            if matched_plan and matched_plan.scheme_id:
+                return matched_plan.scheme
             return batch.default_scheme
         low = clean_name.lower()
         if low in scheme_cache:
@@ -1597,6 +1616,8 @@ def branch_ai_import_commit(request, batch_id):
             scheme_cache[low] = existing
             return existing
         if not auto_create_schemes:
+            if matched_plan and matched_plan.scheme_id:
+                return matched_plan.scheme
             return batch.default_scheme
         prefix = re.sub(r'[^A-Z0-9]', '', clean_name.upper())[:6] or 'SCH'
         created = Scheme.objects.create(
@@ -1639,7 +1660,7 @@ def branch_ai_import_commit(request, batch_id):
     with transaction.atomic():
         # Pass 1: Main Member Policies
         for r in main_rows:
-            scheme = _get_or_create_scheme(r.scheme_name)
+            scheme = _get_or_create_scheme(r.scheme_name, matched_plan=r.matched_plan)
             if not scheme:
                 continue
             plan = _get_or_create_plan(scheme, r)
@@ -1704,7 +1725,7 @@ def branch_ai_import_commit(request, batch_id):
         # Pass 3: Dependents & Spouses attached to matching Policy
         policies_to_reprice = {}
         for r in dep_rows:
-            scheme = _get_or_create_scheme(r.scheme_name)
+            scheme = _get_or_create_scheme(r.scheme_name, matched_plan=r.matched_plan)
             pol_key = r.policy_number.strip().upper()
             policy = policy_lookup.get((scheme.pk, pol_key)) if scheme else None
             if not policy and scheme:
@@ -1790,7 +1811,11 @@ def branch_ai_import_commit(request, batch_id):
         batch.committed_policies = policies_created
         batch.committed_dependents = dependents_created
         batch.committed_at = timezone.now()
-        batch.save(update_fields=['status', 'committed_policies', 'committed_dependents', 'committed_at'])
+        update_batch_fields = ['status', 'committed_policies', 'committed_dependents', 'committed_at']
+        if forced_scheme is not None and batch.default_scheme_id != forced_scheme.pk:
+            batch.default_scheme = forced_scheme
+            update_batch_fields.append('default_scheme')
+        batch.save(update_fields=update_batch_fields)
 
         ImportLog.objects.create(
             import_type='ai_branch',
