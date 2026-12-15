@@ -22,6 +22,17 @@ def _to_money(value):
     return Decimal(str(value)).quantize(CENT, rounding=ROUND_HALF_UP)
 
 
+def get_statutory_child_cover(main_cover, age):
+    """Return `(capped_cover_decimal, band_label)` for a child age (0-21), else `(None, None)`."""
+    base_cover = _to_money(main_cover or 0)
+    if base_cover <= 0 or age is None or age < 0 or age > 21:
+        return None, None
+    for band_from, band_to, pct, label in STATUTORY_CHILD_COVER_BANDS:
+        if band_from <= age <= band_to:
+            return _to_money(base_cover * pct), label
+    return None, None
+
+
 def build_statutory_child_tier_specs(main_cover, main_uw_cover=None):
     """Build standard SA child cover scale rows (12.5% / 25% / 50% / 100% of main cover)."""
     base_cover = _to_money(main_cover or 0)
@@ -44,6 +55,85 @@ def build_statutory_child_tier_specs(main_cover, main_uw_cover=None):
             'label': label,
         })
     return specs
+
+
+def normalize_child_tiers(child_tiers, main_cover, main_uw_cover=None):
+    """
+    Normalize child tiers so statutory SA child cover bands (0: 12.5%, 1-5: 25%,
+    6-13: 50%, 14-21: 100% of main cover) are enforced even when a plan has a
+    single flat 0-21 Child tier. Stricter insurer limits are never inflated.
+    """
+    if not child_tiers:
+        return build_statutory_child_tier_specs(main_cover, main_uw_cover)
+
+    base_cover = _to_money(main_cover or 0)
+    normalized = []
+    for t in child_tiers:
+        age_from = int(t.get('age_from', 0) or 0)
+        age_to = int(t.get('age_to', 0) or 0)
+        cover_dec = _to_money(t.get('cover_decimal', t.get('cover', 0)))
+        prem_dec = _to_money(t.get('premium_decimal', t.get('premium', 0)))
+
+        overlapping = [
+            (band_from, band_to, pct, label)
+            for band_from, band_to, pct, label in STATUTORY_CHILD_COVER_BANDS
+            if max(age_from, band_from) <= min(age_to, band_to)
+        ]
+        if len(overlapping) > 1 and base_cover > 0:
+            for band_from, band_to, pct, label in overlapping:
+                sub_from = max(age_from, band_from)
+                sub_to = min(age_to, band_to)
+                capped = min(cover_dec, _to_money(base_cover * pct))
+                normalized.append({
+                    'id': t.get('id'),
+                    'user_type': t.get('user_type', 'Child'),
+                    'canonical_role': 'Child',
+                    'age_from': sub_from,
+                    'age_to': sub_to,
+                    'cover': float(capped),
+                    'premium': float(prem_dec),
+                    'cover_decimal': capped,
+                    'premium_decimal': prem_dec,
+                    'label': label,
+                })
+            if age_to > 21:
+                normalized.append({
+                    'id': t.get('id'),
+                    'user_type': t.get('user_type', 'Child'),
+                    'canonical_role': 'Child',
+                    'age_from': max(age_from, 22),
+                    'age_to': age_to,
+                    'cover': float(cover_dec),
+                    'premium': float(prem_dec),
+                    'cover_decimal': cover_dec,
+                    'premium_decimal': prem_dec,
+                })
+        else:
+            capped = cover_dec
+            stat_label = t.get('label')
+            if base_cover > 0 and 0 <= age_to <= 21:
+                stat_cap, band_label = get_statutory_child_cover(base_cover, age_to)
+                if stat_cap is not None:
+                    capped = min(cover_dec, stat_cap)
+                    if not stat_label:
+                        stat_label = band_label
+            entry = {
+                'id': t.get('id'),
+                'user_type': t.get('user_type', 'Child'),
+                'canonical_role': 'Child',
+                'age_from': age_from,
+                'age_to': age_to,
+                'cover': float(capped),
+                'premium': float(prem_dec),
+                'cover_decimal': capped,
+                'premium_decimal': prem_dec,
+            }
+            if stat_label:
+                entry['label'] = stat_label
+            normalized.append(entry)
+
+    normalized.sort(key=lambda item: (item['age_from'], item['age_to'], item['cover_decimal']))
+    return normalized
 
 
 def calculate_age(dob, as_of=None):
@@ -147,6 +237,8 @@ def resolve_dependent_tier(plan, relationship, age, selected_tier_id=None, selec
 
     if canonical_role == 'Extended Family' and main_cover > 0:
         tiers = [t for t in tiers if t['cover_decimal'] <= main_cover]
+    elif canonical_role == 'Child' and tiers:
+        tiers = normalize_child_tiers(tiers, main_cover, getattr(plan, 'main_uw_cover', None))
 
     if not tiers:
         min_age = int(getattr(plan, 'dependent_min_age', 0) or 0)
@@ -251,6 +343,10 @@ def resolve_dependent_tier(plan, relationship, age, selected_tier_id=None, selec
 
     premium_amt = matched['premium_decimal']
     cover_amt = matched['cover_decimal']
+    if canonical_role == 'Child' and main_cover > 0 and age is not None and 0 <= age <= 21:
+        stat_cover, _ = get_statutory_child_cover(main_cover, age)
+        if stat_cover is not None:
+            cover_amt = min(cover_amt, stat_cover)
     return {
         'cover_amount': cover_amt,
         'premium_amount': premium_amt,

@@ -26,6 +26,7 @@ from members.services_policy_pricing import (
     calculate_age,
     get_plan_tiers,
     get_remaining_allowances,
+    normalize_child_tiers,
     recalculate_policy_pricing,
     resolve_dependent_tier,
 )
@@ -459,8 +460,14 @@ def policy_detail(request, policy_id):
                 )
                 messages.success(
                     request,
-                    f"Dependent {dep.first_name} {dep.last_name} {'updated' if is_update else 'added'}.",
+                    f"Dependent {dep.first_name} {dep.last_name} {'updated' if is_update else 'added'} ({dep.relationship} — Cover R{dep.cover_amount:,.2f}).",
                 )
+                if tier_info.get('out_of_age_range') and tier_info.get('allowed_age_range'):
+                    min_a, max_a = tier_info['allowed_age_range']
+                    messages.warning(
+                        request,
+                        f"Note: {dep.first_name}'s age is outside this plan's {dep.relationship} age range ({min_a}–{max_a} yrs), so cover resolved to R{dep.cover_amount:,.2f}. Consider Extended Family if over 21.",
+                    )
                 return redirect(f"{reverse('members:policy_detail', args=[policy.id])}?tab=dependents")
             err_parts = []
             for field_name, field_errs in form_obj.errors.items():
@@ -821,9 +828,18 @@ def policy_detail(request, policy_id):
     dependent_tiers_json = '[]'
     if active_tab == 'dependents' and policy.plan_id:
         main_cov = _to_money(getattr(policy.plan, 'main_cover', 0) or 0)
+        main_uw_cov = getattr(policy.plan, 'main_uw_cover', None)
+        all_plan_tiers = get_plan_tiers(policy.plan)
+        raw_child_tiers = [t for t in all_plan_tiers if t['canonical_role'] == 'Child']
+        normalized_child = normalize_child_tiers(raw_child_tiers, main_cov, main_uw_cov)
+        other_tiers = [
+            t for t in all_plan_tiers
+            if t['canonical_role'] != 'Child'
+            and (t['canonical_role'] != 'Extended Family' or main_cov <= 0 or t['cover_decimal'] <= main_cov)
+        ]
         dep_tiers = [
             {
-                'id': t['id'],
+                'id': t.get('id'),
                 'user_type': t['user_type'],
                 'canonical_role': t['canonical_role'],
                 'age_from': t['age_from'],
@@ -831,8 +847,7 @@ def policy_detail(request, policy_id):
                 'cover': t['cover'],
                 'premium': t['premium'],
             }
-            for t in get_plan_tiers(policy.plan)
-            if t['canonical_role'] != 'Extended Family' or main_cov <= 0 or t['cover_decimal'] <= main_cov
+            for t in (normalized_child + other_tiers)
         ]
         dependent_tiers_json = json.dumps(dep_tiers)
 

@@ -109,6 +109,12 @@
             <label for="id_edit_dep_tier_id" class="block text-xs font-semibold text-gray-700 mb-1">Extended Member Cover Option</label>
             <select name="tier_id" id="id_edit_dep_tier_id" class="block w-full rounded-md border border-gray-300 py-2 px-3 text-sm"></select>
           </div>
+          <div id="edit-dep-child-cover-wrap" class="hidden sm:col-span-2 lg:col-span-3">
+            <div class="rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800">
+              <span class="font-semibold">Child Cover by Age:</span>
+              <span id="edit-dep-child-cover-text"></span>
+            </div>
+          </div>
         </div>
         <div class="px-5 py-3 bg-gray-50 border-t border-gray-200 flex justify-end gap-2">
           <a href="?tab=dependents" class="inline-flex items-center rounded-md border border-gray-300 bg-white px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50">Cancel</a>
@@ -213,6 +219,12 @@
             <label for="id_dep_tier_id" class="block text-xs font-semibold text-gray-700 mb-1">Extended Member Cover Option</label>
             <select name="tier_id" id="id_dep_tier_id" class="block w-full rounded-md border border-gray-300 py-2 px-3 text-sm"></select>
           </div>
+          <div id="add-dep-child-cover-wrap" class="hidden sm:col-span-2 lg:col-span-3">
+            <div class="rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800">
+              <span class="font-semibold">Child Cover by Age:</span>
+              <span id="add-dep-child-cover-text"></span>
+            </div>
+          </div>
         </div>
         <div class="px-5 py-3 bg-gray-50 border-t border-gray-200 flex justify-end">
           <button type="submit" name="save_dependent" class="inline-flex items-center rounded-md bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700">
@@ -281,6 +293,45 @@
 
         wireExtendedCoverPicker('dep', 'add-dep-tier-wrap', 'id_dep_tier_id', '');
         wireExtendedCoverPicker('edit_dep', 'edit-dep-tier-wrap', 'id_edit_dep_tier_id', currentEditCover);
+
+        function wireChildCoverPreview(prefix, wrapId, textId) {
+          const relSel = document.getElementById('id_' + prefix + '-relationship');
+          const dobInput = document.getElementById('id_' + prefix + '-date_of_birth');
+          const wrap = document.getElementById(wrapId);
+          const textEl = document.getElementById(textId);
+          if (!relSel || !dobInput || !wrap || !textEl) return;
+
+          function refreshChildPreview() {
+            const rel = (relSel.value || '').trim();
+            const age = calcDepAge(dobInput.value);
+            if (rel !== 'Child' || age === null || age < 0) {
+              wrap.classList.add('hidden');
+              textEl.textContent = '';
+              return;
+            }
+            const childMatches = depTiers
+              .filter(t => t.canonical_role === 'Child' && age >= t.age_from && age <= t.age_to)
+              .slice()
+              .sort((a, b) => a.cover - b.cover || a.premium - b.premium);
+
+            if (childMatches.length > 0) {
+              const t = childMatches[0];
+              const rateTxt = t.premium > 0 ? `+R${t.premium.toFixed(2)}/mo` : 'Included';
+              const covTxt = t.cover.toLocaleString('en-ZA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+              textEl.textContent = `Age ${age} (${t.age_from}–${t.age_to} yrs): R${covTxt} Cover — ${rateTxt}`;
+            } else {
+              textEl.textContent = `Age ${age} is over the Child age limit (0–21 yrs) — Cover R0.00. Choose Extended Family instead.`;
+            }
+            wrap.classList.remove('hidden');
+          }
+
+          relSel.addEventListener('change', refreshChildPreview);
+          dobInput.addEventListener('change', refreshChildPreview);
+          refreshChildPreview();
+        }
+
+        wireChildCoverPreview('dep', 'add-dep-child-cover-wrap', 'add-dep-child-cover-text');
+        wireChildCoverPreview('edit_dep', 'edit-dep-child-cover-wrap', 'edit-dep-child-cover-text');
 
         function parseSaId(raw) {
           const id = (raw || '').replace(/\D/g, '');

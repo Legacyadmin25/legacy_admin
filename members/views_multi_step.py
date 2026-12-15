@@ -46,6 +46,7 @@ from .services_policy_pricing import (
     get_plan_retail_base_premium,
     get_plan_tiers,
     get_remaining_allowances,
+    normalize_child_tiers,
     recalculate_policy_pricing,
     resolve_dependent_tier,
 )
@@ -585,12 +586,16 @@ def step4_children_info(request, policy):
 
     all_tiers = get_plan_tiers(policy.plan)
     main_cover = _to_money(getattr(policy.plan, 'main_cover', 0) or 0)
-    child_tiers = [t for t in all_tiers if t['canonical_role'] == 'Child']
-    if not child_tiers and allowances['children_allowed'] > 0:
-        child_tiers = build_statutory_child_tier_specs(
+    raw_child_tiers = [t for t in all_tiers if t['canonical_role'] == 'Child']
+    child_tiers = (
+        normalize_child_tiers(
+            raw_child_tiers,
             policy.plan.main_cover,
             getattr(policy.plan, 'main_uw_cover', None),
         )
+        if (raw_child_tiers or allowances['children_allowed'] > 0)
+        else []
+    )
 
     extended_tiers = [
         t for t in all_tiers

@@ -1777,3 +1777,97 @@ class Stage2PolicyServicingAndEnrollmentTests(TestCase):
         self.assertTrue(any('Could not update dependent' in m for m in msg_texts))
         self.assertContains(resp_invalid, 'Invalid South African ID number')
         self.assertContains(resp_invalid, 'Please fix the highlighted dependent errors below before saving.')
+
+    def test_child_statutory_age_limits_override_flat_child_tiers_and_preview(self):
+        import json
+        import re
+        from members.services_policy_pricing import resolve_dependent_tier
+
+        # 1. Plan with a flat 0-21 R30,000 Child tier still resolves statutory age percentages
+        PlanMemberTier.objects.create(
+            plan=self.plan_a,
+            user_type='Child',
+            age_from=0,
+            age_to=21,
+            cover=Decimal('30000.00'),
+            premium=Decimal('0.00'),
+            underwriter_cover=Decimal('30000.00'),
+            underwriter_premium=Decimal('0.00'),
+        )
+        self.assertEqual(resolve_dependent_tier(self.plan_a, 'Child', 0)['cover_amount'], Decimal('3750.00'))
+        self.assertEqual(resolve_dependent_tier(self.plan_a, 'Child', 4)['cover_amount'], Decimal('7500.00'))
+        self.assertEqual(resolve_dependent_tier(self.plan_a, 'Child', 10)['cover_amount'], Decimal('15000.00'))
+        self.assertEqual(resolve_dependent_tier(self.plan_a, 'Child', 16)['cover_amount'], Decimal('30000.00'))
+
+        # 2. Stricter explicit child cap (R5,000 for 1-5) is preserved (never inflated to R7,500)
+        stricter_plan = Plan.objects.create(
+            name='Strict Child Plan',
+            template_code='STRICT30K',
+            scheme=self.scheme_a,
+            underwriter='Clientele',
+            policy_type='cash',
+            premium=Decimal('195.00'),
+            main_premium=Decimal('195.00'),
+            main_cover=Decimal('30000.00'),
+            main_uw_cover=Decimal('30000.00'),
+            main_uw_premium=Decimal('85.00'),
+        )
+        PlanMemberTier.objects.create(
+            plan=stricter_plan,
+            user_type='Child',
+            age_from=1,
+            age_to=5,
+            cover=Decimal('5000.00'),
+            premium=Decimal('0.00'),
+            underwriter_cover=Decimal('5000.00'),
+            underwriter_premium=Decimal('0.00'),
+        )
+        self.assertEqual(resolve_dependent_tier(stricter_plan, 'Child', 3)['cover_amount'], Decimal('5000.00'))
+
+        # 3. Editing an imported Dependent (stale R30,000 cover) to Child resolves age-limited cover
+        today = timezone.localdate()
+        dob_age_8 = date(today.year - 8, 1, 1)
+        dep = Dependent.objects.create(
+            policy=self.policy,
+            relationship='Dependent',
+            first_name='Amahle',
+            last_name='Dlamini',
+            gender='Female',
+            date_of_birth=dob_age_8,
+            id_number='',
+            cover_amount=Decimal('30000.00'),
+            premium_amount=Decimal('0.00'),
+        )
+        self.client.force_login(self.superuser)
+        detail_url = reverse('members:policy_detail', args=[self.policy.id])
+
+        resp_get = self.client.get(f"{detail_url}?tab=dependents&edit_dep_id={dep.id}")
+        self.assertEqual(resp_get.status_code, 200)
+        html = resp_get.content.decode('utf-8')
+        match = re.search(r'const depTiers = (\[.*?\]);', html)
+        self.assertIsNotNone(match)
+        dep_tiers = json.loads(match.group(1))
+        child_bands = [(t['age_from'], t['age_to'], t['cover']) for t in dep_tiers if t['canonical_role'] == 'Child']
+        self.assertEqual(
+            child_bands,
+            [(0, 0, 3750.0), (1, 5, 7500.0), (6, 13, 15000.0), (14, 21, 30000.0)],
+        )
+
+        resp_post = self.client.post(
+            f"{detail_url}?tab=dependents&edit_dep_id={dep.id}",
+            {
+                'update_dependent': '1',
+                'tab': 'dependents',
+                'edit_dep_id': str(dep.id),
+                'edit_dep-relationship': 'Child',
+                'edit_dep-id_number': '',
+                'edit_dep-first_name': 'Amahle',
+                'edit_dep-last_name': 'Dlamini',
+                'edit_dep-gender': 'Female',
+                'edit_dep-date_of_birth': dob_age_8.isoformat(),
+            },
+        )
+        self.assertEqual(resp_post.status_code, 302)
+        dep.refresh_from_db()
+        self.assertEqual(dep.relationship, 'Child')
+        self.assertEqual(dep.cover_amount, Decimal('15000.00'))
