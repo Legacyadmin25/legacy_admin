@@ -227,3 +227,30 @@ class UserSetupViewTests(TestCase):
 		self.assertEqual(linked_agent.postal_code, '4001')
 		self.assertTrue(linked_agent.code.startswith('RAPH-'))
 		self.assertNotEqual(linked_agent.code, '4001')
+
+		# 3. Creating a user with generate_enrollment_link returns to a fresh blank New User form
+		link_resp = self.client.post(
+			reverse('settings:user_create'),
+			{
+				'first_name': 'Siyabonga',
+				'last_name': 'Zulu',
+				'email': 'siya@raph.co.za',
+				'username': 'siya_zulu',
+				'password': 'Raph@2026!',
+				'confirm_password': 'Raph@2026!',
+				'branch': str(self.branch.pk),
+				'assigned_scheme': str(self.scheme.pk),
+				'is_active': 'on',
+				'generate_enrollment_link': 'on',
+				'enrollment_scheme': str(self.scheme.pk),
+			},
+			follow=True,
+		)
+		self.assertEqual(link_resp.status_code, 200)
+		redirect_url = link_resp.redirect_chain[-1][0]
+		self.assertIn(reverse('settings:user_setup'), redirect_url)
+		self.assertIn('generated_link=', redirect_url)
+		self.assertNotIn('/edit/', redirect_url)
+		self.assertContains(link_resp, 'New User')
+		self.assertContains(link_resp, 'Client Signup Link')
+		self.assertEqual(link_resp.context['form'].initial, {})

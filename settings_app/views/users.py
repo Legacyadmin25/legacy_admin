@@ -204,7 +204,7 @@ class UserCreateView(UserEnrollmentLinkMixin, LoginRequiredMixin, CreateView):
         messages.success(self.request, f"User '{self.object.username}' created successfully.")
         link = self._maybe_create_enrollment_link(self.object, form)
         if link:
-            return redirect(f"{reverse('settings:user_edit', args=[self.object.pk])}?generated_link={link.pk}")
+            return redirect(f"{reverse('settings:user_setup')}?generated_link={link.pk}")
         return response
 
 
@@ -234,7 +234,7 @@ class UserUpdateView(UserEnrollmentLinkMixin, LoginRequiredMixin, UpdateView):
         messages.success(self.request, f"User '{self.object.username}' updated successfully.")
         link = self._maybe_create_enrollment_link(self.object, form)
         if link:
-            return redirect(f"{reverse('settings:user_edit', args=[self.object.pk])}?generated_link={link.pk}")
+            return redirect(f"{reverse('settings:user_setup')}?generated_link={link.pk}")
         return response
 
 

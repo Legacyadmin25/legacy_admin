@@ -20,6 +20,7 @@
     </div>
 
     <form method="post"
+          autocomplete="off"
           action="{% if editing %}{% url 'settings:user_edit' form.instance.pk %}{% else %}{% url 'settings:user_create' %}{% endif %}"
           class="space-y-5">
       {% csrf_token %}
@@ -107,12 +108,12 @@
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 items-start">
           <div>
             <label class="block text-xs font-semibold text-slate-300 mb-1">Username <span class="text-red-400">*</span></label>
-            {% render_field form.username class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
+            {% render_field form.username class="w-full px-3 py-1.5 text-sm border rounded-lg" autocomplete="off" %}
             {% if form.username.errors %}<p class="text-xs text-red-400 mt-1">{{ form.username.errors.0 }}</p>{% endif %}
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-300 mb-1">Password {% if not editing %}<span class="text-red-400">*</span>{% endif %}</label>
-            {% render_field form.password class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
+            {% render_field form.password class="w-full px-3 py-1.5 text-sm border rounded-lg" autocomplete="new-password" %}
             {% if form.password.errors %}
               <p class="text-xs text-red-400 mt-1">{{ form.password.errors.0 }}</p>
             {% endif %}
@@ -126,7 +127,7 @@
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-300 mb-1">Confirm Password {% if not editing %}<span class="text-red-400">*</span>{% endif %}</label>
-            {% render_field form.confirm_password class="w-full px-3 py-1.5 text-sm border rounded-lg" %}
+            {% render_field form.confirm_password class="w-full px-3 py-1.5 text-sm border rounded-lg" autocomplete="new-password" %}
             {% if form.confirm_password.errors %}
               <p class="text-xs text-red-400 mt-1">{{ form.confirm_password.errors.0 }}</p>
             {% endif %}
