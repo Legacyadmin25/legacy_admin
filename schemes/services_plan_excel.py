@@ -549,6 +549,18 @@ def _extract_age_band_from_name(name):
 def _infer_rules_from_plan_row(plan_type_group, plan_name, max_members, has_extended_addons):
     """Infer allowance rules for 1-tab underwriter workbooks (e.g. RMA) lacking a Plan Rules tab."""
     label = f"{plan_type_group or ''} {plan_name or ''}".upper()
+    m_plus = re.search(r'(?:MEMBER|\bM)\s*\+\s*(\d+)', label)
+    if m_plus:
+        ext_count = int(m_plus.group(1))
+        return {
+            'plan_type_group': str(plan_type_group or '').strip(),
+            'spouses_allowed': 1,
+            'children_allowed': 6,
+            'extended_allowed': ext_count,
+            'spouse_counts_as_extended': True,
+            'total_extended_and_spouse_allowed': ext_count,
+        }
+
     if 'FAMILY' in label:
         spouses_allowed = 1
         children_allowed = max(0, max_members - 2) if max_members >= 2 else 6
@@ -943,7 +955,7 @@ def import_executive_master_workbook(
                 rules_matched += 1
                 if not plan_type_group:
                     plan_type_group = rule['plan_type_group']
-            elif has_ext_addons or not rules_by_code:
+            else:
                 rule = _infer_rules_from_plan_row(
                     plan_type_group,
                     item['plan_name'],

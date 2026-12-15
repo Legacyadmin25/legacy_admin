@@ -1977,3 +1977,70 @@ class Stage2PolicyServicingAndEnrollmentTests(TestCase):
         self.assertTrue(
             any(t['canonical_role'] == 'Extended Family' and t['cover'] == 30000.0 and t['premium'] == 0.0 for t in dep_tiers)
         )
+
+    def test_member_plus_n_plan_with_zero_db_allowances_syncs_included_extended_cover(self):
+        from schemes.services_plan_excel import _infer_rules_from_plan_row
+
+        inferred = _infer_rules_from_plan_row('', 'CNT MEMBER + 9 PLAN - (18 - 64) - R30 000', 16, False)
+        self.assertEqual(inferred['extended_allowed'], 9)
+        self.assertEqual(inferred['spouses_allowed'], 1)
+        self.assertEqual(inferred['children_allowed'], 6)
+        self.assertTrue(inferred['spouse_counts_as_extended'])
+        self.assertEqual(inferred['total_extended_and_spouse_allowed'], 9)
+
+        # Simulate live DB plan where allowances were saved as 0/0/0 on import
+        plan_zero_allow = Plan.objects.create(
+            name='CNT MEMBER + 9 PLAN - (18 - 64) - R30 000',
+            template_code='CNT_M9_ZERO',
+            scheme=self.scheme_a,
+            underwriter='Clientele',
+            policy_type='cash',
+            premium=Decimal('495.00'),
+            main_premium=Decimal('495.00'),
+            main_cover=Decimal('30000.00'),
+            main_uw_cover=Decimal('30000.00'),
+            main_uw_premium=Decimal('300.00'),
+            spouses_allowed=0,
+            children_allowed=0,
+            extended_allowed=0,
+            total_extended_and_spouse_allowed=0,
+            dependent_min_age=0,
+            dependent_max_age=99,
+        )
+        self.policy.plan = plan_zero_allow
+        self.policy.cover_amount = Decimal('30000.00')
+        self.policy.premium_amount = Decimal('495.00')
+        self.policy.save()
+
+        today = timezone.localdate()
+        ext_dep = Dependent.objects.create(
+            policy=self.policy,
+            relationship='Extended Family',
+            first_name='Shumani',
+            last_name='Raphunga',
+            gender='Female',
+            date_of_birth=date(1979, 7, 23),
+            cover_amount=Decimal('0.00'),
+            premium_amount=Decimal('0.00'),
+        )
+        infant_dep = Dependent.objects.create(
+            policy=self.policy,
+            relationship='Child',
+            first_name='Ondwela',
+            last_name='Raphunga',
+            gender='Female',
+            date_of_birth=today,
+            cover_amount=Decimal('0.00'),
+            premium_amount=Decimal('0.00'),
+        )
+
+        self.client.force_login(self.superuser)
+        resp = self.client.get(f"{reverse('members:policy_detail', args=[self.policy.id])}?tab=dependents")
+        self.assertEqual(resp.status_code, 200)
+
+        ext_dep.refresh_from_db()
+        infant_dep.refresh_from_db()
+        self.assertEqual(ext_dep.cover_amount, Decimal('30000.00'))
+        self.assertEqual(ext_dep.premium_amount, Decimal('0.00'))
+        self.assertEqual(infant_dep.cover_amount, Decimal('3750.00'))
+        self.assertEqual(infant_dep.premium_amount, Decimal('0.00'))

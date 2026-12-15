@@ -43,6 +43,7 @@ from import_data.models import BranchAIImportBatch, BranchAIImportRow, ImportLog
 from members.models import Dependent, Member, Policy
 from members.services_policy_pricing import (
     calculate_age,
+    plan_includes_extended_members,
     recalculate_policy_pricing,
     resolve_dependent_tier,
 )
@@ -571,10 +572,7 @@ def _sync_dependent_row_pricing(row):
         dep_age,
         selected_cover=row.underwriter_cover if tier_role == 'Extended Family' else None,
     )
-    plan_includes_extended = bool(
-        int(getattr(row.matched_plan, 'extended_allowed', 0) or 0) > 0
-        or int(getattr(row.matched_plan, 'total_extended_and_spouse_allowed', 0) or 0) > 0
-    )
+    plan_includes_extended = plan_includes_extended_members(row.matched_plan)
     if (
         tier_info.get('matched_tier')
         or (tier_role in ('Child', 'Spouse') and not tier_info.get('out_of_age_range'))
@@ -1752,10 +1750,7 @@ def branch_ai_import_commit(request, batch_id):
                     dep_age,
                     selected_cover=r.underwriter_cover if dep_rel == 'Extended Family' else None,
                 )
-                plan_includes_extended = bool(
-                    int(getattr(policy.plan, 'extended_allowed', 0) or 0) > 0
-                    or int(getattr(policy.plan, 'total_extended_and_spouse_allowed', 0) or 0) > 0
-                )
+                plan_includes_extended = plan_includes_extended_members(policy.plan)
                 if (
                     tier_info.get('matched_tier')
                     or (dep_rel == 'Child' and not tier_info.get('out_of_age_range'))

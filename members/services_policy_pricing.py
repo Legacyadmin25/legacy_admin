@@ -1,6 +1,7 @@
 """Centralized policy pricing, tier resolution, and dependent allowance helpers."""
 
 from decimal import Decimal, ROUND_HALF_UP
+import re
 from django.utils import timezone
 
 from schemes.models import PlanTier
@@ -14,6 +15,19 @@ STATUTORY_CHILD_COVER_BANDS = (
     (6, 13, Decimal('0.50'), '6–13 years (50%)'),
     (14, 21, Decimal('1.00'), '14–21 years (100%)'),
 )
+
+
+def plan_includes_extended_members(plan):
+    """Return True if a plan covers extended family members by allowance or MEMBER + N name."""
+    if not plan:
+        return False
+    if (
+        int(getattr(plan, 'extended_allowed', 0) or 0) > 0
+        or int(getattr(plan, 'total_extended_and_spouse_allowed', 0) or 0) > 0
+    ):
+        return True
+    label = f"{getattr(plan, 'plan_type_group', '') or ''} {getattr(plan, 'name', '') or ''}"
+    return bool(re.search(r'(?:MEMBER|\bM)\s*\+\s*\d+', label, re.IGNORECASE))
 
 
 def _to_money(value):
@@ -243,10 +257,7 @@ def resolve_dependent_tier(plan, relationship, age, selected_tier_id=None, selec
     if not tiers:
         min_age = int(getattr(plan, 'dependent_min_age', 0) or 0)
         max_age = int(getattr(plan, 'dependent_max_age', 99) or 99)
-        if canonical_role == 'Extended Family' and max_age <= 0 and (
-            int(getattr(plan, 'extended_allowed', 0) or 0) > 0
-            or int(getattr(plan, 'total_extended_and_spouse_allowed', 0) or 0) > 0
-        ):
+        if canonical_role == 'Extended Family' and max_age <= 0 and plan_includes_extended_members(plan):
             max_age = 99
         if canonical_role == 'Child':
             eff_max_child_age = min(max_age, 21) if max_age >= 0 else 21
@@ -348,6 +359,14 @@ def resolve_dependent_tier(plan, relationship, age, selected_tier_id=None, selec
 
     premium_amt = matched['premium_decimal']
     cover_amt = matched['cover_decimal']
+    if (
+        canonical_role == 'Extended Family'
+        and cover_amt == Decimal('0.00')
+        and premium_amt == Decimal('0.00')
+        and main_cover > 0
+        and plan_includes_extended_members(plan)
+    ):
+        cover_amt = main_cover
     if canonical_role == 'Child' and main_cover > 0 and age is not None and 0 <= age <= 21:
         stat_cover, _ = get_statutory_child_cover(main_cover, age)
         if stat_cover is not None:
@@ -495,10 +514,7 @@ def sync_missing_included_dependent_covers(policy):
     if not policy or not getattr(policy, 'pk', None) or not getattr(policy, 'plan_id', None):
         return 0
     plan = policy.plan
-    plan_includes_extended = bool(
-        int(getattr(plan, 'extended_allowed', 0) or 0) > 0
-        or int(getattr(plan, 'total_extended_and_spouse_allowed', 0) or 0) > 0
-    )
+    plan_includes_extended = plan_includes_extended_members(plan)
     updated = 0
     for dep in policy.dependents.all():
         if _to_money(dep.cover_amount) > Decimal('0.00') or _to_money(dep.premium_amount) > Decimal('0.00'):

@@ -27,6 +27,7 @@ from members.services_policy_pricing import (
     get_plan_tiers,
     get_remaining_allowances,
     normalize_child_tiers,
+    plan_includes_extended_members,
     recalculate_policy_pricing,
     resolve_dependent_tier,
     sync_missing_included_dependent_covers,
@@ -844,10 +845,7 @@ def policy_detail(request, policy_id):
         if (
             main_cov > 0
             and not any(t['canonical_role'] == 'Extended Family' for t in other_tiers)
-            and (
-                int(getattr(policy.plan, 'extended_allowed', 0) or 0) > 0
-                or int(getattr(policy.plan, 'total_extended_and_spouse_allowed', 0) or 0) > 0
-            )
+            and plan_includes_extended_members(policy.plan)
         ):
             ext_min_age = int(getattr(policy.plan, 'dependent_min_age', 0) or 0)
             ext_max_age = int(getattr(policy.plan, 'dependent_max_age', 99) or 99) or 99
