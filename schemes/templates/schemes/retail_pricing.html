@@ -4,16 +4,6 @@
 
 {% block content %}
 <div class="space-y-6">
-  {% if messages %}
-    <div class="space-y-2">
-      {% for message in messages %}
-        <div class="rounded-xl border px-4 py-3 text-sm {% if 'error' in message.tags %}border-rose-400/40 bg-rose-950/60 text-rose-100{% elif 'warning' in message.tags %}border-amber-400/40 bg-amber-950/60 text-amber-100{% else %}border-emerald-400/40 bg-emerald-950/60 text-emerald-100{% endif %}">
-          {{ message }}
-        </div>
-      {% endfor %}
-    </div>
-  {% endif %}
-
   {% if error %}
     <div class="rounded-xl border border-amber-400/40 bg-amber-950/40 p-6 text-amber-100">
       <h1 class="text-xl font-bold mb-2">My Retail Pricing</h1>
@@ -59,7 +49,7 @@
   <!-- Plan Retail Pricing Cards -->
   <div class="grid grid-cols-1 gap-5">
     {% for card in plan_cards %}
-    <section class="rounded-xl border border-gray-200 bg-white text-gray-900 shadow-sm overflow-hidden"
+    <section class="rounded-xl border {% if not card.is_active %}border-rose-200 bg-white/95 opacity-80{% else %}border-gray-200 bg-white{% endif %} text-gray-900 shadow-sm overflow-hidden"
       x-data="{
         wholesale: {{ card.wholesale_rate|floatformat:2 }},
         retail: {{ card.retail_rate|floatformat:2 }},
@@ -78,6 +68,61 @@
           return r < this.wholesale;
         }
       }">
+      <!-- Visibility & Active Status Bar (kept outside retail price form) -->
+      <div class="flex flex-wrap items-center justify-between gap-2 bg-gray-50 px-5 py-2.5 border-b border-gray-200 text-xs">
+        <div class="flex flex-wrap items-center gap-2">
+          {% if card.is_active %}
+            <span class="inline-flex items-center rounded-full bg-emerald-100 px-2.5 py-0.5 font-semibold text-emerald-800">
+              <i class="fa-solid fa-circle-check mr-1"></i> Active
+            </span>
+          {% else %}
+            <span class="inline-flex items-center rounded-full bg-rose-100 px-2.5 py-0.5 font-semibold text-rose-800">
+              <i class="fa-solid fa-ban mr-1"></i> Inactive (Excluded everywhere)
+            </span>
+          {% endif %}
+          {% if card.is_diy_visible %}
+            <span class="inline-flex items-center rounded-full bg-sky-100 px-2.5 py-0.5 font-semibold text-sky-800">
+              <i class="fa-solid fa-globe mr-1"></i> Visible on DIY
+            </span>
+          {% else %}
+            <span class="inline-flex items-center rounded-full bg-slate-200 px-2.5 py-0.5 font-semibold text-slate-700">
+              <i class="fa-solid fa-eye-slash mr-1"></i> Hidden on DIY (Staff Only)
+            </span>
+          {% endif %}
+        </div>
+
+        {% if can_edit %}
+        <div class="flex flex-wrap items-center gap-2">
+          <form method="post" action="{% url 'schemes:toggle_plan_visibility' scheme.pk card.id %}" class="inline">
+            {% csrf_token %}
+            <input type="hidden" name="toggle_field" value="is_diy_visible">
+            <input type="hidden" name="next" value="{{ request.path }}">
+            <button type="submit"
+                    class="rounded-md border px-2.5 py-1 font-semibold transition {% if card.is_diy_visible %}border-sky-300 bg-white text-sky-800 hover:bg-sky-50{% else %}border-slate-300 bg-white text-slate-700 hover:bg-slate-100{% endif %}">
+              {% if card.is_diy_visible %}
+                <i class="fa-solid fa-eye-slash mr-1"></i> Hide from DIY
+              {% else %}
+                <i class="fa-solid fa-eye mr-1"></i> Show on DIY
+              {% endif %}
+            </button>
+          </form>
+          <form method="post" action="{% url 'schemes:toggle_plan_visibility' scheme.pk card.id %}" class="inline">
+            {% csrf_token %}
+            <input type="hidden" name="toggle_field" value="is_active">
+            <input type="hidden" name="next" value="{{ request.path }}">
+            <button type="submit"
+                    class="rounded-md border px-2.5 py-1 font-semibold transition {% if card.is_active %}border-rose-300 bg-white text-rose-700 hover:bg-rose-50{% else %}border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100{% endif %}">
+              {% if card.is_active %}
+                <i class="fa-solid fa-power-off mr-1"></i> Deactivate
+              {% else %}
+                <i class="fa-solid fa-rotate-left mr-1"></i> Reactivate
+              {% endif %}
+            </button>
+          </form>
+        </div>
+        {% endif %}
+      </div>
+
       <form method="post" action="{% url 'schemes:request_retail_markup' scheme.pk card.id %}" class="p-5 space-y-4">
         {% csrf_token %}
         <input type="hidden" name="next" value="{{ request.path }}">
@@ -186,7 +231,7 @@
     </section>
     {% empty %}
     <div class="rounded-xl border border-gray-200 bg-white p-8 text-center text-gray-500">
-      No active plans configured under {{ scheme.name }} yet.
+      No plans configured under {{ scheme.name }} yet.
     </div>
     {% endfor %}
   </div>

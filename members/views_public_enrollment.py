@@ -105,7 +105,7 @@ class PublicEnrollmentStartView(View):
             'scheme': link.scheme,
             'branch': link.branch,
             'agent': link.agent,
-            'plans': link.scheme.plans.filter(is_active=True),
+            'plans': link.scheme.plans.filter(is_active=True, is_diy_visible=True, is_master_template=False),
         }
         
         return render(request, self.template_name, context)
@@ -236,7 +236,7 @@ class Step3PlanSelectionView(FormView):
         if scheme_id:
             scheme = Scheme.objects.get(id=scheme_id)
             context['scheme'] = scheme
-            context['plans'] = scheme.plans.filter(is_active=True)
+            context['plans'] = scheme.plans.filter(is_active=True, is_diy_visible=True, is_master_template=False)
         
         return context
     

@@ -117,7 +117,9 @@ def retail_pricing_workspace(request, scheme_id=None):
     else:
         scheme = accessible_schemes.first()
 
-    plans = Plan.objects.filter(scheme=scheme, is_active=True).order_by('template_code', 'name')
+    plans = Plan.objects.filter(scheme=scheme, is_master_template=False).order_by(
+        '-is_active', '-is_diy_visible', 'template_code', 'name'
+    )
     pending_by_plan = {}
     for req in RetailMarkupRequest.objects.filter(scheme=scheme, status='pending').order_by('-created_at'):
         pending_by_plan.setdefault(req.plan_id, req)
@@ -149,6 +151,8 @@ def retail_pricing_workspace(request, scheme_id=None):
             'retail_rate': retail,
             'scheme_markup': markup,
             'scheme_margin_pct': margin_pct,
+            'is_active': bool(plan.is_active),
+            'is_diy_visible': bool(plan.is_diy_visible),
             'pending_request': pending_by_plan.get(plan.pk),
             'tiers': _scheme_safe_tiers_for_plan(plan),
         })
@@ -196,6 +200,56 @@ def toggle_direct_retail_pricing(request, scheme_id):
 
     state_label = 'enabled (parlour updates apply immediately)' if scheme.allow_direct_retail_pricing else 'disabled (Branch Owner approval required)'
     messages.success(request, f'Direct retail pricing for "{scheme.name}" is now {state_label}.')
+    return redirect('schemes:retail_pricing_scheme', scheme_id=scheme.pk)
+
+
+@login_required
+@require_POST
+def toggle_plan_visibility(request, scheme_id, plan_id):
+    """Toggle a scheme plan's `is_diy_visible` or `is_active` flag in 1 click."""
+    scheme = get_object_or_404(Scheme.objects.select_related('branch'), pk=scheme_id)
+    if not can_submit_retail_markup(request.user, scheme):
+        raise PermissionDenied('You do not have permission to manage plans for this scheme.')
+
+    plan = get_object_or_404(Plan, pk=plan_id, scheme=scheme, is_master_template=False)
+    toggle_field = (request.POST.get('toggle_field') or '').strip()
+    if toggle_field not in ('is_diy_visible', 'is_active'):
+        messages.error(request, 'Invalid visibility toggle requested.')
+        return redirect('schemes:retail_pricing_scheme', scheme_id=scheme.pk)
+
+    old_val = bool(getattr(plan, toggle_field))
+    new_val = not old_val
+    setattr(plan, toggle_field, new_val)
+    plan.save(update_fields=[toggle_field])
+
+    try:
+        from audit.models import AuditLog
+        AuditLog.log_update(
+            plan,
+            user=request.user,
+            request=request,
+            changes={toggle_field: {'old': old_val, 'new': new_val}},
+        )
+    except Exception:
+        pass
+
+    if toggle_field == 'is_diy_visible':
+        msg = (
+            f'"{plan.name}" is now visible on DIY client links.'
+            if new_val
+            else f'"{plan.name}" is now hidden on DIY links (still available to staff).'
+        )
+    else:
+        msg = (
+            f'"{plan.name}" is now Active (available for sales).'
+            if new_val
+            else f'"{plan.name}" has been marked Inactive (hidden from staff and DIY).'
+        )
+    messages.success(request, msg)
+
+    next_url = (request.POST.get('next') or '').strip()
+    if next_url.startswith('/'):
+        return redirect(next_url)
     return redirect('schemes:retail_pricing_scheme', scheme_id=scheme.pk)
 
 

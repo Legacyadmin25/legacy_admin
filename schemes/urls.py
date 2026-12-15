@@ -19,6 +19,7 @@ from schemes.views_markup import (
     review_retail_markup_request,
     submit_retail_markup_request,
     toggle_direct_retail_pricing,
+    toggle_plan_visibility,
 )
 
 app_name = 'schemes'
@@ -42,6 +43,7 @@ urlpatterns = [
     path('<int:scheme_id>/retail-pricing/', retail_pricing_workspace, name='retail_pricing_scheme'),
     path('<int:scheme_id>/retail-pricing/toggle-direct/', toggle_direct_retail_pricing, name='toggle_direct_retail_pricing'),
     path('<int:scheme_id>/plans/<int:plan_id>/request-retail-markup/', submit_retail_markup_request, name='request_retail_markup'),
+    path('<int:scheme_id>/plans/<int:plan_id>/toggle-visibility/', toggle_plan_visibility, name='toggle_plan_visibility'),
     path('markup-requests/', retail_markup_request_list, name='retail_markup_requests'),
     path('markup-requests/<int:pk>/review/', review_retail_markup_request, name='review_retail_markup_request'),
 ]

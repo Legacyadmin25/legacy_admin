@@ -221,7 +221,9 @@ class PlanSelectionPublicForm(forms.ModelForm):
         if scheme:
             self.fields['plan'].queryset = Plan.objects.filter(
                 scheme=scheme,
-                is_active=True
+                is_active=True,
+                is_diy_visible=True,
+                is_master_template=False,
             ).order_by('premium')
         
         # Payment method choices

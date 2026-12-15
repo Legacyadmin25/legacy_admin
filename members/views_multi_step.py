@@ -301,7 +301,13 @@ def step2_policy_details(request, policy):
 
     if public_context['is_public_enrollment']:
         schemes_qs = Scheme.objects.filter(pk=public_context['scheme_id'], active=True)
-        plans_qs = age_filtered_plans.filter(scheme_id=public_context['scheme_id'])
+        plans_qs = age_filtered_plans.filter(
+            scheme_id=public_context['scheme_id'],
+            is_diy_visible=True,
+        )
+    elif not request.user.is_authenticated:
+        schemes_qs = Scheme.objects.none()
+        plans_qs = Plan.objects.none()
     elif request.user.is_superuser or user_has_role(request.user, 'Administrator'):
         schemes_qs = Scheme.objects.filter(active=True)
         plans_qs = age_filtered_plans.filter(scheme__in=schemes_qs)

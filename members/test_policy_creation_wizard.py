@@ -254,6 +254,61 @@ class PolicyCreationWizardTests(TestCase):
         skip_get = self.client.get(reverse('members:step3_spouse_info', args=[policy.pk]))
         self.assertRedirects(skip_get, reverse('members:step4_children_info', args=[policy.pk]))
 
+    def test_step2_diy_excludes_hidden_plans_while_staff_keeps_them(self):
+        self.family_plan.is_diy_visible = False
+        self.family_plan.save(update_fields=['is_diy_visible'])
+
+        # 1. Staff user still sees both Single (DIY visible) & Family (Staff-only)
+        self.client.force_login(self.superuser)
+        staff_policy = self._create_member_step1(age_years=35)
+        staff_res = self.client.get(reverse('members:step2_policy_details', args=[staff_policy.pk]))
+        self.assertEqual(staff_res.status_code, 200)
+        staff_plan_ids = [p['id'] for p in staff_res.context['plans_data']]
+        self.assertIn(self.single_plan.pk, staff_plan_ids)
+        self.assertIn(self.family_plan.pk, staff_plan_ids)
+
+        # 2. Public DIY enrollment excludes is_diy_visible=False both on GET and POST
+        anon = self.client_class()
+        link = EnrollmentLink.objects.create(
+            scheme=self.scheme,
+            branch=self.branch,
+            agent=self.agent,
+            is_active=True,
+        )
+        anon.post(reverse('public_enrollment:start', args=[link.token]))
+
+        dob = timezone.now().date().replace(year=timezone.now().date().year - 35, month=6, day=15)
+        sa_id = make_sa_id(dob, male=True)
+        step1_res = anon.post(reverse('members:step1_personal'), data={
+            'title': 'Mr',
+            'first_name': 'Diy',
+            'last_name': 'Client',
+            'id_number': sa_id,
+            'date_of_birth': dob.isoformat(),
+            'gender': 'Male',
+            'phone_number': '0829991111',
+            'email': 'diy@example.com',
+            'marital_status': 'Single',
+            'physical_address_line_1': '10 Long St',
+            'physical_address_city': 'Cape Town',
+            'physical_address_postal_code': '8001',
+        })
+        self.assertEqual(step1_res.status_code, 302)
+        diy_policy = Policy.objects.latest('id')
+        diy_res = anon.get(reverse('members:step2_policy_details', args=[diy_policy.pk]))
+        self.assertEqual(diy_res.status_code, 200)
+        diy_plan_ids = [p['id'] for p in diy_res.context['plans_data']]
+        self.assertIn(self.single_plan.pk, diy_plan_ids)
+        self.assertNotIn(self.family_plan.pk, diy_plan_ids)
+
+        bad_post = anon.post(
+            reverse('members:step2_policy_details', args=[diy_policy.pk]),
+            data={'plan': self.family_plan.pk, 'start_date': timezone.now().date().isoformat()},
+        )
+        self.assertEqual(bad_post.status_code, 200)
+        diy_policy.refresh_from_db()
+        self.assertIsNone(diy_policy.plan_id)
+
     def test_step4_extended_pricing_tiers_and_combined_spouse_cap(self):
         self.client.force_login(self.superuser)
         policy = self._create_member_step1(age_years=35)

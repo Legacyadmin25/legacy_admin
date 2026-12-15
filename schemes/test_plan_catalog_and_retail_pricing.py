@@ -1118,3 +1118,45 @@ class PlanCatalogAndParlourRetailPricingTests(TestCase):
             },
         )
         self.assertEqual(forbidden_bulk.status_code, 403)
+
+    def test_retail_pricing_toggle_diy_and_active_visibility_with_permissions(self):
+        pulled = pull_plan_from_code(
+            plan_code='GR-FAM-10K',
+            target_scheme=self.parlour_scheme,
+            master_plan_id=self.master_plan.pk,
+            underwriter='Guardrisk',
+            user=self.branch_user,
+        )
+        self.assertTrue(pulled.is_active)
+        self.assertTrue(pulled.is_diy_visible)
+
+        toggle_url = reverse('schemes:toggle_plan_visibility', args=[self.parlour_scheme.pk, pulled.pk])
+
+        # 1. Read-only / unrelated user is forbidden (403)
+        other_user = User.objects.create_user(username='other_scheme_mgr', password='Password123!')
+        other_user.groups.add(self.scheme_group)
+        self.client.force_login(other_user)
+        self.assertEqual(self.client.post(toggle_url, {'toggle_field': 'is_diy_visible'}).status_code, 403)
+
+        # 2. Assigned Scheme Manager can hide plan from DIY (remains Active for staff)
+        self.client.force_login(self.scheme_user)
+        r1 = self.client.post(toggle_url, {'toggle_field': 'is_diy_visible'})
+        self.assertEqual(r1.status_code, 302)
+        pulled.refresh_from_db()
+        self.assertFalse(pulled.is_diy_visible)
+        self.assertTrue(pulled.is_active)
+
+        # 3. Assigned Scheme Manager can deactivate plan, and it stays visible in Retail Pricing so it can be re-enabled
+        r2 = self.client.post(toggle_url, {'toggle_field': 'is_active'})
+        self.assertEqual(r2.status_code, 302)
+        pulled.refresh_from_db()
+        self.assertFalse(pulled.is_active)
+
+        ws = self.client.get(reverse('schemes:retail_pricing_scheme', args=[self.parlour_scheme.pk]))
+        self.assertEqual(ws.status_code, 200)
+        ws_html = ws.content.decode('utf-8')
+        self.assertIn(pulled.name, ws_html)
+        self.assertIn('Reactivate', ws_html)
+        self.assertIn('Show on DIY', ws_html)
+        self.assertNotIn('Net Risk', ws_html)
+        self.assertNotIn('Binder Rate', ws_html)
