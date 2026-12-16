@@ -1573,3 +1573,158 @@ class AIBranchImportTests(TestCase):
         self.assertEqual(commit_b.status_code, 302)
         self.assertTrue(Policy.objects.filter(membership_number='UNCHECK01').exists())
         self.assertTrue(Policy.objects.filter(membership_number='UNCHECK02').exists())
+
+    def test_ai_branch_import_reimport_updates_existing_policy_instead_of_duplicating(self):
+        self.client.force_login(self.user)
+
+        batch1 = BranchAIImportBatch.objects.create(
+            branch=self.branch,
+            default_scheme=self.scheme,
+            created_by=self.user,
+            source_filename='nbi_import_1.xlsx',
+            status='STAGED',
+            total_rows=3,
+            valid_rows=3,
+            error_rows=0,
+        )
+        BranchAIImportRow.objects.create(
+            batch=batch1,
+            sheet_name='Sheet1',
+            row_number=2,
+            scheme_name=self.scheme.name,
+            policy_number='NBI0006',
+            relationship_type='Main member',
+            first_name='Thabo',
+            last_name='Mokoena',
+            id_number='8001015009087',
+            phone_number='0821112222',
+            address='12 Main Rd',
+            plan_name=self.plan.name,
+            matched_plan=self.plan,
+            retail_premium=Decimal('150.00'),
+            validation_status='OK',
+            include_in_import=True,
+        )
+        BranchAIImportRow.objects.create(
+            batch=batch1,
+            sheet_name='Sheet1',
+            row_number=3,
+            scheme_name=self.scheme.name,
+            policy_number='NBI0006',
+            relationship_type='Spouse',
+            first_name='Nomsa',
+            last_name='Mokoena',
+            id_number='8203030009081',
+            validation_status='OK',
+            include_in_import=True,
+        )
+        BranchAIImportRow.objects.create(
+            batch=batch1,
+            sheet_name='Sheet1',
+            row_number=4,
+            scheme_name=self.scheme.name,
+            policy_number='NBI0006',
+            relationship_type='Child',
+            first_name='Lethabo',
+            last_name='Mokoena',
+            id_number='1205055009083',
+            validation_status='OK',
+            include_in_import=True,
+        )
+        resp1 = self.client.post(reverse('import_data:branch_ai_import_commit', args=[batch1.pk]), {
+            'commit_options_submitted': '1',
+            'commit_scheme_id': str(self.scheme.pk),
+        })
+        self.assertEqual(resp1.status_code, 302)
+        self.assertEqual(Policy.objects.filter(scheme=self.scheme, membership_number='NBI0006').count(), 1)
+        orig_policy = Policy.objects.get(scheme=self.scheme, membership_number='NBI0006')
+        self.assertEqual(orig_policy.dependents.count(), 1)
+
+        # Second import of the same policy number under the same scheme:
+        # blank phone/address must NOT overwrite saved details, existing child must update,
+        # and new child must be added without creating a duplicate policy.
+        batch2 = BranchAIImportBatch.objects.create(
+            branch=self.branch,
+            default_scheme=self.scheme,
+            created_by=self.user,
+            source_filename='nbi_import_2.xlsx',
+            status='STAGED',
+            total_rows=4,
+            valid_rows=4,
+            error_rows=0,
+        )
+        BranchAIImportRow.objects.create(
+            batch=batch2,
+            sheet_name='Sheet1',
+            row_number=2,
+            scheme_name=self.scheme.name,
+            policy_number='NBI0006',
+            relationship_type='Main member',
+            first_name='Thabo Updated',
+            last_name='Mokoena',
+            id_number='8001015009087',
+            phone_number='',
+            address='',
+            plan_name=self.plan.name,
+            matched_plan=self.plan,
+            retail_premium=Decimal('175.00'),
+            validation_status='OK',
+            include_in_import=True,
+        )
+        BranchAIImportRow.objects.create(
+            batch=batch2,
+            sheet_name='Sheet1',
+            row_number=3,
+            scheme_name=self.scheme.name,
+            policy_number='NBI0006',
+            relationship_type='Spouse',
+            first_name='Nomsa Updated',
+            last_name='Mokoena',
+            id_number='8203030009081',
+            validation_status='OK',
+            include_in_import=True,
+        )
+        BranchAIImportRow.objects.create(
+            batch=batch2,
+            sheet_name='Sheet1',
+            row_number=4,
+            scheme_name=self.scheme.name,
+            policy_number='NBI0006',
+            relationship_type='Child',
+            first_name='Lethabo',
+            last_name='Mokoena',
+            id_number='1205055009083',
+            validation_status='OK',
+            include_in_import=True,
+        )
+        BranchAIImportRow.objects.create(
+            batch=batch2,
+            sheet_name='Sheet1',
+            row_number=5,
+            scheme_name=self.scheme.name,
+            policy_number='NBI0006',
+            relationship_type='Child',
+            first_name='Kagiso',
+            last_name='Mokoena',
+            id_number='1608085009081',
+            validation_status='OK',
+            include_in_import=True,
+        )
+        resp2 = self.client.post(reverse('import_data:branch_ai_import_commit', args=[batch2.pk]), {
+            'commit_options_submitted': '1',
+            'commit_scheme_id': str(self.scheme.pk),
+        })
+        self.assertEqual(resp2.status_code, 302)
+
+        matching = Policy.objects.filter(scheme=self.scheme, membership_number='NBI0006')
+        self.assertEqual(matching.count(), 1)
+        updated_policy = matching.first()
+        self.assertEqual(updated_policy.pk, orig_policy.pk)
+        self.assertEqual(updated_policy.premium_amount, Decimal('175.00'))
+        self.assertEqual(updated_policy.member.first_name, 'Thabo Updated')
+        self.assertEqual(updated_policy.member.phone_number, '0821112222')
+        self.assertEqual(updated_policy.member.physical_address_line_1, '12 Main Rd')
+        self.assertEqual(updated_policy.member.spouse_first_name, 'Nomsa Updated')
+        self.assertEqual(updated_policy.dependents.count(), 2)
+        self.assertEqual(updated_policy.dependents.filter(first_name='Lethabo').count(), 1)
+        self.assertEqual(updated_policy.dependents.filter(first_name='Kagiso').count(), 1)

@@ -198,25 +198,25 @@
 
   {% if scheme_action_tasks.total_policies_with_issues %}
   <!-- Action Required: Member Details to Fix -->
-  <section class="rounded-xl border border-amber-300 bg-white text-gray-900 shadow-sm overflow-hidden">
-    <div class="border-b border-amber-200 bg-amber-50 px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+  <section class="rounded-xl border border-amber-500/50 bg-slate-900/95 text-slate-100 shadow-lg overflow-hidden">
+    <div class="border-b border-amber-500/30 bg-amber-950/60 px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
       <div>
-        <h2 class="text-base font-bold text-amber-950 flex items-center gap-2">
-          <i class="fa-solid fa-triangle-exclamation text-amber-600"></i>
+        <h2 class="text-base font-bold text-amber-200 flex items-center gap-2">
+          <i class="fa-solid fa-triangle-exclamation text-amber-400"></i>
           Action Required &mdash; Member Details to Fix ({{ scheme_action_tasks.total_policies_with_issues }})
         </h2>
-        <p class="text-xs text-amber-800 mt-0.5">
+        <p class="text-xs text-slate-300 mt-0.5">
           Policies with missing cell numbers, missing addresses, or invalid/bypassed ID numbers. Each task clears automatically once fixed.
         </p>
       </div>
       <div class="flex flex-wrap gap-2 text-xs">
         {% if scheme_action_tasks.id_error_count %}
-          <span class="inline-flex items-center rounded-full bg-rose-100 px-2.5 py-1 font-semibold text-rose-800">
+          <span class="inline-flex items-center rounded-full bg-rose-500/25 border border-rose-500/40 px-2.5 py-1 font-semibold text-rose-200">
             {{ scheme_action_tasks.id_error_count }} ID issue(s)
           </span>
         {% endif %}
         {% if scheme_action_tasks.missing_contact_count %}
-          <span class="inline-flex items-center rounded-full bg-amber-100 px-2.5 py-1 font-semibold text-amber-800">
+          <span class="inline-flex items-center rounded-full bg-amber-500/25 border border-amber-500/40 px-2.5 py-1 font-semibold text-amber-200">
             {{ scheme_action_tasks.missing_contact_count }} Missing Cell / Address
           </span>
         {% endif %}
@@ -224,7 +224,7 @@
     </div>
     <div class="max-h-96 overflow-x-auto overflow-y-auto">
       <table class="min-w-full text-sm">
-        <thead class="bg-gray-50 text-xs uppercase text-gray-600 sticky top-0">
+        <thead class="bg-slate-800/90 text-xs uppercase text-slate-300 sticky top-0">
           <tr>
             <th class="px-4 py-2.5 text-left">Policy No.</th>
             <th class="px-3 py-2.5 text-left">Member</th>
@@ -233,22 +233,22 @@
             <th class="px-4 py-2.5 text-right">Action</th>
           </tr>
         </thead>
-        <tbody class="divide-y divide-gray-100">
+        <tbody class="divide-y divide-slate-800">
           {% for task in scheme_action_tasks.tasks %}
-          <tr class="hover:bg-amber-50/40">
-            <td class="px-4 py-2.5 font-mono text-xs font-semibold text-gray-900">
+          <tr class="hover:bg-slate-800/60">
+            <td class="px-4 py-2.5 font-mono text-xs font-semibold text-white">
               {{ task.policy.effective_policy_number }}
             </td>
-            <td class="px-3 py-2.5 font-medium text-gray-900">
+            <td class="px-3 py-2.5 font-medium text-slate-100">
               {{ task.policy.member.first_name }} {{ task.policy.member.last_name }}
             </td>
-            <td class="px-3 py-2.5 text-xs text-gray-600">
+            <td class="px-3 py-2.5 text-xs text-slate-300">
               {{ task.policy.member_branch|default:"—" }}
             </td>
             <td class="px-3 py-2.5">
               <div class="flex flex-wrap gap-1.5">
                 {% for issue in task.issues %}
-                  <span class="inline-flex items-center rounded px-2 py-0.5 text-[11px] font-semibold {% if issue.severity == 'error' %}bg-rose-100 text-rose-800{% else %}bg-amber-100 text-amber-800{% endif %}" title="{{ issue.detail }}">
+                  <span class="inline-flex items-center rounded px-2 py-0.5 text-[11px] font-semibold {% if issue.severity == 'error' %}bg-rose-500/25 text-rose-200 border border-rose-500/40{% else %}bg-amber-500/25 text-amber-200 border border-amber-500/40{% endif %}" title="{{ issue.detail }}">
                     {{ issue.label }}
                   </span>
                 {% endfor %}
@@ -256,7 +256,7 @@
             </td>
             <td class="px-4 py-2.5 text-right whitespace-nowrap">
               <a href="{% url 'members:policy_detail' task.policy.pk %}?tab={{ task.primary_tab }}"
-                 class="inline-flex items-center rounded-md bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700">
+                 class="inline-flex items-center rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 transition">
                 Fix Now &rarr;
               </a>
             </td>
@@ -266,9 +266,9 @@
       </table>
     </div>
     {% if scheme_action_tasks.total_policies_with_issues > scheme_action_tasks.tasks|length %}
-    <div class="border-t border-amber-100 bg-amber-50/50 px-5 py-2.5 text-xs text-amber-900">
+    <div class="border-t border-slate-800 bg-slate-800/60 px-5 py-2.5 text-xs text-slate-300">
       Showing top {{ scheme_action_tasks.tasks|length }} of {{ scheme_action_tasks.total_policies_with_issues }} policies &mdash; use
-      <a href="{% url 'reports:all_members_report' %}?scheme={{ scheme.pk }}&dq=issues" class="font-semibold underline">All Members Report (Issues Only)</a>
+      <a href="{% url 'reports:all_members_report' %}?scheme={{ scheme.pk }}&dq=issues" class="font-semibold text-amber-300 underline hover:text-amber-200">All Members Report (Issues Only)</a>
       for the full list.
     </div>
     {% endif %}
