@@ -29,6 +29,7 @@ from config.permissions import (
 from dashboard.services import build_financial_snapshot, parse_dashboard_month
 from members.models import Policy
 from members.models_public_enrollment import EnrollmentLink
+from members.services_data_quality import build_scheme_action_tasks
 from payments.models import PaymentAllocation
 from reports.services import get_plan_rate_breakdown
 from schemes.models import Plan, RetailMarkupRequest, Scheme
@@ -420,6 +421,7 @@ def scheme_dashboard(request, scheme_id):
         f"https://wa.me/?text={quote(f'Apply online for {scheme.name} funeral cover: {scheme_signup_url}')}"
         if scheme_signup_url else ''
     )
+    scheme_action_tasks = build_scheme_action_tasks(policies_qs, limit=25)
 
     return render(request, 'dashboard/scheme_dashboard.html', {
         'scheme': scheme,
@@ -437,6 +439,7 @@ def scheme_dashboard(request, scheme_id):
         'scheme_signup_url': scheme_signup_url,
         'scheme_full_signup_url': scheme_full_signup_url,
         'scheme_signup_whatsapp_url': scheme_signup_whatsapp_url,
+        'scheme_action_tasks': scheme_action_tasks,
         'trend_chart_json': json.dumps(trend_payload),
         'can_see_net_risk': can_see_net_risk,
         'can_see_binder': can_see_binder,

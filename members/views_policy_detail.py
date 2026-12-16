@@ -21,6 +21,7 @@ from audit.models import AuditLog
 from config.permissions import filter_by_user_scope, get_user_accessible_schemes, is_read_only_user, user_has_role
 from members.communications.models import EmailLog, SMSLog, WhatsAppLog
 from members.communications.sms_sender import normalize_phone_number, send_bulksms
+from members.services_data_quality import get_policy_data_issues
 from members.services_policy_pricing import (
     _to_money,
     calculate_age,
@@ -977,6 +978,10 @@ def policy_detail(request, policy_id):
     else:
         scheme_sub_branches_options = scheme_sub_branches
 
+    policy_data_issues = get_policy_data_issues(policy, dependents=dependents)
+    policy_issue_tabs = {item['tab'] for item in policy_data_issues}
+    policy_has_error_issues = any(item['severity'] == 'error' for item in policy_data_issues)
+
     context = {
         'policy': policy,
         'member': policy.member,
@@ -999,6 +1004,9 @@ def policy_detail(request, policy_id):
         'editing_dependent_cover': float(editing_dependent.cover_amount) if editing_dependent and editing_dependent.cover_amount is not None else '',
         'plan_allowances': get_remaining_allowances(policy),
         'scheme_sub_branches': scheme_sub_branches_options,
+        'policy_data_issues': policy_data_issues,
+        'policy_issue_tabs': policy_issue_tabs,
+        'policy_has_error_issues': policy_has_error_issues,
         'referring_agent_commission': referring_agent_commission,
         'referring_agent_rule': referring_agent_rule,
         'total_beneficiary_share': total_beneficiary_share,

@@ -2298,3 +2298,41 @@ class Stage2PolicyServicingAndEnrollmentTests(TestCase):
         )
         self.assertEqual(ben.first_name, 'Thandi Joyce')
         self.assertEqual(ben.last_name, 'Dlamini')
+
+    def test_member_detail_shows_data_quality_warnings_until_fixed(self):
+        # Set invalid ID, placeholder cell, and blank address on self.member
+        self.member.id_number = '9001015009081'
+        self.member.phone_number = '0000000000'
+        self.member.physical_address_line_1 = ''
+        self.member.physical_address_city = ''
+        self.member.save()
+
+        self.client.force_login(self.superuser)
+        detail_url = reverse('members:policy_detail', args=[self.policy.id])
+
+        resp = self.client.get(detail_url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'Action Required')
+        self.assertContains(resp, 'Invalid Main Member ID Number')
+        self.assertContains(resp, 'Missing or Invalid Cell Number')
+        self.assertContains(resp, 'Missing Physical Address')
+
+        # Fix ID and cell via Personal tab (and clear any missing address step next)
+        self.member.id_number = '8706270097086'  # valid SA ID
+        self.member.phone_number = '0821234567'
+        self.member.save()
+
+        resp_mid = self.client.get(detail_url)
+        self.assertContains(resp_mid, 'Missing Physical Address')
+        self.assertNotContains(resp_mid, 'Invalid Main Member ID Number')
+        self.assertNotContains(resp_mid, 'Missing or Invalid Cell Number')
+
+        # Fix address -> warning banner disappears completely
+        self.member.physical_address_line_1 = '15 Church Street'
+        self.member.physical_address_city = 'Polokwane'
+        self.member.save()
+
+        resp_clean = self.client.get(detail_url)
+        self.assertEqual(resp_clean.status_code, 200)
+        self.assertNotContains(resp_clean, 'Action Required &mdash; Please Fix Member Details')
+        self.assertEqual(resp_clean.context['policy_data_issues'], [])

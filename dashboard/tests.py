@@ -460,3 +460,45 @@ class DashboardRoleAndFinancialWaterfallTests(TestCase):
         self.assertEqual(resp2.status_code, 200)
         self.assertEqual(resp2.context['scheme_enrollment_link'].pk, custom_link.pk)
         self.assertContains(resp2, custom_link.get_internal_short_url(resp2.wsgi_request))
+
+    # ── 8. Scheme Dashboard Action Required Member Tasks ──────────────────────
+    def test_scheme_dashboard_surfaces_missing_contact_and_bad_id_tasks_until_fixed(self):
+        m = self.pol_a1.member
+        m.id_number = '9001015009081'  # bad Luhn checksum
+        m.phone_number = '0000000000'  # placeholder
+        m.physical_address_line_1 = ''
+        m.physical_address_city = ''
+        m.save()
+
+        # Also clean pol_a2 so we can verify pol_a1 clears cleanly
+        m2 = self.pol_a2.member
+        m2.id_number = '8501015009086'  # valid SA ID
+        m2.phone_number = '0822222222'
+        m2.physical_address_line_1 = '22 Oak Ave'
+        m2.physical_address_city = 'Durban'
+        m2.save()
+
+        self.client.force_login(self.scheme_manager)
+        dash_url = reverse('dashboard:scheme_dashboard', kwargs={'scheme_id': self.scheme_a1.pk})
+        resp = self.client.get(dash_url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'Action Required')
+        self.assertContains(resp, 'SFS001')
+        self.assertContains(resp, 'Invalid Main Member ID Number')
+        self.assertContains(resp, 'Missing or Invalid Cell Number')
+        self.assertContains(resp, 'Missing Physical Address')
+        self.assertContains(resp, f"{reverse('members:policy_detail', args=[self.pol_a1.pk])}?tab=personal")
+        task_pks = [t['policy'].pk for t in resp.context['scheme_action_tasks']['tasks']]
+        self.assertEqual(task_pks, [self.pol_a1.pk])
+
+        # Fix m1 -> SFS001 disappears from Action Required
+        m.id_number = '8706270097086'
+        m.phone_number = '0821111111'
+        m.physical_address_line_1 = '10 Main Road'
+        m.physical_address_city = 'Port Shepstone'
+        m.save()
+
+        resp_after = self.client.get(dash_url)
+        self.assertEqual(resp_after.status_code, 200)
+        self.assertEqual(resp_after.context['scheme_action_tasks']['total_policies_with_issues'], 0)
+        self.assertNotContains(resp_after, 'Action Required &mdash; Member Details to Fix')
