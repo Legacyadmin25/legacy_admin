@@ -31,7 +31,7 @@
         </div>
         <h1 class="text-2xl font-bold text-white mt-0.5">{{ scheme.name }}</h1>
         <p class="mt-0.5 text-sm text-slate-300">
-          Update your scheme logo, contact person, phone/email, physical address, and policy terms.
+          Update your scheme logo, contact person, phone/email, physical address, bank details, and policy terms.
         </p>
       </div>
     </div>
@@ -205,7 +205,36 @@
         </div>
       </section>
 
-      <!-- 4. Terms & Client Notices -->
+      <!-- 4. Bank Details -->
+      <section class="rounded-xl border border-slate-700 bg-slate-900/80 p-5 space-y-4">
+        <h2 class="text-sm font-semibold text-white flex items-center gap-2">
+          <i class="fa-solid fa-building-columns text-cyan-400"></i> Bank Details
+        </h2>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label for="{{ form.bank.id_for_label }}" class="block text-xs font-semibold text-slate-300 mb-1">Bank</label>
+            {{ form.bank }}
+            {% if form.bank.errors %}<p class="mt-1 text-xs text-rose-400">{{ form.bank.errors|join:", " }}</p>{% endif %}
+          </div>
+          <div>
+            <label for="{{ form.branch_code.id_for_label }}" class="block text-xs font-semibold text-slate-300 mb-1">Branch Code</label>
+            {{ form.branch_code }}
+            {% if form.branch_code.errors %}<p class="mt-1 text-xs text-rose-400">{{ form.branch_code.errors|join:", " }}</p>{% endif %}
+          </div>
+          <div>
+            <label for="{{ form.account_no.id_for_label }}" class="block text-xs font-semibold text-slate-300 mb-1">Account Number</label>
+            {{ form.account_no }}
+            {% if form.account_no.errors %}<p class="mt-1 text-xs text-rose-400">{{ form.account_no.errors|join:", " }}</p>{% endif %}
+          </div>
+          <div>
+            <label for="{{ form.account_type.id_for_label }}" class="block text-xs font-semibold text-slate-300 mb-1">Account Type</label>
+            {{ form.account_type }}
+            {% if form.account_type.errors %}<p class="mt-1 text-xs text-rose-400">{{ form.account_type.errors|join:", " }}</p>{% endif %}
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. Terms & Client Notices -->
       <section class="rounded-xl border border-slate-700 bg-slate-900/80 p-5 space-y-3">
         <h2 class="text-sm font-semibold text-white flex items-center gap-2">
           <i class="fa-solid fa-file-lines text-purple-400"></i> Terms &amp; Client Notices
@@ -232,4 +261,19 @@
     {% endif %}
   </form>
 </div>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  var bankSelect = document.querySelector('select.bank-select');
+  var branchInput = document.getElementById('{{ form.branch_code.id_for_label }}');
+  if (bankSelect && branchInput) {
+    bankSelect.addEventListener('change', function () {
+      var opt = bankSelect.options[bankSelect.selectedIndex];
+      var code = opt ? opt.getAttribute('data-branch-code') : '';
+      if (code) {
+        branchInput.value = code;
+      }
+    });
+  }
+});
+</script>
 {% endblock %}

@@ -75,7 +75,7 @@ class SchemeForm(forms.ModelForm):
 
 
 class SchemeProfileForm(forms.ModelForm):
-    """Self-service form allowing Scheme Managers to update branding, contact info, address, and terms."""
+    """Self-service form allowing Scheme Managers to update branding, contact info, address, bank details, and terms."""
 
     ALLOWED_LOGO_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.webp', '.gif'}
     MAX_LOGO_BYTES = 5 * 1024 * 1024
@@ -87,6 +87,7 @@ class SchemeProfileForm(forms.ModelForm):
             'owner_first_name', 'owner_last_name',
             'phone', 'email', 'extra_email',
             'address', 'city', 'village', 'province', 'postal_code', 'country',
+            'bank', 'branch_code', 'account_no', 'account_type',
             'terms',
         ]
         widgets = {
@@ -104,8 +105,32 @@ class SchemeProfileForm(forms.ModelForm):
             'village': forms.TextInput(attrs={'placeholder': 'Suburb / Village (optional)'}),
             'postal_code': forms.TextInput(attrs={'placeholder': 'e.g. 2000'}),
             'country': forms.TextInput(attrs={'placeholder': 'South Africa'}),
+            'branch_code': forms.TextInput(attrs={'readonly': True, 'placeholder': 'Auto-filled from bank'}),
+            'account_no': forms.TextInput(attrs={'placeholder': 'e.g. 62012345678'}),
             'terms': forms.Textarea(attrs={'rows': 4, 'placeholder': 'Scheme policy terms & client notices (optional)'}),
         }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        configure_bank_choice_field(
+            self.fields['bank'],
+            widget_attrs={'class': 'bank-select'},
+        )
+        self.fields['account_no'].required = False
+        self.fields['account_type'].required = False
+        if self.instance and self.instance.bank_id:
+            self.initial['branch_code'] = self.instance.bank.branch_code
+
+    def clean(self):
+        cleaned_data = super().clean()
+        bank = cleaned_data.get('bank')
+        if bank:
+            cleaned_data['branch_code'] = bank.branch_code
+        if not (cleaned_data.get('account_no') or '').strip() and self.instance and self.instance.pk:
+            cleaned_data['account_no'] = self.instance.account_no
+        if not cleaned_data.get('account_type') and self.instance and self.instance.pk:
+            cleaned_data['account_type'] = self.instance.account_type
+        return cleaned_data
 
     def clean_logo(self):
         logo = self.cleaned_data.get('logo')

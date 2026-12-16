@@ -32,6 +32,7 @@ class SchemeProfileTests(TestCase):
         self._override.enable()
 
         self.bank = Bank.objects.create(name='FNB', branch_code='250655')
+        self.absa = Bank.objects.create(name='ABSA', branch_code='632005')
         self.branch = Branch.objects.create(name='LGGS', bank=self.bank, code='LGGS')
         self.scheme_a = Scheme.objects.create(
             branch=self.branch,
@@ -42,7 +43,10 @@ class SchemeProfileTests(TestCase):
             email='raph@example.com',
             phone='0821111111',
             debit_order_no='DO-A',
+            bank=self.bank,
+            branch_code='250655',
             account_no='123456',
+            easypay_biller_code='5047',
             active=True,
         )
         self.scheme_b = Scheme.objects.create(
@@ -110,6 +114,9 @@ class SchemeProfileTests(TestCase):
             'province': 'LP',
             'postal_code': '0699',
             'country': 'South Africa',
+            'bank': self.absa.pk,
+            'account_no': '9876543210',
+            'account_type': 'Current',
             'terms': 'Standard waiting period is 6 months.',
             'logo': logo_file,
         })
@@ -126,6 +133,10 @@ class SchemeProfileTests(TestCase):
         self.assertEqual(self.scheme_a.village, 'Bendor')
         self.assertEqual(self.scheme_a.province, 'LP')
         self.assertEqual(self.scheme_a.postal_code, '0699')
+        self.assertEqual(self.scheme_a.bank, self.absa)
+        self.assertEqual(self.scheme_a.branch_code, '632005')
+        self.assertEqual(self.scheme_a.account_no, '9876543210')
+        self.assertEqual(self.scheme_a.account_type, 'Current')
         self.assertEqual(self.scheme_a.terms, 'Standard waiting period is 6 months.')
         self.assertTrue(bool(self.scheme_a.logo.name))
 
@@ -157,7 +168,7 @@ class SchemeProfileTests(TestCase):
             'name': 'HACKED SCHEME NAME',
             'fsp_number': '999999',
             'registration_no': 'HACKED-REG',
-            'account_no': '999999999',
+            'easypay_biller_code': '9999',
             'allow_direct_retail_pricing': 'on',
             'active': '',
         })
@@ -167,7 +178,7 @@ class SchemeProfileTests(TestCase):
         self.assertEqual(self.scheme_a.name, 'RAPH FUNERALS')
         self.assertEqual(self.scheme_a.fsp_number, 'FSP-A')
         self.assertEqual(self.scheme_a.registration_no, 'REG-A')
-        self.assertEqual(self.scheme_a.account_no, '123456')
+        self.assertEqual(self.scheme_a.easypay_biller_code, '5047')
         self.assertFalse(self.scheme_a.allow_direct_retail_pricing)
         self.assertTrue(self.scheme_a.active)
 
