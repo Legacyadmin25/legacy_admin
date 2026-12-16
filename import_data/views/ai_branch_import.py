@@ -22,12 +22,13 @@ from difflib import get_close_matches
 import io
 import logging
 import re
+import uuid
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
-from django.db import transaction
-from django.db.models import Q
+from django.db import connection, transaction
+from django.db.models import Q, prefetch_related_objects
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -43,6 +44,7 @@ from config.permissions import (
 from import_data.models import BranchAIImportBatch, BranchAIImportRow, ImportLog
 from members.models import Dependent, Member, Policy, format_person_name
 from members.services_policy_pricing import (
+    attach_prefetched_plan_tiers,
     calculate_age,
     plan_includes_extended_members,
     recalculate_policy_pricing,
@@ -58,6 +60,7 @@ from settings_app.utils.ai_providers import (
     ai_map_branch_columns,
     get_active_ai_config,
 )
+from utils.easypay import generate_easypay_number_for_policy
 
 logger = logging.getLogger(__name__)
 
@@ -853,6 +856,7 @@ def branch_ai_import_upload(request):
 
         default_scheme = schemes.filter(pk=default_scheme_id, branch=branch).first() if default_scheme_id else None
         branch_plans, plans_by_lower, plans_by_code = _get_live_branch_plans(branch, default_scheme=default_scheme)
+        attach_prefetched_plan_tiers(branch_plans)
         plan_keys = list(plans_by_lower.keys())
         plan_names = [f'{p.template_code} - {p.name}' if p.template_code else p.name for p in branch_plans]
 
@@ -1101,6 +1105,7 @@ def branch_ai_import_preview(request, batch_id):
     branch_plans, _, _ = _get_live_branch_plans(batch.branch, default_scheme=target_scheme)
 
     preview_rows = list(rows_qs[:300])
+    attach_prefetched_plan_tiers(branch_plans + [r.matched_plan for r in preview_rows if r.matched_plan_id])
     _attach_extended_cover_options(preview_rows)
 
     unmatched_counts = {}
@@ -1291,6 +1296,8 @@ def branch_ai_import_autoclean(request, batch_id):
     matched_plans += inherited_count
     excluded_dupes = _deduplicate_main_member_rows(rows)
 
+    attach_prefetched_plan_tiers(branch_plans + [r.matched_plan for r in rows if r.matched_plan_id])
+
     with transaction.atomic():
         for row in rows:
             _revalidate_staged_row(row)
@@ -1352,6 +1359,7 @@ def branch_ai_import_bulk_map_plans(request, batch_id):
         return redirect('import_data:branch_ai_import_preview', batch_id=batch.pk)
 
     unmatched_rows = list(batch.rows.filter(matched_plan__isnull=True))
+    attach_prefetched_plan_tiers(branch_plans)
     updated_rows = []
     for row in unmatched_rows:
         row_key = (row.plan_name or '').strip() or '__BLANK__'
@@ -1669,6 +1677,21 @@ def branch_ai_import_commit(request, batch_id):
         messages.warning(request, 'No eligible rows selected to commit.')
         return redirect('import_data:branch_ai_import_preview', batch_id=batch.pk)
 
+    def _clip(val, max_len):
+        s = '' if val is None else str(val).strip()
+        return s[:max_len]
+
+    def _next_unique_policy_number(candidate_raw, used_numbers):
+        candidate = (candidate_raw or '').strip()[:20]
+        if candidate and candidate not in used_numbers:
+            used_numbers.add(candidate)
+            return candidate
+        while True:
+            gen = f'POL-{uuid.uuid4().hex[:8].upper()}'
+            if gen not in used_numbers:
+                used_numbers.add(gen)
+                return gen
+
     policies_created = 0
     policies_updated = 0
     dependents_created = 0
@@ -1711,17 +1734,23 @@ def branch_ai_import_commit(request, batch_id):
         scheme_cache[low] = created
         return created
 
+    plan_cache = {}
+
     def _get_or_create_plan(scheme, row):
         if row.matched_plan_id:
             return row.matched_plan
         if not scheme or not row.plan_name:
             return None
-        existing = Plan.objects.filter(scheme=scheme, name__iexact=row.plan_name).first()
+        key = (scheme.pk, row.plan_name.strip().lower())
+        if key in plan_cache:
+            return plan_cache[key]
+        existing = Plan.objects.filter(scheme=scheme, name__iexact=row.plan_name.strip()).first()
         if existing:
+            plan_cache[key] = existing
             return existing
-        return Plan.objects.create(
+        created = Plan.objects.create(
             scheme=scheme,
-            name=row.plan_name[:100],
+            name=row.plan_name.strip()[:100],
             premium=row.retail_premium or row.underwriter_premium or Decimal('0.00'),
             main_premium=row.retail_premium or row.underwriter_premium or Decimal('0.00'),
             main_cover=row.underwriter_cover or Decimal('0.00'),
@@ -1729,315 +1758,542 @@ def branch_ai_import_commit(request, batch_id):
             main_uw_premium=row.underwriter_premium or Decimal('0.00'),
             is_active=True,
         )
+        plan_cache[key] = created
+        return created
 
-    main_rows = [r for r in rows if r.relationship_type.lower().startswith('main')]
-    dep_rows = [r for r in rows if not r.relationship_type.lower().startswith('main')]
+    main_rows = [r for r in rows if (r.relationship_type or '').lower().startswith('main')]
+    dep_rows = [r for r in rows if not (r.relationship_type or '').lower().startswith('main')]
 
-    with transaction.atomic():
-        policies_to_reprice = {}
-        # Pass 1: Main Member Policies (upsert by membership/policy number within target scheme)
-        for r in main_rows:
-            scheme = _get_or_create_scheme(r.scheme_name, matched_plan=r.matched_plan)
-            if not scheme:
-                continue
-            plan = _get_or_create_plan(scheme, r)
-            parsed_dob = _parse_date_str(r.date_of_birth) or _extract_dob_from_partial_id(r.id_number)
-            dob = parsed_dob or date(1980, 1, 1)
-            raw_pol_no = (r.policy_number or '').strip()
-            base_no = Policy.extract_base_policy_number(raw_pol_no)
-            clean_sub_branch = (r.member_branch or '').strip()[:120]
-            if clean_sub_branch and scheme and not SchemeSubBranch.objects.filter(scheme=scheme, name__iexact=clean_sub_branch).exists():
-                SchemeSubBranch.objects.create(scheme=scheme, name=clean_sub_branch)
+    try:
+        with transaction.atomic():
+            # Pre-resolve schemes & preload existing plans, sub-branches, policies, and used policy numbers
+            row_schemes = {}
+            target_schemes = {}
+            for r in rows:
+                s = _get_or_create_scheme(r.scheme_name, matched_plan=r.matched_plan)
+                if s is not None:
+                    row_schemes[r.pk] = s
+                    target_schemes[s.pk] = s
 
-            is_id_bypassed = (
-                r.validation_status == 'ERROR'
-                or (r.validation_notes or '').startswith('ID Bypassed:')
-            )
-            servicing_note = (
-                f"Imported with ID bypass ({r.validation_notes}) — please verify client ID number."[:500]
-                if is_id_bypassed
-                else ''
-            )
+            target_scheme_ids = list(target_schemes.keys())
+            if target_scheme_ids:
+                for p in Plan.objects.filter(scheme_id__in=target_scheme_ids).order_by('id'):
+                    plan_cache.setdefault((p.scheme_id, (p.name or '').strip().lower()), p)
 
-            existing_policy = None
-            if raw_pol_no:
-                existing_policy = (
-                    Policy.objects.select_related('member')
-                    .filter(scheme=scheme, membership_number__iexact=raw_pol_no)
+                existing_sub_branches = {}
+                for sid, sname in SchemeSubBranch.objects.filter(scheme_id__in=target_scheme_ids).values_list('scheme_id', 'name'):
+                    existing_sub_branches.setdefault(sid, set()).add((sname or '').strip().lower())
+
+                new_sub_branches = []
+                for r in main_rows:
+                    s = row_schemes.get(r.pk)
+                    clean_sb = _clip(r.member_branch, 120)
+                    if s and clean_sb:
+                        sb_set = existing_sub_branches.setdefault(s.pk, set())
+                        if clean_sb.lower() not in sb_set:
+                            sb_set.add(clean_sb.lower())
+                            new_sub_branches.append(SchemeSubBranch(scheme=s, name=clean_sb))
+                if new_sub_branches:
+                    SchemeSubBranch.objects.bulk_create(new_sub_branches, batch_size=250)
+
+                existing_policies_by_key = {}
+                existing_policies_by_base = {}
+                for ep in (
+                    Policy.objects.select_related('member', 'plan', 'scheme')
+                    .filter(scheme_id__in=target_scheme_ids)
                     .order_by('id')
-                    .first()
-                    or Policy.objects.select_related('member')
-                    .filter(scheme=scheme, policy_number__iexact=raw_pol_no)
-                    .order_by('id')
-                    .first()
-                )
-
-            if existing_policy is not None:
-                member = existing_policy.member
-                if (r.first_name or '').strip():
-                    member.first_name = r.first_name.strip()
-                if (r.last_name or '').strip():
-                    member.last_name = r.last_name.strip()
-                incoming_id = (r.id_number or '').strip()[:13] or None
-                if incoming_id and not Member.objects.filter(id_number=incoming_id).exclude(pk=member.pk).exists():
-                    member.id_number = incoming_id
-                if (r.passport_number or '').strip():
-                    member.passport_number = r.passport_number.strip()
-                if (r.gender or '').strip():
-                    member.gender = _normalize_gender(r.gender)
-                if parsed_dob:
-                    member.date_of_birth = parsed_dob
-                elif not member.date_of_birth:
-                    member.date_of_birth = dob
-                incoming_phone = (r.phone_number or '').strip()
-                if incoming_phone and incoming_phone != '0000000000':
-                    member.phone_number = incoming_phone
-                elif not (member.phone_number or '').strip():
-                    member.phone_number = '0000000000'
-                if (r.email or '').strip():
-                    member.email = r.email.strip()
-                if (r.address or '').strip():
-                    member.physical_address_line_1 = r.address.strip()
-                if (r.city or '').strip():
-                    member.physical_address_city = r.city.strip()
-                if (r.postal_code or '').strip():
-                    member.physical_address_postal_code = r.postal_code.strip()
-                member.save()
-
-                if plan is not None:
-                    existing_policy.plan = plan
-                existing_policy.membership_number = raw_pol_no[:50]
-                existing_policy.unique_policy_number = raw_pol_no[:50]
-                if (r.underwriter_policy_number or '').strip():
-                    existing_policy.underwriter_policy_number = r.underwriter_policy_number.strip()[:100]
-                if base_no:
-                    existing_policy.base_policy_number = base_no[:50]
-                if clean_sub_branch:
-                    existing_policy.member_branch = clean_sub_branch
-                if servicing_note:
-                    existing_policy.servicing_notes = servicing_note
-                elif existing_policy.servicing_notes and 'ID bypass' in existing_policy.servicing_notes and not is_id_bypassed:
-                    existing_policy.servicing_notes = ''
-                if (r.policy_status or '').strip():
-                    existing_policy.status = _normalize_policy_status(r.policy_status)
-                inc_dt = _parse_date_str(r.inception_date)
-                st_dt = _parse_date_str(r.start_date) or inc_dt
-                cov_dt = _parse_date_str(r.cover_date)
-                if inc_dt:
-                    existing_policy.inception_date = inc_dt
-                if st_dt:
-                    existing_policy.start_date = st_dt
-                if cov_dt:
-                    existing_policy.cover_date = cov_dt
-                if r.underwriter_cover is not None:
-                    existing_policy.cover_amount = r.underwriter_cover
-                elif plan is not None and not existing_policy.cover_amount:
-                    existing_policy.cover_amount = plan.main_cover
-                if r.retail_premium is not None:
-                    existing_policy.premium_amount = r.retail_premium
-                elif plan is not None and not existing_policy.premium_amount:
-                    existing_policy.premium_amount = plan.premium
-                existing_policy.is_complete = True
-                existing_policy.save()
-                policy = existing_policy
-                policies_updated += 1
+                ):
+                    if ep.membership_number:
+                        existing_policies_by_key.setdefault((ep.scheme_id, ep.membership_number.strip().upper()), ep)
+                    if ep.policy_number:
+                        existing_policies_by_key.setdefault((ep.scheme_id, ep.policy_number.strip().upper()), ep)
+                    if ep.base_policy_number:
+                        existing_policies_by_base.setdefault((ep.scheme_id, ep.base_policy_number.strip().upper()), ep)
             else:
-                member = Member.objects.create(
-                    first_name=r.first_name or 'Unknown',
-                    last_name=r.last_name or 'Member',
-                    id_number=(r.id_number or '')[:13] or None,
-                    passport_number=r.passport_number or '',
-                    gender=_normalize_gender(r.gender),
-                    date_of_birth=dob,
-                    phone_number=r.phone_number or '0000000000',
-                    email=r.email or '',
-                    physical_address_line_1=r.address or '',
-                    physical_address_city=r.city or '',
-                    physical_address_postal_code=r.postal_code or '',
+                existing_policies_by_key = {}
+                existing_policies_by_base = {}
+
+            used_policy_numbers = set(
+                Policy.objects.exclude(policy_number__isnull=True).values_list('policy_number', flat=True)
+            )
+            all_tier_plans = list(plan_cache.values()) + [r.matched_plan for r in rows if r.matched_plan_id]
+            attach_prefetched_plan_tiers(all_tier_plans)
+
+            policies_to_reprice = {}
+            members_to_update = {}
+            policies_to_update = {}
+            pending_new_items = []
+            pending_new_by_key = {}
+            now_ts = timezone.now()
+
+            # Pass 1: Main Member Policies (upsert by membership/policy number within target scheme)
+            for r in main_rows:
+                scheme = row_schemes.get(r.pk)
+                if not scheme:
+                    continue
+                plan = _get_or_create_plan(scheme, r)
+                if plan is not None and getattr(plan, '_prefetched_plan_tiers', None) is None:
+                    attach_prefetched_plan_tiers([plan])
+
+                parsed_dob = _parse_date_str(r.date_of_birth) or _extract_dob_from_partial_id(r.id_number)
+                dob = parsed_dob or date(1980, 1, 1)
+                raw_pol_no = (r.policy_number or '').strip()
+                pol_key = raw_pol_no.upper()
+                base_no = _clip(Policy.extract_base_policy_number(raw_pol_no), 50)
+                clean_sub_branch = _clip(r.member_branch, 120)
+
+                is_id_bypassed = (
+                    r.validation_status == 'ERROR'
+                    or (r.validation_notes or '').startswith('ID Bypassed:')
                 )
-                # Avoid colliding on unique Policy.policy_number across other schemes
-                unique_pol_no = raw_pol_no[:20]
-                if Policy.objects.filter(policy_number=unique_pol_no).exists():
-                    unique_pol_no = None  # Let Policy.save() generate unique code while preserving membership_number
-
-                policy = Policy.objects.create(
-                    member=member,
-                    scheme=scheme,
-                    plan=plan,
-                    policy_number=unique_pol_no,
-                    membership_number=raw_pol_no[:50],
-                    underwriter_policy_number=(r.underwriter_policy_number or '').strip()[:100],
-                    unique_policy_number=raw_pol_no[:50],
-                    base_policy_number=base_no[:50],
-                    member_branch=clean_sub_branch,
-                    servicing_notes=servicing_note,
-                    status=_normalize_policy_status(r.policy_status),
-                    payment_method='EFT',
-                    eft_agreed=True,
-                    inception_date=_parse_date_str(r.inception_date),
-                    start_date=_parse_date_str(r.start_date) or _parse_date_str(r.inception_date),
-                    cover_date=_parse_date_str(r.cover_date),
-                    cover_amount=r.underwriter_cover or (plan.main_cover if plan else Decimal('0.00')),
-                    premium_amount=r.retail_premium or (plan.premium if plan else Decimal('0.00')),
-                    is_complete=True,
+                servicing_note = (
+                    f"Imported with ID bypass ({r.validation_notes}) — please verify client ID number."[:500]
+                    if is_id_bypassed
+                    else ''
                 )
-                policies_created += 1
 
-            policy_lookup[(scheme.pk, raw_pol_no.upper())] = policy
+                existing_policy = (
+                    policy_lookup.get((scheme.pk, pol_key))
+                    or existing_policies_by_key.get((scheme.pk, pol_key))
+                ) if pol_key else None
 
-        # Pass 2: Link -1/-2 and /1//2 sub-policies to their parent base policy
-        for (scheme_pk, pol_key), policy in policy_lookup.items():
-            base_key = (policy.base_policy_number or '').strip().upper()
-            if base_key and base_key != pol_key:
-                parent = policy_lookup.get((scheme_pk, base_key))
-                if not parent:
-                    parent = Policy.objects.filter(scheme_id=scheme_pk, base_policy_number__iexact=base_key).exclude(pk=policy.pk).order_by('id').first()
-                if parent and parent.pk != policy.pk:
-                    policy.parent_policy = parent
-                    policy.save(update_fields=['parent_policy'])
+                # If same policy_number appears twice inside pending_new_items, update in place
+                if existing_policy is None and pol_key and (scheme.pk, pol_key) in pending_new_by_key:
+                    member, p_kwargs = pending_new_by_key[(scheme.pk, pol_key)]
+                    if (r.first_name or '').strip():
+                        member.first_name = format_person_name(_clip(r.first_name, 255))
+                    if (r.last_name or '').strip():
+                        member.last_name = format_person_name(_clip(r.last_name, 255))
+                    incoming_id = _clip(r.id_number, 13) or None
+                    if incoming_id:
+                        member.id_number = incoming_id
+                    if (r.passport_number or '').strip():
+                        member.passport_number = _clip(r.passport_number, 20)
+                    if (r.gender or '').strip():
+                        member.gender = _normalize_gender(r.gender)
+                    if parsed_dob:
+                        member.date_of_birth = parsed_dob
+                    incoming_phone = _clip(r.phone_number, 20)
+                    if incoming_phone and incoming_phone != '0000000000':
+                        member.phone_number = incoming_phone
+                    if (r.email or '').strip():
+                        member.email = _clip(r.email, 254)
+                    if (r.address or '').strip():
+                        member.physical_address_line_1 = _clip(r.address, 255)
+                    if (r.city or '').strip():
+                        member.physical_address_city = _clip(r.city, 100)
+                    if (r.postal_code or '').strip():
+                        member.physical_address_postal_code = _clip(r.postal_code, 10)
+                    if plan is not None:
+                        p_kwargs['plan'] = plan
+                    if r.underwriter_cover is not None:
+                        p_kwargs['cover_amount'] = r.underwriter_cover
+                    if r.retail_premium is not None:
+                        p_kwargs['premium_amount'] = r.retail_premium
+                    continue
 
-        # Pass 3: Dependents & Spouses attached to matching Policy (upsert existing)
-        for r in dep_rows:
-            scheme = _get_or_create_scheme(r.scheme_name, matched_plan=r.matched_plan)
-            pol_key = r.policy_number.strip().upper()
-            policy = policy_lookup.get((scheme.pk, pol_key)) if scheme else None
-            if not policy and scheme:
-                policy = Policy.objects.filter(
-                    scheme=scheme,
-                ).filter(
-                    membership_number__iexact=r.policy_number
-                ).first() or Policy.objects.filter(
-                    scheme=scheme,
-                    policy_number__iexact=r.policy_number,
-                ).first()
-            if not policy:
-                continue
+                if existing_policy is not None:
+                    member = existing_policy.member
+                    if (r.first_name or '').strip():
+                        member.first_name = format_person_name(_clip(r.first_name, 255))
+                    if (r.last_name or '').strip():
+                        member.last_name = format_person_name(_clip(r.last_name, 255))
+                    incoming_id = _clip(r.id_number, 13) or None
+                    if incoming_id:
+                        member.id_number = incoming_id
+                    if (r.passport_number or '').strip():
+                        member.passport_number = _clip(r.passport_number, 20)
+                    if (r.gender or '').strip():
+                        member.gender = _normalize_gender(r.gender)
+                    if parsed_dob:
+                        member.date_of_birth = parsed_dob
+                    elif not member.date_of_birth:
+                        member.date_of_birth = dob
+                    incoming_phone = _clip(r.phone_number, 20)
+                    if incoming_phone and incoming_phone != '0000000000':
+                        member.phone_number = incoming_phone
+                    elif not (member.phone_number or '').strip():
+                        member.phone_number = '0000000000'
+                    if (r.email or '').strip():
+                        member.email = _clip(r.email, 254)
+                    if (r.address or '').strip():
+                        member.physical_address_line_1 = _clip(r.address, 255)
+                    if (r.city or '').strip():
+                        member.physical_address_city = _clip(r.city, 100)
+                    if (r.postal_code or '').strip():
+                        member.physical_address_postal_code = _clip(r.postal_code, 10)
+                    members_to_update[member.pk] = member
 
-            # Defensive duplicate guard: skip if person is already Main Member on this policy
-            main_m = policy.member
-            main_ids = {_clean_sa_id(main_m.id_number)} if _clean_sa_id(main_m.id_number) else set()
-            main_names = {((main_m.first_name or '').strip().lower(), (main_m.last_name or '').strip().lower())}
-            if _is_duplicate_of_main_member(r, main_ids, main_names):
-                continue
+                    if plan is not None:
+                        existing_policy.plan = plan
+                    existing_policy.membership_number = _clip(raw_pol_no, 50)
+                    existing_policy.unique_policy_number = _clip(raw_pol_no, 50)
+                    if (r.underwriter_policy_number or '').strip():
+                        existing_policy.underwriter_policy_number = _clip(r.underwriter_policy_number, 100)
+                    if base_no:
+                        existing_policy.base_policy_number = base_no
+                    if clean_sub_branch:
+                        existing_policy.member_branch = clean_sub_branch
+                    if servicing_note:
+                        existing_policy.servicing_notes = servicing_note
+                    elif existing_policy.servicing_notes and 'ID bypass' in existing_policy.servicing_notes and not is_id_bypassed:
+                        existing_policy.servicing_notes = ''
+                    if (r.policy_status or '').strip():
+                        existing_policy.status = _normalize_policy_status(r.policy_status)
+                    inc_dt = _parse_date_str(r.inception_date)
+                    st_dt = _parse_date_str(r.start_date) or inc_dt
+                    cov_dt = _parse_date_str(r.cover_date)
+                    if inc_dt:
+                        existing_policy.inception_date = inc_dt
+                    if st_dt:
+                        existing_policy.start_date = st_dt
+                    if cov_dt:
+                        existing_policy.cover_date = cov_dt
+                    if r.underwriter_cover is not None:
+                        existing_policy.cover_amount = r.underwriter_cover
+                    elif plan is not None and not existing_policy.cover_amount:
+                        existing_policy.cover_amount = plan.main_cover
+                    if r.retail_premium is not None:
+                        existing_policy.premium_amount = r.retail_premium
+                    elif plan is not None and not existing_policy.premium_amount:
+                        existing_policy.premium_amount = plan.premium
+                    existing_policy.is_complete = True
+                    existing_policy.updated_at = now_ts
 
-            dep_dob = _parse_date_str(r.date_of_birth) or _extract_dob_from_partial_id(r.id_number) or date(2000, 1, 1)
-            dep_age = calculate_age(dep_dob)
-            rel_low = (r.relationship_type or '').lower().strip()
+                    if existing_policy.pk not in policies_to_update:
+                        policies_updated += 1
+                    policies_to_update[existing_policy.pk] = existing_policy
+                    if pol_key:
+                        policy_lookup[(scheme.pk, pol_key)] = existing_policy
+                else:
+                    member = Member(
+                        first_name=format_person_name(_clip(r.first_name or 'Unknown', 255)) or 'Unknown',
+                        last_name=format_person_name(_clip(r.last_name or 'Member', 255)) or 'Member',
+                        id_number=_clip(r.id_number, 13) or None,
+                        passport_number=_clip(r.passport_number, 20),
+                        gender=_normalize_gender(r.gender),
+                        date_of_birth=dob,
+                        phone_number=_clip(r.phone_number, 20) or '0000000000',
+                        email=_clip(r.email, 254),
+                        physical_address_line_1=_clip(r.address, 255),
+                        physical_address_city=_clip(r.city, 100),
+                        physical_address_postal_code=_clip(r.postal_code, 10),
+                    )
+                    unique_pol_no = _next_unique_policy_number(raw_pol_no, used_policy_numbers)
+                    eff_base_no = base_no or _clip(Policy.extract_base_policy_number(unique_pol_no), 50)
+                    p_kwargs = {
+                        'scheme': scheme,
+                        'plan': plan,
+                        'policy_number': unique_pol_no,
+                        'membership_number': _clip(raw_pol_no, 50) or unique_pol_no,
+                        'underwriter_policy_number': _clip(r.underwriter_policy_number, 100),
+                        'unique_policy_number': _clip(raw_pol_no, 50) or unique_pol_no,
+                        'base_policy_number': eff_base_no,
+                        'member_branch': clean_sub_branch,
+                        'servicing_notes': servicing_note,
+                        'status': _normalize_policy_status(r.policy_status),
+                        'payment_method': 'EFT',
+                        'eft_agreed': True,
+                        'inception_date': _parse_date_str(r.inception_date),
+                        'start_date': _parse_date_str(r.start_date) or _parse_date_str(r.inception_date),
+                        'cover_date': _parse_date_str(r.cover_date),
+                        'cover_amount': r.underwriter_cover if r.underwriter_cover is not None else (plan.main_cover if plan else Decimal('0.00')),
+                        'premium_amount': r.retail_premium if r.retail_premium is not None else (plan.premium if plan else Decimal('0.00')),
+                        'is_complete': True,
+                    }
+                    lookup_key = (scheme.pk, pol_key) if pol_key else None
+                    pending_new_items.append((member, p_kwargs, lookup_key))
+                    if lookup_key:
+                        pending_new_by_key[lookup_key] = (member, p_kwargs)
+                    policies_created += 1
 
-            if rel_low.startswith('spouse'):
-                had_spouse = bool((main_m.spouse_first_name or '').strip())
-                main_m.spouse_first_name = r.first_name or main_m.spouse_first_name or 'Unknown'
-                main_m.spouse_last_name = r.last_name or main_m.spouse_last_name or main_m.last_name
-                if (r.id_number or '').strip():
-                    main_m.spouse_id_number = r.id_number.strip()[:13]
-                if (r.passport_number or '').strip():
-                    main_m.spouse_passport_number = r.passport_number.strip()[:50]
-                main_m.spouse_date_of_birth = dep_dob
-                main_m.spouse_gender = _normalize_gender(r.gender)
-                main_m.save(update_fields=[
+            # Flush existing updates cleanly via .save() so EncryptedCharField encrypts properly
+            if members_to_update:
+                member_update_fields = [
+                    'first_name', 'last_name', 'id_number', 'passport_number',
+                    'gender', 'date_of_birth', 'phone_number', 'email',
+                    'physical_address_line_1', 'physical_address_city', 'physical_address_postal_code',
+                ]
+                for m_obj in members_to_update.values():
+                    m_obj.save(update_fields=member_update_fields)
+            if policies_to_update:
+                Policy.objects.bulk_update(
+                    list(policies_to_update.values()),
+                    [
+                        'plan', 'membership_number', 'unique_policy_number',
+                        'underwriter_policy_number', 'base_policy_number', 'member_branch',
+                        'servicing_notes', 'status', 'inception_date', 'start_date',
+                        'cover_date', 'cover_amount', 'premium_amount', 'is_complete', 'updated_at',
+                    ],
+                    batch_size=250,
+                )
+
+            # Flush new Members & Policies in bulk
+            if pending_new_items:
+                new_members = [item[0] for item in pending_new_items]
+                if connection.features.can_return_rows_from_bulk_insert:
+                    Member.objects.bulk_create(new_members, batch_size=250)
+                else:
+                    # Backends without INSERT RETURNING (e.g. MariaDB/MySQL) still save each new Member cleanly
+                    for m_obj in new_members:
+                        m_obj.save()
+
+                new_policies = [
+                    Policy(
+                        member=m_obj,
+                        created_at=now_ts,
+                        updated_at=now_ts,
+                        **p_kwargs,
+                    )
+                    for m_obj, p_kwargs, _ in pending_new_items
+                ]
+                Policy.objects.bulk_create(new_policies, batch_size=250)
+
+                if not connection.features.can_return_rows_from_bulk_insert:
+                    pol_id_map = dict(
+                        Policy.objects.filter(
+                            policy_number__in=[p.policy_number for p in new_policies]
+                        ).values_list('policy_number', 'id')
+                    )
+                    for p in new_policies:
+                        p.pk = p.id = pol_id_map[p.policy_number]
+
+                for p in new_policies:
+                    prefix = 'POL'
+                    if p.scheme and p.scheme.name:
+                        prefix = p.scheme.name[:3].upper().replace(' ', '') or 'POL'
+                    p.uw_membership_number = f'{prefix}-{p.pk:06d}'
+                    generated_ep = generate_easypay_number_for_policy(p)
+                    if generated_ep:
+                        p.easypay_number = generated_ep
+                Policy.objects.bulk_update(
+                    new_policies,
+                    ['uw_membership_number', 'easypay_number'],
+                    batch_size=250,
+                )
+
+                for p, (_, _, lookup_key) in zip(new_policies, pending_new_items):
+                    if lookup_key:
+                        policy_lookup[lookup_key] = p
+                        existing_policies_by_key.setdefault(lookup_key, p)
+                    if p.base_policy_number:
+                        existing_policies_by_base.setdefault((p.scheme_id, p.base_policy_number.strip().upper()), p)
+
+            # Pass 2: Link -1/-2 and /1//2 sub-policies to their parent base policy
+            sub_policies_to_link = []
+            for (scheme_pk, pol_key), policy in policy_lookup.items():
+                base_key = (policy.base_policy_number or '').strip().upper()
+                if base_key and base_key != pol_key:
+                    parent = (
+                        policy_lookup.get((scheme_pk, base_key))
+                        or existing_policies_by_key.get((scheme_pk, base_key))
+                        or existing_policies_by_base.get((scheme_pk, base_key))
+                    )
+                    if parent and parent.pk != policy.pk and policy.parent_policy_id != parent.pk:
+                        policy.parent_policy = parent
+                        sub_policies_to_link.append(policy)
+            if sub_policies_to_link:
+                Policy.objects.bulk_update(sub_policies_to_link, ['parent_policy'], batch_size=250)
+
+            # Pass 3: Dependents & Spouses attached to matching Policy (upsert in memory + bulk writes)
+            dep_target_policies = {}
+            dep_resolved = []
+            for r in dep_rows:
+                scheme = row_schemes.get(r.pk) or _get_or_create_scheme(r.scheme_name, matched_plan=r.matched_plan)
+                pol_key = (r.policy_number or '').strip().upper()
+                if not scheme or not pol_key:
+                    continue
+                policy = policy_lookup.get((scheme.pk, pol_key)) or existing_policies_by_key.get((scheme.pk, pol_key))
+                if not policy:
+                    continue
+                dep_target_policies[policy.pk] = policy
+                dep_resolved.append((r, policy))
+
+            deps_by_id = {}
+            deps_by_name = {}
+            if dep_target_policies:
+                attach_prefetched_plan_tiers([p.plan for p in dep_target_policies.values() if p.plan_id])
+                for ed in Dependent.objects.filter(policy_id__in=list(dep_target_policies.keys())).order_by('id'):
+                    clean_eid = _clean_sa_id(ed.id_number)
+                    if clean_eid:
+                        deps_by_id.setdefault((ed.policy_id, clean_eid), ed)
+                    raw_eid = (ed.id_number or '').strip().lower()
+                    if raw_eid:
+                        deps_by_id.setdefault((ed.policy_id, raw_eid), ed)
+                    deps_by_name.setdefault(
+                        (ed.policy_id, (ed.first_name or '').strip().lower(), (ed.last_name or '').strip().lower()),
+                        ed,
+                    )
+
+            spouse_members_to_update = {}
+            new_dependents = []
+            updated_dependents = {}
+
+            for r, policy in dep_resolved:
+                # Defensive duplicate guard: skip if person is already Main Member on this policy
+                main_m = policy.member
+                main_ids = {_clean_sa_id(main_m.id_number)} if _clean_sa_id(main_m.id_number) else set()
+                main_names = {((main_m.first_name or '').strip().lower(), (main_m.last_name or '').strip().lower())}
+                if _is_duplicate_of_main_member(r, main_ids, main_names):
+                    continue
+
+                dep_dob = _parse_date_str(r.date_of_birth) or _extract_dob_from_partial_id(r.id_number) or date(2000, 1, 1)
+                dep_age = calculate_age(dep_dob)
+                rel_low = (r.relationship_type or '').lower().strip()
+
+                if rel_low.startswith('spouse'):
+                    had_spouse = bool((main_m.spouse_first_name or '').strip())
+                    main_m.spouse_first_name = format_person_name(_clip(r.first_name or main_m.spouse_first_name or 'Unknown', 100)) or 'Unknown'
+                    main_m.spouse_last_name = format_person_name(_clip(r.last_name or main_m.spouse_last_name or main_m.last_name, 100))
+                    if (r.id_number or '').strip():
+                        main_m.spouse_id_number = _clip(r.id_number, 13)
+                    if (r.passport_number or '').strip():
+                        main_m.spouse_passport_number = _clip(r.passport_number, 50)
+                    main_m.spouse_date_of_birth = dep_dob
+                    main_m.spouse_gender = _normalize_gender(r.gender)
+                    spouse_members_to_update[main_m.pk] = main_m
+                    if policy.plan_id:
+                        sp_tier = resolve_dependent_tier(policy.plan, 'Spouse', dep_age)
+                        if sp_tier.get('premium_amount', Decimal('0.00')) > 0:
+                            policies_to_reprice[policy.pk] = policy
+                    if had_spouse:
+                        dependents_updated += 1
+                    else:
+                        dependents_created += 1
+                    continue
+
+                dep_rel = 'Child' if rel_low == 'child' else 'Extended Family'
+                dep_cover = r.underwriter_cover if r.underwriter_cover is not None else Decimal('0.00')
+                dep_prem = Decimal('0.00')
+                if policy.plan_id:
+                    tier_info = resolve_dependent_tier(
+                        policy.plan,
+                        dep_rel,
+                        dep_age,
+                        selected_cover=r.underwriter_cover if dep_rel == 'Extended Family' else None,
+                    )
+                    plan_includes_extended = plan_includes_extended_members(policy.plan)
+                    if (
+                        tier_info.get('matched_tier')
+                        or (dep_rel == 'Child' and not tier_info.get('out_of_age_range'))
+                        or (dep_rel == 'Extended Family' and plan_includes_extended and not tier_info.get('out_of_age_range'))
+                    ):
+                        dep_cover = tier_info['cover_amount']
+                        dep_prem = tier_info['premium_amount']
+
+                clean_dep_id = _clean_sa_id(r.id_number)
+                dep_first = format_person_name(_clip(r.first_name or 'Unknown', 255)) or 'Unknown'
+                dep_last = format_person_name(_clip(r.last_name or main_m.last_name or '', 255))
+                raw_dep_id_13 = _clip(r.id_number, 13)
+
+                existing_dep = None
+                if clean_dep_id:
+                    existing_dep = deps_by_id.get((policy.pk, clean_dep_id))
+                if not existing_dep and raw_dep_id_13:
+                    existing_dep = deps_by_id.get((policy.pk, raw_dep_id_13.lower()))
+                if not existing_dep:
+                    existing_dep = deps_by_name.get((policy.pk, dep_first.lower(), dep_last.lower()))
+
+                if existing_dep is not None:
+                    prev_dep_prem = existing_dep.premium_amount or Decimal('0.00')
+                    existing_dep.relationship = dep_rel[:50]
+                    existing_dep.first_name = dep_first
+                    existing_dep.last_name = dep_last
+                    if raw_dep_id_13:
+                        existing_dep.id_number = raw_dep_id_13
+                    existing_dep.gender = _normalize_gender(r.gender)
+                    existing_dep.date_of_birth = dep_dob
+                    existing_dep.cover_amount = dep_cover
+                    existing_dep.premium_amount = dep_prem
+                    if existing_dep.pk:
+                        if existing_dep.pk not in updated_dependents:
+                            dependents_updated += 1
+                        updated_dependents[existing_dep.pk] = existing_dep
+                    if dep_prem > 0 or prev_dep_prem > 0:
+                        policies_to_reprice[policy.pk] = policy
+                else:
+                    new_dep = Dependent(
+                        policy=policy,
+                        relationship=dep_rel[:50],
+                        first_name=dep_first,
+                        last_name=dep_last,
+                        id_number=raw_dep_id_13,
+                        gender=_normalize_gender(r.gender),
+                        date_of_birth=dep_dob,
+                        cover_amount=dep_cover,
+                        premium_amount=dep_prem,
+                    )
+                    new_dependents.append(new_dep)
+                    if clean_dep_id:
+                        deps_by_id[(policy.pk, clean_dep_id)] = new_dep
+                    if raw_dep_id_13:
+                        deps_by_id[(policy.pk, raw_dep_id_13.lower())] = new_dep
+                    deps_by_name[(policy.pk, dep_first.lower(), dep_last.lower())] = new_dep
+                    if dep_prem > 0:
+                        policies_to_reprice[policy.pk] = policy
+                    dependents_created += 1
+
+            if spouse_members_to_update:
+                spouse_update_fields = [
                     'spouse_first_name', 'spouse_last_name', 'spouse_id_number',
                     'spouse_passport_number', 'spouse_date_of_birth', 'spouse_gender',
-                ])
-                if policy.plan_id:
-                    sp_tier = resolve_dependent_tier(policy.plan, 'Spouse', dep_age)
-                    if sp_tier.get('premium_amount', Decimal('0.00')) > 0:
-                        policies_to_reprice[policy.pk] = policy
-                if had_spouse:
-                    dependents_updated += 1
-                else:
-                    dependents_created += 1
-                continue
+                ]
+                for m_obj in spouse_members_to_update.values():
+                    m_obj.save(update_fields=spouse_update_fields)
+            if updated_dependents:
+                dep_update_fields = [
+                    'relationship', 'first_name', 'last_name', 'id_number',
+                    'gender', 'date_of_birth', 'cover_amount', 'premium_amount',
+                ]
+                for dep_obj in updated_dependents.values():
+                    dep_obj.save(update_fields=dep_update_fields)
+            if new_dependents:
+                Dependent.objects.bulk_create(new_dependents, batch_size=250)
 
-            dep_rel = 'Child' if rel_low == 'child' else 'Extended Family'
-            dep_cover = r.underwriter_cover or Decimal('0.00')
-            dep_prem = Decimal('0.00')
-            if policy.plan_id:
-                tier_info = resolve_dependent_tier(
-                    policy.plan,
-                    dep_rel,
-                    dep_age,
-                    selected_cover=r.underwriter_cover if dep_rel == 'Extended Family' else None,
+            if policies_to_reprice:
+                reprice_list = list(policies_to_reprice.values())
+                attach_prefetched_plan_tiers([pol.plan for pol in reprice_list if pol.plan_id])
+                prefetch_related_objects(reprice_list, 'dependents')
+                repriced_policies = []
+                for pol_obj in reprice_list:
+                    pricing = recalculate_policy_pricing(pol_obj, save=False)
+                    pol_obj.premium_amount = pricing['total_premium']
+                    pol_obj.cover_amount = pricing['main_cover']
+                    pol_obj.updated_at = now_ts
+                    repriced_policies.append(pol_obj)
+                Policy.objects.bulk_update(
+                    repriced_policies,
+                    ['premium_amount', 'cover_amount', 'updated_at'],
+                    batch_size=250,
                 )
-                plan_includes_extended = plan_includes_extended_members(policy.plan)
-                if (
-                    tier_info.get('matched_tier')
-                    or (dep_rel == 'Child' and not tier_info.get('out_of_age_range'))
-                    or (dep_rel == 'Extended Family' and plan_includes_extended and not tier_info.get('out_of_age_range'))
-                ):
-                    dep_cover = tier_info['cover_amount']
-                    dep_prem = tier_info['premium_amount']
 
-            clean_dep_id = _clean_sa_id(r.id_number)
-            dep_first = (r.first_name or 'Unknown').strip()
-            dep_last = (r.last_name or main_m.last_name or '').strip()
-            existing_dep = None
-            if clean_dep_id:
-                existing_dep = policy.dependents.filter(id_number=clean_dep_id).first()
-            if not existing_dep and (r.id_number or '').strip():
-                existing_dep = policy.dependents.filter(id_number__iexact=r.id_number.strip()[:20]).first()
-            if not existing_dep:
-                existing_dep = policy.dependents.filter(
-                    first_name__iexact=dep_first,
-                    last_name__iexact=dep_last,
-                ).first()
+            total_policies_committed = policies_created + policies_updated
+            total_dependents_committed = dependents_created + dependents_updated
+            batch.status = 'COMMITTED'
+            batch.committed_policies = total_policies_committed
+            batch.committed_dependents = total_dependents_committed
+            batch.committed_at = timezone.now()
+            update_batch_fields = ['status', 'committed_policies', 'committed_dependents', 'committed_at']
+            if forced_scheme is not None and batch.default_scheme_id != forced_scheme.pk:
+                batch.default_scheme = forced_scheme
+                update_batch_fields.append('default_scheme')
+            batch.save(update_fields=update_batch_fields)
 
-            if existing_dep is not None:
-                prev_dep_prem = existing_dep.premium_amount or Decimal('0.00')
-                existing_dep.relationship = dep_rel
-                existing_dep.first_name = dep_first
-                existing_dep.last_name = dep_last
-                if (r.id_number or '').strip():
-                    existing_dep.id_number = r.id_number.strip()[:20]
-                existing_dep.gender = _normalize_gender(r.gender)
-                existing_dep.date_of_birth = dep_dob
-                existing_dep.cover_amount = dep_cover
-                existing_dep.premium_amount = dep_prem
-                existing_dep.save()
-                if dep_prem > 0 or prev_dep_prem > 0:
-                    policies_to_reprice[policy.pk] = policy
-                dependents_updated += 1
-            else:
-                Dependent.objects.create(
-                    policy=policy,
-                    relationship=dep_rel,
-                    first_name=dep_first,
-                    last_name=dep_last,
-                    id_number=(r.id_number or '')[:20],
-                    gender=_normalize_gender(r.gender),
-                    date_of_birth=dep_dob,
-                    cover_amount=dep_cover,
-                    premium_amount=dep_prem,
-                )
-                if dep_prem > 0:
-                    policies_to_reprice[policy.pk] = policy
-                dependents_created += 1
-
-        for pol_obj in policies_to_reprice.values():
-            recalculate_policy_pricing(pol_obj, save=True)
-
-        total_policies_committed = policies_created + policies_updated
-        total_dependents_committed = dependents_created + dependents_updated
-        batch.status = 'COMMITTED'
-        batch.committed_policies = total_policies_committed
-        batch.committed_dependents = total_dependents_committed
-        batch.committed_at = timezone.now()
-        update_batch_fields = ['status', 'committed_policies', 'committed_dependents', 'committed_at']
-        if forced_scheme is not None and batch.default_scheme_id != forced_scheme.pk:
-            batch.default_scheme = forced_scheme
-            update_batch_fields.append('default_scheme')
-        batch.save(update_fields=update_batch_fields)
-
-        ImportLog.objects.create(
-            import_type='ai_branch',
-            category='policy',
-            subtype=f'ai_{batch.ai_provider_used}',
-            filename=batch.source_filename or f'AI Batch #{batch.pk}',
-            records_processed=len(rows),
-            records_successful=total_policies_committed + total_dependents_committed,
-            records_failed=max(0, len(rows) - (total_policies_committed + total_dependents_committed)),
-            status='completed',
-            created_by=request.user,
-        )
+            ImportLog.objects.create(
+                import_type='ai_branch',
+                category='policy',
+                subtype=f'ai_{batch.ai_provider_used}',
+                filename=batch.source_filename or f'AI Batch #{batch.pk}',
+                records_processed=len(rows),
+                records_successful=total_policies_committed + total_dependents_committed,
+                records_failed=max(0, len(rows) - (total_policies_committed + total_dependents_committed)),
+                status='completed',
+                created_by=request.user,
+            )
+    except Exception as exc:
+        logger.exception('AI branch import commit failed for batch %s', batch.pk)
+        messages.error(request, f'Could not commit Batch #{batch.pk}: {exc}')
+        return redirect('import_data:branch_ai_import_preview', batch_id=batch.pk)
 
     messages.success(
         request,

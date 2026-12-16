@@ -180,6 +180,69 @@ def _canonical_role_for_tier(raw_user_type):
     return raw_user_type
 
 
+def _format_member_tier_dict(t):
+    return {
+        'id': t.pk,
+        'user_type': t.user_type,
+        'canonical_role': _canonical_role_for_tier(t.user_type),
+        'age_from': int(t.age_from or 0),
+        'age_to': int(t.age_to or 0),
+        'cover': float(_to_money(t.cover)),
+        'premium': float(_to_money(t.premium)),
+        'cover_decimal': _to_money(t.cover),
+        'premium_decimal': _to_money(t.premium),
+    }
+
+
+def _format_legacy_tier_dict(t):
+    return {
+        'id': t.pk,
+        'user_type': t.get_user_type_display(),
+        'canonical_role': _canonical_role_for_tier(t.user_type),
+        'age_from': int(t.age_from or 0),
+        'age_to': int(t.age_to or 0),
+        'cover': float(_to_money(t.cover_amount)),
+        'premium': float(_to_money(t.premium_amount)),
+        'cover_decimal': _to_money(t.cover_amount),
+        'premium_decimal': _to_money(t.premium_amount),
+    }
+
+
+def attach_prefetched_plan_tiers(plans):
+    """
+    Batch-load PlanMemberTier / PlanTier rows for all given Plan instances in at most
+    2 SQL queries and attach them as `_prefetched_plan_tiers` to avoid N+1 lookups.
+    """
+    plan_list = [p for p in (plans or []) if getattr(p, 'pk', None) is not None]
+    if not plan_list:
+        return
+
+    unique_plans = {}
+    for p in plan_list:
+        if getattr(p, '_prefetched_plan_tiers', None) is None:
+            unique_plans[p.pk] = p
+    if not unique_plans:
+        return
+
+    plan_ids = list(unique_plans.keys())
+    tiers_by_plan_id = {}
+    for t in PlanMemberTier.objects.filter(plan_id__in=plan_ids).order_by(
+        'plan_id', 'user_type', 'age_from', 'age_to', 'cover'
+    ):
+        tiers_by_plan_id.setdefault(t.plan_id, []).append(_format_member_tier_dict(t))
+
+    missing_plan_ids = [pid for pid in plan_ids if pid not in tiers_by_plan_id]
+    if missing_plan_ids:
+        for t in PlanTier.objects.filter(plan_id__in=missing_plan_ids).order_by(
+            'plan_id', 'user_type', 'age_from', 'age_to', 'cover_amount'
+        ):
+            tiers_by_plan_id.setdefault(t.plan_id, []).append(_format_legacy_tier_dict(t))
+
+    for p in plan_list:
+        if getattr(p, '_prefetched_plan_tiers', None) is None:
+            p._prefetched_plan_tiers = tiers_by_plan_id.get(p.pk, [])
+
+
 def get_plan_tiers(plan):
     """
     Return normalized tier dictionaries for a plan.
@@ -189,42 +252,24 @@ def get_plan_tiers(plan):
     if not plan or not getattr(plan, 'pk', None):
         return []
 
+    cached = getattr(plan, '_prefetched_plan_tiers', None)
+    if cached is not None:
+        return cached
+
     member_tiers = list(
         PlanMemberTier.objects.filter(plan=plan).order_by('user_type', 'age_from', 'age_to', 'cover')
     )
     if member_tiers:
-        return [
-            {
-                'id': t.pk,
-                'user_type': t.user_type,
-                'canonical_role': _canonical_role_for_tier(t.user_type),
-                'age_from': int(t.age_from or 0),
-                'age_to': int(t.age_to or 0),
-                'cover': float(_to_money(t.cover)),
-                'premium': float(_to_money(t.premium)),
-                'cover_decimal': _to_money(t.cover),
-                'premium_decimal': _to_money(t.premium),
-            }
-            for t in member_tiers
-        ]
+        tiers = [_format_member_tier_dict(t) for t in member_tiers]
+        plan._prefetched_plan_tiers = tiers
+        return tiers
 
     legacy_tiers = list(
         PlanTier.objects.filter(plan=plan).order_by('user_type', 'age_from', 'age_to', 'cover_amount')
     )
-    return [
-        {
-            'id': t.pk,
-            'user_type': t.get_user_type_display(),
-            'canonical_role': _canonical_role_for_tier(t.user_type),
-            'age_from': int(t.age_from or 0),
-            'age_to': int(t.age_to or 0),
-            'cover': float(_to_money(t.cover_amount)),
-            'premium': float(_to_money(t.premium_amount)),
-            'cover_decimal': _to_money(t.cover_amount),
-            'premium_decimal': _to_money(t.premium_amount),
-        }
-        for t in legacy_tiers
-    ]
+    tiers = [_format_legacy_tier_dict(t) for t in legacy_tiers]
+    plan._prefetched_plan_tiers = tiers
+    return tiers
 
 
 def resolve_dependent_tier(plan, relationship, age, selected_tier_id=None, selected_cover=None):

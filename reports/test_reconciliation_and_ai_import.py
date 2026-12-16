@@ -6,7 +6,9 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from openpyxl import Workbook, load_workbook
 
@@ -1728,3 +1730,211 @@ class AIBranchImportTests(TestCase):
         self.assertEqual(updated_policy.dependents.count(), 2)
         self.assertEqual(updated_policy.dependents.filter(first_name='Lethabo').count(), 1)
         self.assertEqual(updated_policy.dependents.filter(first_name='Kagiso').count(), 1)
+
+    def test_ai_branch_import_large_batch_900_rows_and_long_fields_commit_fast(self):
+        self.client.force_login(self.user)
+        agape = Scheme.objects.create(
+            branch=self.branch,
+            name='Agape',
+            prefix='AGP',
+            registration_no='REG-AGP',
+            fsp_number='FSP-AGP',
+            email='agape@example.com',
+            phone='0110001111',
+            debit_order_no='DO-AGP',
+            account_no='ACC-AGP',
+            active=True,
+        )
+        agape_plan = Plan.objects.create(
+            scheme=agape,
+            name='Agape Family R20 000',
+            premium=Decimal('190.00'),
+            main_premium=Decimal('190.00'),
+            main_cover=Decimal('20000.00'),
+            main_uw_cover=Decimal('20000.00'),
+            main_uw_premium=Decimal('130.00'),
+            spouses_allowed=1,
+            children_allowed=6,
+            extended_allowed=4,
+            is_active=True,
+        )
+        PlanMemberTier.objects.create(
+            plan=agape_plan,
+            user_type='Extended Family',
+            age_from=18,
+            age_to=64,
+            cover=Decimal('10000.00'),
+            underwriter_cover=Decimal('10000.00'),
+            underwriter_premium=Decimal('35.00'),
+            premium=Decimal('45.00'),
+        )
+
+        batch = BranchAIImportBatch.objects.create(
+            branch=self.branch,
+            default_scheme=agape,
+            created_by=self.user,
+            source_filename='agape_900.xlsx',
+            status='STAGED',
+            total_rows=900,
+            valid_rows=900,
+            error_rows=0,
+        )
+        rows = []
+        row_num = 2
+        for idx in range(1, 301):
+            pol_no = '' if idx == 300 else f'AGP{idx:04d}'
+            rows.append(
+                BranchAIImportRow(
+                    batch=batch,
+                    sheet_name='Agape',
+                    row_number=row_num,
+                    scheme_name='Agape',
+                    member_branch='Agape North',
+                    policy_number=pol_no,
+                    relationship_type='Main member',
+                    first_name=f'Main{idx}',
+                    last_name='Mokoena',
+                    id_number='8001015009087',
+                    passport_number='P' * 35 if idx == 1 else '',
+                    phone_number='08212345678901234567890123' if idx == 1 else '0821234567',
+                    postal_code='123456789012345' if idx == 1 else '2000',
+                    email='m@example.com',
+                    address='10 Kerk St',
+                    plan_name=agape_plan.name,
+                    matched_plan=agape_plan,
+                    retail_premium=Decimal('190.00'),
+                    validation_status='OK',
+                    include_in_import=True,
+                )
+            )
+            row_num += 1
+            child_pol = f'AGP{idx:04d}' if pol_no else ''
+            rows.append(
+                BranchAIImportRow(
+                    batch=batch,
+                    sheet_name='Agape',
+                    row_number=row_num,
+                    scheme_name='Agape',
+                    policy_number=child_pol,
+                    relationship_type='Child',
+                    first_name=f'Child{idx}',
+                    last_name='Mokoena',
+                    id_number='12050550090830000012345' if idx == 1 else '1205055009083',
+                    plan_name=agape_plan.name,
+                    matched_plan=agape_plan,
+                    validation_status='OK',
+                    include_in_import=True,
+                )
+            )
+            row_num += 1
+            rows.append(
+                BranchAIImportRow(
+                    batch=batch,
+                    sheet_name='Agape',
+                    row_number=row_num,
+                    scheme_name='Agape',
+                    policy_number=child_pol,
+                    relationship_type='Extended Family',
+                    first_name=f'Ext{idx}',
+                    last_name='Mokoena',
+                    id_number='7505055009081',
+                    plan_name=agape_plan.name,
+                    matched_plan=agape_plan,
+                    validation_status='OK',
+                    include_in_import=True,
+                )
+            )
+            row_num += 1
+        BranchAIImportRow.objects.bulk_create(rows, batch_size=500)
+
+        with CaptureQueriesContext(connection) as ctx:
+            resp = self.client.post(reverse('import_data:branch_ai_import_commit', args=[batch.pk]), {
+                'commit_options_submitted': '1',
+                'commit_scheme_id': str(agape.pk),
+            })
+        self.assertEqual(resp.status_code, 302)
+        self.assertLess(len(ctx), 80, f'Expected < 80 queries for 900 rows, got {len(ctx)}')
+
+        pols = Policy.objects.filter(scheme=agape).select_related('member')
+        self.assertEqual(pols.count(), 300)
+        self.assertEqual(Dependent.objects.filter(policy__scheme=agape).count(), 598)
+        first_pol = Policy.objects.get(scheme=agape, membership_number='AGP0001')
+        self.assertLessEqual(len(first_pol.member.phone_number), 20)
+        self.assertLessEqual(len(first_pol.member.passport_number), 20)
+        self.assertLessEqual(len(first_pol.member.physical_address_postal_code), 10)
+        for p in pols:
+            self.assertTrue(p.uw_membership_number)
+        first_child = first_pol.dependents.get(first_name='Child1')
+        self.assertLessEqual(len(first_child.id_number), 13)
+
+        # Re-commit a second batch updating AGP0001 + encrypted Child ID + oversized >100-char Spouse name
+        batch2 = BranchAIImportBatch.objects.create(
+            branch=self.branch,
+            default_scheme=agape,
+            created_by=self.user,
+            source_filename='agape_reimport.xlsx',
+            status='STAGED',
+            total_rows=3,
+            valid_rows=3,
+            error_rows=0,
+        )
+        BranchAIImportRow.objects.bulk_create([
+            BranchAIImportRow(
+                batch=batch2,
+                sheet_name='Agape',
+                row_number=2,
+                scheme_name='Agape',
+                policy_number='AGP0001',
+                relationship_type='Main member',
+                first_name='Main1 Updated',
+                last_name='Mokoena',
+                id_number='8001015009087',
+                plan_name=agape_plan.name,
+                matched_plan=agape_plan,
+                retail_premium=Decimal('210.00'),
+                validation_status='OK',
+                include_in_import=True,
+            ),
+            BranchAIImportRow(
+                batch=batch2,
+                sheet_name='Agape',
+                row_number=3,
+                scheme_name='Agape',
+                policy_number='AGP0001',
+                relationship_type='Child',
+                first_name='Child1 Updated',
+                last_name='Mokoena',
+                id_number='1205055009083',
+                plan_name=agape_plan.name,
+                matched_plan=agape_plan,
+                validation_status='OK',
+                include_in_import=True,
+            ),
+            BranchAIImportRow(
+                batch=batch2,
+                sheet_name='Agape',
+                row_number=4,
+                scheme_name='Agape',
+                policy_number='AGP0001',
+                relationship_type='Spouse',
+                first_name='Spouse' + ('x' * 110),
+                last_name='Mokoena',
+                id_number='8203030009081',
+                plan_name=agape_plan.name,
+                matched_plan=agape_plan,
+                validation_status='OK',
+                include_in_import=True,
+            ),
+        ])
+        resp2 = self.client.post(reverse('import_data:branch_ai_import_commit', args=[batch2.pk]), {
+            'commit_options_submitted': '1',
+            'commit_scheme_id': str(agape.pk),
+        })
+        self.assertEqual(resp2.status_code, 302)
+        self.assertEqual(Policy.objects.filter(scheme=agape).count(), 300)
+        self.assertEqual(Policy.objects.filter(scheme=agape, membership_number='AGP0001').count(), 1)
+        first_pol.refresh_from_db()
+        self.assertEqual(first_pol.member.first_name, 'Main1 Updated')
+        self.assertEqual(len(first_pol.member.spouse_first_name), 100)
+        self.assertEqual(first_pol.dependents.filter(relationship='Child').count(), 1)
+        self.assertEqual(first_pol.dependents.get(relationship='Child').first_name, 'Child1 Updated')
