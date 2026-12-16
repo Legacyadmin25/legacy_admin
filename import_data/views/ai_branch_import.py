@@ -383,6 +383,7 @@ def _fuzzy_match_plan(
     member_age=None,
     cover_amount=None,
     candidate_plans=None,
+    match_cache=None,
 ):
     """
     Match a policy row against existing Plans:
@@ -394,42 +395,65 @@ def _fuzzy_match_plan(
     """
     code_lookup = plans_by_code or {}
     clean_code = (plan_code or '').strip().upper()
+    raw = (plan_name or '').strip()
+
+    cache_key = None
+    if match_cache is not None:
+        cache_key = (
+            clean_code,
+            raw.lower(),
+            member_age,
+            str(cover_amount) if cover_amount is not None else '',
+        )
+        if cache_key in match_cache:
+            return match_cache[cache_key]
+
+    def _memo(result):
+        if match_cache is not None and cache_key is not None:
+            match_cache[cache_key] = result
+        return result
+
     if clean_code:
         if clean_code in code_lookup:
-            return code_lookup[clean_code]
+            return _memo(code_lookup[clean_code])
         central = resolve_plan_by_code(clean_code, branch=branch, prefer_master=False)
         if central:
-            return central
+            return _memo(central)
 
-    raw = (plan_name or '').strip()
     if not raw and cover_amount is None:
-        return None
+        return _memo(None)
     if raw:
         raw_upper = raw.upper()
         if raw_upper in code_lookup:
-            return code_lookup[raw_upper]
+            return _memo(code_lookup[raw_upper])
 
         raw_lower = raw.lower()
         if raw_lower in plans_by_lower:
-            return plans_by_lower[raw_lower]
+            return _memo(plans_by_lower[raw_lower])
 
     plans_pool = list(candidate_plans) if candidate_plans is not None else list(plans_by_lower.values())
     norm_map = {}
     for p in plans_pool:
-        nkey = _normalize_plan_text(p.name)
+        nkey = getattr(p, '_cached_norm_name', None)
+        if nkey is None:
+            nkey = _normalize_plan_text(p.name)
+            p._cached_norm_name = nkey
         if nkey:
             norm_map.setdefault(nkey, p)
 
     raw_hints = _extract_plan_hints(raw)
     if raw_hints['norm'] and raw_hints['norm'] in norm_map:
-        return norm_map[raw_hints['norm']]
+        return _memo(norm_map[raw_hints['norm']])
 
     eff_cover = cover_amount if cover_amount is not None else raw_hints['cover']
     if plans_pool and (eff_cover is not None or raw_hints['family_type'] or raw_hints['underwriter']):
         best_plan = None
         best_score = 0
         for p in plans_pool:
-            p_hints = _extract_plan_hints(f"{p.plan_type_group} {p.name} {p.underwriter}")
+            p_hints = getattr(p, '_cached_plan_hints', None)
+            if p_hints is None:
+                p_hints = _extract_plan_hints(f"{p.plan_type_group} {p.name} {p.underwriter}")
+                p._cached_plan_hints = p_hints
             score = 0
             p_cov = Decimal(p.main_cover or 0).quantize(Decimal('1'))
             if eff_cover is not None and p_cov > 0:
@@ -455,10 +479,10 @@ def _fuzzy_match_plan(
                 best_score = score
                 best_plan = p
         if best_plan and best_score >= 65:
-            return best_plan
+            return _memo(best_plan)
 
     if not raw_hints['norm']:
-        return None
+        return _memo(None)
 
     # Normalized fuzzy fallback (rapidfuzz or difflib)
     norm_keys = list(norm_map.keys())
@@ -471,8 +495,8 @@ def _fuzzy_match_plan(
                 for k, sc in viable:
                     cand = norm_map[k]
                     if cand.main_age_from <= member_age <= cand.main_age_to:
-                        return cand
-            return norm_map[viable[0][0]]
+                        return _memo(cand)
+            return _memo(norm_map[viable[0][0]])
     except ImportError:
         matches = get_close_matches(raw_hints['norm'], norm_keys, n=3, cutoff=0.72)
         if matches:
@@ -480,9 +504,9 @@ def _fuzzy_match_plan(
                 for k in matches:
                     cand = norm_map[k]
                     if cand.main_age_from <= member_age <= cand.main_age_to:
-                        return cand
-            return norm_map[matches[0]]
-    return None
+                        return _memo(cand)
+            return _memo(norm_map[matches[0]])
+    return _memo(None)
 
 
 def _inherit_main_member_plans(rows):
@@ -608,7 +632,7 @@ def _attach_extended_cover_options(rows):
         row.extended_cover_options = tier_info.get('available_tiers') or []
 
 
-def _read_excel_sheets(uploaded_file, max_rows_per_sheet=2500):
+def _read_excel_sheets(uploaded_file, max_rows_per_sheet=10000):
     """Read member-schedule tabs from an uploaded .xlsx workbook."""
     wb = load_workbook(uploaded_file, data_only=True, read_only=True)
     sheets_data = []
@@ -654,7 +678,7 @@ def _read_excel_sheets(uploaded_file, max_rows_per_sheet=2500):
     return sheets_data
 
 
-def _read_csv_file(uploaded_file, max_rows=5000):
+def _read_csv_file(uploaded_file, max_rows=10000):
     text = uploaded_file.read().decode('utf-8-sig', errors='replace')
     reader = csv.DictReader(io.StringIO(text))
     headers = [_clean_cell(h) for h in (reader.fieldnames or []) if _clean_cell(h)]
@@ -680,6 +704,7 @@ def _stage_normalized_row(
     default_scheme_name='',
     plans_by_code=None,
     candidate_plans=None,
+    match_cache=None,
 ):
     """Validate and create a BranchAIImportRow instance (unsaved, for bulk_create)."""
     id_number = _clean_sa_id(mapped_vals.get('id_number'))
@@ -738,6 +763,7 @@ def _stage_normalized_row(
         member_age=member_age,
         cover_amount=uw_cover,
         candidate_plans=candidate_plans,
+        match_cache=match_cache,
     )
     if matched_plan and not plan_name:
         plan_name = matched_plan.name
@@ -894,6 +920,7 @@ def branch_ai_import_upload(request):
                         ai_notes=extracted.notes,
                         created_by=request.user,
                     )
+                    plan_match_cache = {}
                     staged = [
                         _stage_normalized_row(
                             batch, 'PDF Extract', idx, r.model_dump(),
@@ -901,6 +928,7 @@ def branch_ai_import_upload(request):
                             default_scheme_name=(default_scheme.name if default_scheme else '') or extracted.detected_scheme_name,
                             plans_by_code=plans_by_code,
                             candidate_plans=branch_plans,
+                            match_cache=plan_match_cache,
                         )
                         for idx, r in enumerate(extracted.rows, start=1)
                     ]
@@ -946,6 +974,7 @@ def branch_ai_import_upload(request):
                 )
 
                 staged_rows = []
+                plan_match_cache = {}
                 for sheet in sheets:
                     s_name = sheet['sheet_name']
                     guessed_scheme = (
@@ -972,6 +1001,7 @@ def branch_ai_import_upload(request):
                                 default_scheme_name=guessed_scheme,
                                 plans_by_code=plans_by_code,
                                 candidate_plans=branch_plans,
+                                match_cache=plan_match_cache,
                             )
                         )
 
@@ -1020,6 +1050,7 @@ def branch_ai_import_upload(request):
                         ai_notes=mapping_obj.notes,
                         created_by=request.user,
                     )
+                    plan_match_cache = {}
                     staged_rows = [
                         _stage_normalized_row(
                             batch, 'Pasted Table', rec['__row_number__'],
@@ -1028,6 +1059,7 @@ def branch_ai_import_upload(request):
                             default_scheme_name=default_scheme.name if default_scheme else mapping_obj.detected_scheme_name,
                             plans_by_code=plans_by_code,
                             candidate_plans=branch_plans,
+                            match_cache=plan_match_cache,
                         )
                         for rec in records
                     ]
@@ -1054,6 +1086,7 @@ def branch_ai_import_upload(request):
                         ai_notes=extracted.notes,
                         created_by=request.user,
                     )
+                    plan_match_cache = {}
                     staged_rows = [
                         _stage_normalized_row(
                             batch, 'AI Extract', idx, r.model_dump(),
@@ -1061,6 +1094,7 @@ def branch_ai_import_upload(request):
                             default_scheme_name=(default_scheme.name if default_scheme else '') or extracted.detected_scheme_name,
                             plans_by_code=plans_by_code,
                             candidate_plans=branch_plans,
+                            match_cache=plan_match_cache,
                         )
                         for idx, r in enumerate(extracted.rows, start=1)
                     ]
@@ -1242,6 +1276,7 @@ def branch_ai_import_autoclean(request, batch_id):
     rows = list(batch.rows.select_related('matched_plan').all())
     cleaned_ids = 0
     matched_plans = 0
+    plan_match_cache = {}
 
     for row in rows:
         new_id = _clean_sa_id(row.id_number)
@@ -1285,6 +1320,7 @@ def branch_ai_import_autoclean(request, batch_id):
                 member_age=member_age,
                 cover_amount=row.underwriter_cover,
                 candidate_plans=branch_plans,
+                match_cache=plan_match_cache,
             )
             if found_plan:
                 row.matched_plan = found_plan
@@ -2034,9 +2070,21 @@ def branch_ai_import_commit(request, batch_id):
                 if connection.features.can_return_rows_from_bulk_insert:
                     Member.objects.bulk_create(new_members, batch_size=250)
                 else:
-                    # Backends without INSERT RETURNING (e.g. MariaDB/MySQL) still save each new Member cleanly
+                    # Tag whatsapp_number temporarily so MariaDB/MySQL (without INSERT RETURNING)
+                    # can bulk-insert Members in batches and resolve PKs in 1 query.
+                    tag_prefix = f'AI{uuid.uuid4().hex[:10]}'
+                    for idx, m_obj in enumerate(new_members):
+                        m_obj.whatsapp_number = f'{tag_prefix}{idx:06d}'
+                    Member.objects.bulk_create(new_members, batch_size=250)
+                    member_id_map = dict(
+                        Member.objects.filter(
+                            whatsapp_number__startswith=tag_prefix
+                        ).values_list('whatsapp_number', 'id')
+                    )
                     for m_obj in new_members:
-                        m_obj.save()
+                        m_obj.pk = m_obj.id = member_id_map[m_obj.whatsapp_number]
+                        m_obj.whatsapp_number = ''
+                    Member.objects.filter(whatsapp_number__startswith=tag_prefix).update(whatsapp_number='')
 
                 new_policies = [
                     Policy(

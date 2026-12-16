@@ -1,7 +1,7 @@
 import io
 from datetime import date
 from decimal import Decimal
-from unittest.mock import patch
+from unittest.mock import PropertyMock, patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
@@ -1938,3 +1938,74 @@ class AIBranchImportTests(TestCase):
         self.assertEqual(len(first_pol.member.spouse_first_name), 100)
         self.assertEqual(first_pol.dependents.filter(relationship='Child').count(), 1)
         self.assertEqual(first_pol.dependents.get(relationship='Child').first_name, 'Child1 Updated')
+
+    def test_read_excel_sheets_reads_over_2500_rows_and_mariadb_bulk_member_fallback(self):
+        from import_data.views.ai_branch_import import _read_excel_sheets
+
+        # 1. Verify _read_excel_sheets reads 2,700 rows without truncating at 2,500
+        wb = Workbook(write_only=True)
+        ws = wb.create_sheet('BigSheet')
+        ws.append(['Policy Number', 'Surname', 'Full Names', 'ID Number', 'Plan Name'])
+        for i in range(1, 2701):
+            ws.append([f'BIG{i:05d}', 'Mokoena', f'Member{i}', '8001015009087', self.plan.name])
+        buf = io.BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+
+        sheets = _read_excel_sheets(buf)
+        self.assertEqual(len(sheets), 1)
+        self.assertEqual(len(sheets[0]['records']), 2700)
+
+        # 2. Verify commit with can_return_rows_from_bulk_insert=False (MariaDB/MySQL mode)
+        self.client.force_login(self.user)
+        batch = BranchAIImportBatch.objects.create(
+            branch=self.branch,
+            default_scheme=self.scheme,
+            created_by=self.user,
+            source_filename='mariadb_bulk.xlsx',
+            status='STAGED',
+            total_rows=10,
+            valid_rows=10,
+            error_rows=0,
+        )
+        rows = [
+            BranchAIImportRow(
+                batch=batch,
+                sheet_name='BigSheet',
+                row_number=i + 1,
+                scheme_name=self.scheme.name,
+                policy_number=f'MDB{i:04d}',
+                relationship_type='Main member',
+                first_name=f'Maria{i}',
+                last_name='Mokoena',
+                id_number='8001015009087',
+                plan_name=self.plan.name,
+                matched_plan=self.plan,
+                retail_premium=Decimal('150.00'),
+                validation_status='OK',
+                include_in_import=True,
+            )
+            for i in range(1, 11)
+        ]
+        BranchAIImportRow.objects.bulk_create(rows)
+
+        with patch.object(
+            type(connection.features),
+            'can_return_rows_from_bulk_insert',
+            new_callable=PropertyMock,
+            return_value=False,
+        ):
+            with CaptureQueriesContext(connection) as ctx:
+                resp = self.client.post(reverse('import_data:branch_ai_import_commit', args=[batch.pk]), {
+                    'commit_options_submitted': '1',
+                    'commit_scheme_id': str(self.scheme.pk),
+                })
+
+        self.assertEqual(resp.status_code, 302)
+        self.assertLess(len(ctx), 30)
+        created = list(Policy.objects.filter(scheme=self.scheme, membership_number__startswith='MDB').select_related('member'))
+        self.assertEqual(len(created), 10)
+        for p in created:
+            self.assertIsNotNone(p.member_id)
+            self.assertTrue(p.uw_membership_number)
+            self.assertEqual(p.member.whatsapp_number, '')
