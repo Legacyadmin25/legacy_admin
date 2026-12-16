@@ -1,0 +1,235 @@
+{% extends "base.html" %}
+
+{% block title %}Scheme Profile & Branding — {{ scheme.name }}{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+  {% if messages %}
+    <div class="space-y-2">
+      {% for message in messages %}
+        <div class="rounded-xl border px-4 py-3 text-sm {% if 'error' in message.tags %}border-rose-400/40 bg-rose-950/60 text-rose-100{% elif 'warning' in message.tags %}border-amber-400/40 bg-amber-950/60 text-amber-100{% else %}border-emerald-400/40 bg-emerald-950/60 text-emerald-100{% endif %}">
+          {{ message }}
+        </div>
+      {% endfor %}
+    </div>
+  {% endif %}
+
+  <!-- Header -->
+  <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+    <div class="flex items-center gap-4">
+      {% if scheme.logo %}
+        <img src="{{ scheme.logo.url }}" alt="{{ scheme.name }} logo"
+             class="h-16 w-16 rounded-xl object-contain bg-white/95 p-1.5 border border-slate-700 shadow-sm shrink-0">
+      {% else %}
+        <div class="h-16 w-16 rounded-xl bg-slate-800 border border-slate-700 flex items-center justify-center text-lg font-bold text-emerald-300 shrink-0">
+          {{ scheme.name|slice:":2"|upper }}
+        </div>
+      {% endif %}
+      <div>
+        <div class="text-xs uppercase tracking-wider text-emerald-400 font-semibold">
+          {% if scheme.branch %}Branch: {{ scheme.branch.name }} &middot; {% endif %}Self-Service Branding &amp; Details
+        </div>
+        <h1 class="text-2xl font-bold text-white mt-0.5">{{ scheme.name }}</h1>
+        <p class="mt-0.5 text-sm text-slate-300">
+          Update your scheme logo, contact person, phone/email, physical address, and policy terms.
+        </p>
+      </div>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2">
+      {% if accessible_schemes|length > 1 %}
+      <select onchange="if(this.value) window.location.href=this.value;" class="!w-auto !py-2 !px-3 text-sm">
+        {% for s in accessible_schemes %}
+          <option value="{% url 'schemes:scheme_profile' s.pk %}" {% if s.pk == scheme.pk %}selected{% endif %}>{{ s.name }}</option>
+        {% endfor %}
+      </select>
+      {% endif %}
+      <a href="{% url 'dashboard:scheme_dashboard' scheme.pk %}"
+         class="inline-flex items-center rounded-lg border border-slate-600 bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700">
+        <i class="fa-solid fa-arrow-left mr-1.5"></i> Back to Scheme Dashboard
+      </a>
+    </div>
+  </div>
+
+  <!-- Locked Administrative Summary -->
+  <section class="rounded-xl border border-slate-700 bg-slate-900/70 p-4">
+    <div class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3 flex items-center gap-2">
+      <i class="fa-solid fa-lock text-amber-400"></i> Registration &amp; Governance (Managed by Administrator)
+    </div>
+    <div class="grid grid-cols-2 sm:grid-cols-5 gap-3 text-sm">
+      <div class="rounded-lg bg-slate-950/60 border border-slate-800 px-3 py-2">
+        <div class="text-[11px] text-slate-400">Scheme Name</div>
+        <div class="font-semibold text-white truncate">{{ scheme.name }}</div>
+      </div>
+      <div class="rounded-lg bg-slate-950/60 border border-slate-800 px-3 py-2">
+        <div class="text-[11px] text-slate-400">Branch</div>
+        <div class="font-semibold text-slate-200">{{ scheme.branch.name|default:"—" }}</div>
+      </div>
+      <div class="rounded-lg bg-slate-950/60 border border-slate-800 px-3 py-2">
+        <div class="text-[11px] text-slate-400">Policy Prefix</div>
+        <div class="font-mono font-semibold text-slate-200">{{ scheme.prefix|default:"—" }}</div>
+      </div>
+      <div class="rounded-lg bg-slate-950/60 border border-slate-800 px-3 py-2">
+        <div class="text-[11px] text-slate-400">Registration / FSP No.</div>
+        <div class="font-mono text-xs font-semibold text-slate-200">{{ scheme.registration_no|default:"—" }} / {{ scheme.fsp_number|default:"—" }}</div>
+      </div>
+      <div class="rounded-lg bg-slate-950/60 border border-slate-800 px-3 py-2">
+        <div class="text-[11px] text-slate-400">Status</div>
+        <div>
+          {% if scheme.active %}
+            <span class="inline-flex items-center rounded-full bg-emerald-500/20 px-2 py-0.5 text-xs font-semibold text-emerald-300">Active</span>
+          {% else %}
+            <span class="inline-flex items-center rounded-full bg-rose-500/20 px-2 py-0.5 text-xs font-semibold text-rose-300">Inactive</span>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Profile Form -->
+  <form method="post" enctype="multipart/form-data" class="space-y-6">
+    {% csrf_token %}
+
+    {% if form.non_field_errors %}
+      <div class="rounded-xl border border-rose-500/40 bg-rose-950/50 p-4 text-sm text-rose-200">
+        {{ form.non_field_errors }}
+      </div>
+    {% endif %}
+
+    <fieldset {% if not can_edit %}disabled{% endif %} class="space-y-6">
+      <!-- 1. Logo & Branding -->
+      <section class="rounded-xl border border-slate-700 bg-slate-900/80 p-5 space-y-4">
+        <h2 class="text-sm font-semibold text-white flex items-center gap-2">
+          <i class="fa-solid fa-image text-blue-400"></i> Logo &amp; Branding
+        </h2>
+        <div class="flex flex-col sm:flex-row sm:items-center gap-5">
+          <div class="shrink-0">
+            {% if scheme.logo %}
+              <img src="{{ scheme.logo.url }}" alt="{{ scheme.name }} current logo"
+                   class="h-24 w-24 rounded-xl object-contain bg-white p-2 border border-slate-600 shadow">
+            {% else %}
+              <div class="h-24 w-24 rounded-xl border border-dashed border-slate-600 bg-slate-950/60 flex flex-col items-center justify-center text-xs text-slate-400">
+                <i class="fa-solid fa-cloud-arrow-up text-lg mb-1"></i>
+                No Logo
+              </div>
+            {% endif %}
+          </div>
+          <div class="flex-1 space-y-2">
+            <label for="{{ form.logo.id_for_label }}" class="block text-xs font-semibold uppercase tracking-wide text-slate-300">
+              Upload New Scheme Logo (PNG, JPG, WebP, GIF — max 5 MB)
+            </label>
+            {{ form.logo }}
+            {% if form.logo.errors %}
+              <p class="text-xs text-rose-400">{{ form.logo.errors|join:", " }}</p>
+            {% endif %}
+            {% if scheme.logo and can_edit %}
+              <label class="inline-flex items-center gap-2 text-xs text-rose-300 pt-1 cursor-pointer mb-0">
+                <input type="checkbox" name="remove_logo" value="1" class="h-4 w-4 rounded border-slate-600 bg-slate-800 text-rose-500">
+                <span>Remove current logo on save</span>
+              </label>
+            {% endif %}
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. Owner & Contact Details -->
+      <section class="rounded-xl border border-slate-700 bg-slate-900/80 p-5 space-y-4">
+        <h2 class="text-sm font-semibold text-white flex items-center gap-2">
+          <i class="fa-solid fa-address-card text-emerald-400"></i> Owner &amp; Contact Details
+        </h2>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label for="{{ form.owner_first_name.id_for_label }}" class="block text-xs font-semibold text-slate-300 mb-1">Owner / Contact First Name</label>
+            {{ form.owner_first_name }}
+            {% if form.owner_first_name.errors %}<p class="mt-1 text-xs text-rose-400">{{ form.owner_first_name.errors|join:", " }}</p>{% endif %}
+          </div>
+          <div>
+            <label for="{{ form.owner_last_name.id_for_label }}" class="block text-xs font-semibold text-slate-300 mb-1">Owner / Contact Surname</label>
+            {{ form.owner_last_name }}
+            {% if form.owner_last_name.errors %}<p class="mt-1 text-xs text-rose-400">{{ form.owner_last_name.errors|join:", " }}</p>{% endif %}
+          </div>
+          <div>
+            <label for="{{ form.phone.id_for_label }}" class="block text-xs font-semibold text-slate-300 mb-1">Phone Number <span class="text-rose-400">*</span></label>
+            {{ form.phone }}
+            {% if form.phone.errors %}<p class="mt-1 text-xs text-rose-400">{{ form.phone.errors|join:", " }}</p>{% endif %}
+          </div>
+          <div>
+            <label for="{{ form.email.id_for_label }}" class="block text-xs font-semibold text-slate-300 mb-1">Primary Email <span class="text-rose-400">*</span></label>
+            {{ form.email }}
+            {% if form.email.errors %}<p class="mt-1 text-xs text-rose-400">{{ form.email.errors|join:", " }}</p>{% endif %}
+          </div>
+          <div class="md:col-span-2">
+            <label for="{{ form.extra_email.id_for_label }}" class="block text-xs font-semibold text-slate-300 mb-1">Secondary / Accounts Email</label>
+            {{ form.extra_email }}
+            {% if form.extra_email.errors %}<p class="mt-1 text-xs text-rose-400">{{ form.extra_email.errors|join:", " }}</p>{% endif %}
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. Physical Address -->
+      <section class="rounded-xl border border-slate-700 bg-slate-900/80 p-5 space-y-4">
+        <h2 class="text-sm font-semibold text-white flex items-center gap-2">
+          <i class="fa-solid fa-location-dot text-amber-400"></i> Physical Address
+        </h2>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div class="md:col-span-3">
+            <label for="{{ form.address.id_for_label }}" class="block text-xs font-semibold text-slate-300 mb-1">Street Address</label>
+            {{ form.address }}
+            {% if form.address.errors %}<p class="mt-1 text-xs text-rose-400">{{ form.address.errors|join:", " }}</p>{% endif %}
+          </div>
+          <div>
+            <label for="{{ form.city.id_for_label }}" class="block text-xs font-semibold text-slate-300 mb-1">City / Town</label>
+            {{ form.city }}
+            {% if form.city.errors %}<p class="mt-1 text-xs text-rose-400">{{ form.city.errors|join:", " }}</p>{% endif %}
+          </div>
+          <div>
+            <label for="{{ form.village.id_for_label }}" class="block text-xs font-semibold text-slate-300 mb-1">Suburb / Village</label>
+            {{ form.village }}
+            {% if form.village.errors %}<p class="mt-1 text-xs text-rose-400">{{ form.village.errors|join:", " }}</p>{% endif %}
+          </div>
+          <div>
+            <label for="{{ form.province.id_for_label }}" class="block text-xs font-semibold text-slate-300 mb-1">Province</label>
+            {{ form.province }}
+            {% if form.province.errors %}<p class="mt-1 text-xs text-rose-400">{{ form.province.errors|join:", " }}</p>{% endif %}
+          </div>
+          <div>
+            <label for="{{ form.postal_code.id_for_label }}" class="block text-xs font-semibold text-slate-300 mb-1">Postal Code</label>
+            {{ form.postal_code }}
+            {% if form.postal_code.errors %}<p class="mt-1 text-xs text-rose-400">{{ form.postal_code.errors|join:", " }}</p>{% endif %}
+          </div>
+          <div class="md:col-span-2">
+            <label for="{{ form.country.id_for_label }}" class="block text-xs font-semibold text-slate-300 mb-1">Country</label>
+            {{ form.country }}
+            {% if form.country.errors %}<p class="mt-1 text-xs text-rose-400">{{ form.country.errors|join:", " }}</p>{% endif %}
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. Terms & Client Notices -->
+      <section class="rounded-xl border border-slate-700 bg-slate-900/80 p-5 space-y-3">
+        <h2 class="text-sm font-semibold text-white flex items-center gap-2">
+          <i class="fa-solid fa-file-lines text-purple-400"></i> Terms &amp; Client Notices
+        </h2>
+        <div>
+          <label for="{{ form.terms.id_for_label }}" class="block text-xs font-semibold text-slate-300 mb-1">Scheme Terms &amp; Conditions</label>
+          {{ form.terms }}
+          {% if form.terms.errors %}<p class="mt-1 text-xs text-rose-400">{{ form.terms.errors|join:", " }}</p>{% endif %}
+        </div>
+      </section>
+    </fieldset>
+
+    {% if can_edit %}
+    <div class="flex justify-end gap-3">
+      <a href="{% url 'dashboard:scheme_dashboard' scheme.pk %}"
+         class="inline-flex items-center rounded-lg border border-slate-600 bg-slate-800 px-5 py-2.5 text-sm font-semibold text-slate-200 hover:bg-slate-700">
+        Cancel
+      </a>
+      <button type="submit"
+              class="inline-flex items-center rounded-lg bg-emerald-600 px-6 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500 shadow">
+        <i class="fa-solid fa-floppy-disk mr-2"></i> Save Scheme Details
+      </button>
+    </div>
+    {% endif %}
+  </form>
+</div>
+{% endblock %}

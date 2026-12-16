@@ -22,6 +22,7 @@ from schemes.views_markup import (
     toggle_plan_visibility,
 )
 from schemes.views_sub_branches import scheme_sub_branches_view
+from schemes.views_profile import my_scheme_profile_redirect, scheme_profile_view
 
 app_name = 'schemes'
 
@@ -43,6 +44,8 @@ urlpatterns = [
     path('retail-pricing/', retail_pricing_workspace, name='retail_pricing'),
     path('<int:scheme_id>/retail-pricing/', retail_pricing_workspace, name='retail_pricing_scheme'),
     path('<int:scheme_id>/sub-branches/', scheme_sub_branches_view, name='sub_branches'),
+    path('my-profile/', my_scheme_profile_redirect, name='my_scheme_profile'),
+    path('<int:scheme_id>/profile/', scheme_profile_view, name='scheme_profile'),
     path('<int:scheme_id>/retail-pricing/toggle-direct/', toggle_direct_retail_pricing, name='toggle_direct_retail_pricing'),
     path('<int:scheme_id>/plans/<int:plan_id>/request-retail-markup/', submit_retail_markup_request, name='request_retail_markup'),
     path('<int:scheme_id>/plans/<int:plan_id>/toggle-visibility/', toggle_plan_visibility, name='toggle_plan_visibility'),

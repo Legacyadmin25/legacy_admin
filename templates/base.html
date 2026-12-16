@@ -385,6 +385,11 @@
             {% endif %}
             {% if can_manage_retail_pricing %}
             <li>
+              <a href="{% url 'schemes:my_scheme_profile' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="My Scheme Profile and Logo">
+                <i class="fa-solid fa-building-user mr-2"></i> Scheme Profile &amp; Logo
+              </a>
+            </li>
+            <li>
               <a href="{% url 'schemes:retail_pricing' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-slate-300 transition hover:bg-white/5 hover:text-white" aria-label="My Retail Pricing">
                 <i class="fa-solid fa-hand-holding-dollar mr-2"></i> My Retail Pricing
               </a>

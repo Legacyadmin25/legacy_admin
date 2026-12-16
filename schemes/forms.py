@@ -72,3 +72,50 @@ class SchemeForm(forms.ModelForm):
             instance.save()
         
         return instance
+
+
+class SchemeProfileForm(forms.ModelForm):
+    """Self-service form allowing Scheme Managers to update branding, contact info, address, and terms."""
+
+    ALLOWED_LOGO_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.webp', '.gif'}
+    MAX_LOGO_BYTES = 5 * 1024 * 1024
+
+    class Meta:
+        model = Scheme
+        fields = [
+            'logo',
+            'owner_first_name', 'owner_last_name',
+            'phone', 'email', 'extra_email',
+            'address', 'city', 'village', 'province', 'postal_code', 'country',
+            'terms',
+        ]
+        widgets = {
+            'logo': forms.FileInput(attrs={
+                'accept': 'image/png,image/jpeg,image/webp,image/gif',
+                'class': 'block w-full text-sm text-slate-200 file:mr-4 file:rounded-lg file:border-0 file:bg-blue-600 file:px-4 file:py-2 file:text-xs file:font-semibold file:text-white hover:file:bg-blue-500 cursor-pointer',
+            }),
+            'owner_first_name': forms.TextInput(attrs={'placeholder': 'e.g. Thabo'}),
+            'owner_last_name': forms.TextInput(attrs={'placeholder': 'e.g. Mokoena'}),
+            'phone': forms.TextInput(attrs={'placeholder': 'e.g. 0821234567'}),
+            'email': forms.EmailInput(attrs={'placeholder': 'e.g. info@scheme.co.za'}),
+            'extra_email': forms.EmailInput(attrs={'placeholder': 'Optional secondary email'}),
+            'address': forms.TextInput(attrs={'placeholder': 'Street address / building'}),
+            'city': forms.TextInput(attrs={'placeholder': 'Town / City'}),
+            'village': forms.TextInput(attrs={'placeholder': 'Suburb / Village (optional)'}),
+            'postal_code': forms.TextInput(attrs={'placeholder': 'e.g. 2000'}),
+            'country': forms.TextInput(attrs={'placeholder': 'South Africa'}),
+            'terms': forms.Textarea(attrs={'rows': 4, 'placeholder': 'Scheme policy terms & client notices (optional)'}),
+        }
+
+    def clean_logo(self):
+        logo = self.cleaned_data.get('logo')
+        if not logo or not hasattr(logo, 'name'):
+            return logo
+        import os
+        ext = os.path.splitext(logo.name)[1].lower()
+        if ext and ext not in self.ALLOWED_LOGO_EXTENSIONS:
+            raise forms.ValidationError('Please upload a PNG, JPG, WebP, or GIF image file.')
+        size = getattr(logo, 'size', 0) or 0
+        if size > self.MAX_LOGO_BYTES:
+            raise forms.ValidationError('Logo image must be 5 MB or smaller.')
+        return logo
