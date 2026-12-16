@@ -223,11 +223,27 @@ def heuristic_map_columns(headers: List[str], sheet_name: str = '') -> BranchCol
     )
 
 
-def _call_gemini_structured(prompt_input, schema_cls, config, system_instruction):
+def _thinking_level_for_model(model_name: str) -> str:
+    """Return lowest-latency supported thinking_level for structured JSON tasks."""
+    low = (model_name or '').strip().lower()
+    if 'flash-lite' in low:
+        return 'minimal'
+    return 'low'
+
+
+def _call_gemini_structured(
+    prompt_input,
+    schema_cls,
+    config,
+    system_instruction,
+    timeout_seconds=45.0,
+    fast_mode=False,
+):
     """
     Call Google Gemini via the current google-genai SDK (>=3.8.0) Interactions API
-    with structured JSON output, store=False for POPIA compliance, and automatic
-    failover to sibling current Gemini models on transient 503/429 demand spikes.
+    with structured JSON output, store=False for POPIA compliance, low/minimal thinking
+    for fast structured extraction, and automatic failover to sibling current Gemini models
+    on transient 503/429 demand spikes or timeouts.
     """
     api_key = config.get('gemini_api_key')
     if not api_key:
@@ -239,17 +255,26 @@ def _call_gemini_structured(prompt_input, schema_cls, config, system_instruction
         raise RuntimeError('google-genai SDK is not installed (pip install -U google-genai).') from exc
 
     primary_model = config.get('gemini_model') or 'gemini-4-hydrogen'
-    fallback_order = [
-        primary_model,
-        'gemini-3.5-flash-lite',
-        'gemini-4-neon',
-        'gemini-4-hydrogen',
-    ]
+    if fast_mode:
+        fallback_order = [
+            'gemini-3.5-flash-lite',
+            primary_model,
+            'gemini-4-hydrogen',
+            'gemini-4-neon',
+        ]
+    else:
+        fallback_order = [
+            primary_model,
+            'gemini-3.5-flash-lite',
+            'gemini-4-neon',
+            'gemini-4-hydrogen',
+        ]
     models_to_try = list(dict.fromkeys(fallback_order))
 
+    timeout_float = float(timeout_seconds or 45.0)
     client = genai.Client(
         api_key=api_key,
-        http_options={'timeout': 20000, 'retry_options': {'attempts': 1}},
+        http_options={'timeout': int(timeout_float * 1000), 'retry_options': {'attempts': 1}},
     )
     last_exc = None
 
@@ -260,7 +285,8 @@ def _call_gemini_structured(prompt_input, schema_cls, config, system_instruction
                 system_instruction=system_instruction,
                 input=prompt_input,
                 store=False,
-                timeout=20.0,
+                timeout=timeout_float,
+                generation_config={'thinking_level': _thinking_level_for_model(model_name)},
                 response_format={
                     'type': 'text',
                     'mime_type': 'application/json',
@@ -275,8 +301,13 @@ def _call_gemini_structured(prompt_input, schema_cls, config, system_instruction
         except Exception as exc:
             last_exc = exc
             err_str = str(exc).lower()
-            if any(tok in err_str for tok in ('503', 'service_unavailable', 'high demand', '429', 'overloaded', 'resource_exhausted')):
-                logger.warning('Gemini model %s busy (%s); trying next current model.', model_name, exc)
+            transient_tokens = (
+                '503', 'service_unavailable', 'high demand',
+                '429', 'overloaded', 'resource_exhausted',
+                'timeout', 'timed out', 'deadline', 'readtimeout', 'connecttimeout',
+            )
+            if any(tok in err_str for tok in transient_tokens):
+                logger.warning('Gemini model %s slow/busy (%s); trying next current model.', model_name, exc)
                 continue
             raise
 
@@ -376,7 +407,14 @@ def ai_map_branch_columns(
 
     try:
         if provider == 'gemini' and config['gemini_api_key']:
-            mapped = _call_gemini_structured(prompt, BranchColumnMapping, config, system_instruction)
+            mapped = _call_gemini_structured(
+                prompt,
+                BranchColumnMapping,
+                config,
+                system_instruction,
+                timeout_seconds=45.0,
+                fast_mode=True,
+            )
             used_model = config.get('_resolved_gemini_model', config['gemini_model'])
             # Keep only headers that genuinely exist in the uploaded file
             valid_header_set = set(headers)
@@ -434,7 +472,13 @@ def ai_map_branch_columns(
     except Exception as exc:
         logger.warning('AI column mapping fell back to heuristic (%s): %s', provider, exc)
         _log_ai_call(user, 'other', f'AI map fallback ({provider}): {exc}', provider, False)
-        baseline.notes = f'AI provider ({provider}) unavailable ({exc}); applied deterministic LGGS header mapping.'
+        err_low = str(exc).lower()
+        if 'timed out' in err_low or 'timeout' in err_low:
+            baseline.notes = (
+                f'{provider.title()} took too long to respond — applied built-in LGGS header mapping automatically.'
+            )
+        else:
+            baseline.notes = f'AI provider ({provider}) unavailable ({exc}); applied deterministic LGGS header mapping.'
         return baseline, 'heuristic', 'rule-based-fallback'
 
     baseline.notes = (
@@ -476,7 +520,13 @@ def ai_extract_schedule_from_unstructured(
             text_data = raw_content.decode('utf-8', errors='replace') if isinstance(raw_content, (bytes, bytearray)) else str(raw_content)
             prompt_input = f'Extract all policy and member rows from this schedule text:\n{plan_hint}\n\n{text_data}'
 
-        extracted = _call_gemini_structured(prompt_input, ExtractedBranchSchedule, config, system_instruction)
+        extracted = _call_gemini_structured(
+            prompt_input,
+            ExtractedBranchSchedule,
+            config,
+            system_instruction,
+            timeout_seconds=60.0,
+        )
         used_model = config.get('_resolved_gemini_model', config['gemini_model'])
         _log_ai_call(user, 'other', f'Gemini multimodal branch extract ({mime_type})', used_model, True)
         return extracted, 'gemini', used_model

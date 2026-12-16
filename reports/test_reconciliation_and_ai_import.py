@@ -1378,3 +1378,38 @@ class AIBranchImportTests(TestCase):
         self.assertFalse(Scheme.objects.filter(name='Raph Funeral Services').exists())
         pol = Policy.objects.get(membership_number='NOSDUP001')
         self.assertEqual(pol.scheme_id, self.scheme.id)
+
+    def test_gemini_structured_call_sets_low_minimal_thinking_and_fails_over_on_timeout(self):
+        from types import SimpleNamespace
+        from settings_app.utils.ai_providers import BranchColumnMapping, _call_gemini_structured
+
+        calls = []
+
+        class FakeInteractions:
+            def create(self, **kwargs):
+                calls.append(kwargs)
+                if kwargs['model'] == 'gemini-4-hydrogen':
+                    raise TimeoutError('Request timed out. This is a client-side timeout.')
+                return SimpleNamespace(
+                    output_text='{"column_map": {"policy_number": "Policy No"}, "detected_scheme_name": "Test", "notes": "ok"}'
+                )
+
+        class FakeClient:
+            def __init__(self, **kwargs):
+                self.http_options = kwargs.get('http_options')
+                self.interactions = FakeInteractions()
+
+        fake_genai = SimpleNamespace(Client=FakeClient)
+        cfg = {'gemini_api_key': 'fake-key', 'gemini_model': 'gemini-4-hydrogen'}
+        with patch.dict('sys.modules', {'google': SimpleNamespace(genai=fake_genai), 'google.genai': fake_genai}):
+            # Non-fast mode tries gemini-4-hydrogen (low thinking) first, times out, fails over to gemini-3.5-flash-lite (minimal)
+            res = _call_gemini_structured('prompt', BranchColumnMapping, cfg, 'sys', timeout_seconds=45.0, fast_mode=False)
+
+        self.assertEqual(res.column_map, {'policy_number': 'Policy No'})
+        self.assertEqual(cfg['_resolved_gemini_model'], 'gemini-3.5-flash-lite')
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0]['model'], 'gemini-4-hydrogen')
+        self.assertEqual(calls[0]['generation_config'], {'thinking_level': 'low'})
+        self.assertEqual(calls[0]['timeout'], 45.0)
+        self.assertEqual(calls[1]['model'], 'gemini-3.5-flash-lite')
+        self.assertEqual(calls[1]['generation_config'], {'thinking_level': 'minimal'})
