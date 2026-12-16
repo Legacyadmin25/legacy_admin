@@ -2009,3 +2009,171 @@ class AIBranchImportTests(TestCase):
             self.assertIsNotNone(p.member_id)
             self.assertTrue(p.uw_membership_number)
             self.assertEqual(p.member.whatsapp_number, '')
+
+    def test_same_name_different_id_dependent_is_not_excluded_as_main_member_duplicate(self):
+        from import_data.views.ai_branch_import import _deduplicate_main_member_rows
+
+        self.client.force_login(self.user)
+        batch = BranchAIImportBatch.objects.create(
+            branch=self.branch,
+            default_scheme=self.scheme,
+            created_by=self.user,
+            source_filename='same_name_family.xlsx',
+            status='STAGED',
+            total_rows=5,
+            valid_rows=5,
+            error_rows=0,
+        )
+        r_main = BranchAIImportRow.objects.create(
+            batch=batch,
+            sheet_name='Sheet1',
+            row_number=2,
+            scheme_name=self.scheme.name,
+            policy_number='SAMENAME01',
+            relationship_type='Main member',
+            first_name='Thabo',
+            last_name='Mokoena',
+            id_number='6501015009087',
+            date_of_birth='1965-01-01',
+            plan_name=self.plan.name,
+            matched_plan=self.plan,
+            retail_premium=Decimal('150.00'),
+            validation_status='OK',
+            include_in_import=True,
+        )
+        r_dup = BranchAIImportRow.objects.create(
+            batch=batch,
+            sheet_name='Sheet1',
+            row_number=3,
+            scheme_name=self.scheme.name,
+            policy_number='SAMENAME01',
+            relationship_type='Extended Family',
+            first_name='Thabo',
+            last_name='Mokoena',
+            id_number='6501015009087',
+            date_of_birth='1965-01-01',
+            plan_name=self.plan.name,
+            matched_plan=self.plan,
+            validation_status='OK',
+            include_in_import=True,
+        )
+        r_son = BranchAIImportRow.objects.create(
+            batch=batch,
+            sheet_name='Sheet1',
+            row_number=4,
+            scheme_name=self.scheme.name,
+            policy_number='SAMENAME01',
+            relationship_type='Child',
+            first_name='Thabo',
+            last_name='Mokoena',
+            id_number='0505055009082',
+            date_of_birth='2005-05-05',
+            plan_name=self.plan.name,
+            matched_plan=self.plan,
+            validation_status='OK',
+            include_in_import=True,
+        )
+        r_rel = BranchAIImportRow.objects.create(
+            batch=batch,
+            sheet_name='Sheet1',
+            row_number=5,
+            scheme_name=self.scheme.name,
+            policy_number='SAMENAME01',
+            relationship_type='Extended Family',
+            first_name='Thabo',
+            last_name='Mokoena',
+            id_number='9003035009089',
+            date_of_birth='1990-03-03',
+            plan_name=self.plan.name,
+            matched_plan=self.plan,
+            validation_status='OK',
+            include_in_import=True,
+        )
+        r_noid_diffdob = BranchAIImportRow.objects.create(
+            batch=batch,
+            sheet_name='Sheet1',
+            row_number=6,
+            scheme_name=self.scheme.name,
+            policy_number='SAMENAME01',
+            relationship_type='Child',
+            first_name='Thabo',
+            last_name='Mokoena',
+            id_number='',
+            date_of_birth='2018-04-01',
+            plan_name=self.plan.name,
+            matched_plan=self.plan,
+            validation_status='OK',
+            include_in_import=True,
+        )
+
+        staged = [r_main, r_dup, r_son, r_rel, r_noid_diffdob]
+        excluded = _deduplicate_main_member_rows(staged)
+        self.assertEqual(excluded, 1)
+        self.assertFalse(r_dup.include_in_import)
+        self.assertTrue(r_son.include_in_import)
+        self.assertTrue(r_rel.include_in_import)
+        self.assertTrue(r_noid_diffdob.include_in_import)
+        BranchAIImportRow.objects.bulk_update(staged, ['include_in_import', 'validation_status', 'validation_notes'])
+
+        resp = self.client.post(reverse('import_data:branch_ai_import_commit', args=[batch.pk]), {
+            'commit_options_submitted': '1',
+            'commit_scheme_id': str(self.scheme.pk),
+        })
+        self.assertEqual(resp.status_code, 302)
+
+        pol = Policy.objects.get(scheme=self.scheme, membership_number='SAMENAME01')
+        self.assertEqual(pol.dependents.count(), 3)
+        dep_ids = {d.id_number for d in pol.dependents.all()}
+        self.assertEqual(dep_ids, {'0505055009082', '9003035009089', ''})
+
+        # Re-importing the two same-named dependents updates each by ID without overwriting
+        batch2 = BranchAIImportBatch.objects.create(
+            branch=self.branch,
+            default_scheme=self.scheme,
+            created_by=self.user,
+            source_filename='same_name_family_reimport.xlsx',
+            status='STAGED',
+            total_rows=2,
+            valid_rows=2,
+            error_rows=0,
+        )
+        BranchAIImportRow.objects.bulk_create([
+            BranchAIImportRow(
+                batch=batch2,
+                sheet_name='Sheet1',
+                row_number=2,
+                scheme_name=self.scheme.name,
+                policy_number='SAMENAME01',
+                relationship_type='Child',
+                first_name='Thabo',
+                last_name='Mokoena',
+                id_number='0505055009082',
+                date_of_birth='2005-05-05',
+                plan_name=self.plan.name,
+                matched_plan=self.plan,
+                validation_status='OK',
+                include_in_import=True,
+            ),
+            BranchAIImportRow(
+                batch=batch2,
+                sheet_name='Sheet1',
+                row_number=3,
+                scheme_name=self.scheme.name,
+                policy_number='SAMENAME01',
+                relationship_type='Extended Family',
+                first_name='Thabo',
+                last_name='Mokoena',
+                id_number='9003035009089',
+                date_of_birth='1990-03-03',
+                plan_name=self.plan.name,
+                matched_plan=self.plan,
+                validation_status='OK',
+                include_in_import=True,
+            ),
+        ])
+        resp2 = self.client.post(reverse('import_data:branch_ai_import_commit', args=[batch2.pk]), {
+            'commit_options_submitted': '1',
+            'commit_scheme_id': str(self.scheme.pk),
+        })
+        self.assertEqual(resp2.status_code, 302)
+        self.assertEqual(pol.dependents.count(), 3)

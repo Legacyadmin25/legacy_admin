@@ -532,10 +532,13 @@ def _inherit_main_member_plans(rows):
     return inherited
 
 
-def _is_duplicate_of_main_member(row, main_ids, main_names):
+def _is_duplicate_of_main_member(row, main_ids, main_names, main_dobs=None):
     clean_id = _clean_sa_id(row.id_number)
-    if clean_id and clean_id in main_ids:
-        return True
+    if clean_id and main_ids:
+        return clean_id in main_ids
+    row_dob = _parse_date_str(row.date_of_birth) or _extract_dob_from_partial_id(row.id_number)
+    if row_dob and main_dobs and row_dob not in main_dobs:
+        return False
     fn = (row.first_name or '').strip().lower()
     ln = (row.last_name or '').strip().lower()
     if fn and ln and (fn, ln) in main_names:
@@ -547,9 +550,11 @@ def _deduplicate_main_member_rows(rows):
     """
     If a Main Member also appears as a Dependent on the same policy, auto-exclude
     the duplicate Dependent row so they are imported once as Main Member only.
+    Dependents who merely share the same name with a different ID number or DOB are preserved.
     """
     main_ids_by_pol = {}
     main_names_by_pol = {}
+    main_dobs_by_pol = {}
     for r in rows:
         if (r.relationship_type or '').lower().startswith('main') and r.policy_number:
             pol_key = r.policy_number.strip().upper()
@@ -560,6 +565,9 @@ def _deduplicate_main_member_rows(rows):
             ln = (r.last_name or '').strip().lower()
             if fn and ln:
                 main_names_by_pol.setdefault(pol_key, set()).add((fn, ln))
+            m_dob = _parse_date_str(r.date_of_birth) or _extract_dob_from_partial_id(r.id_number)
+            if m_dob:
+                main_dobs_by_pol.setdefault(pol_key, set()).add(m_dob)
 
     excluded = 0
     for r in rows:
@@ -570,6 +578,7 @@ def _deduplicate_main_member_rows(rows):
             r,
             main_ids_by_pol.get(pol_key, set()),
             main_names_by_pol.get(pol_key, set()),
+            main_dobs=main_dobs_by_pol.get(pol_key, set()),
         ):
             r.include_in_import = False
             r.validation_status = 'WARNING'
@@ -1522,7 +1531,13 @@ def branch_ai_import_row_update(request, row_id):
             for m in sibling_mains
             if (m.first_name or '').strip() and (m.last_name or '').strip()
         }
-        if _is_duplicate_of_main_member(row, m_ids, m_names):
+        m_dobs = {
+            dob_val
+            for m in sibling_mains
+            for dob_val in (_parse_date_str(m.date_of_birth) or _extract_dob_from_partial_id(m.id_number),)
+            if dob_val
+        }
+        if _is_duplicate_of_main_member(row, m_ids, m_names, main_dobs=m_dobs):
             row.validation_notes = 'Auto-excluded: duplicate of Main Member on same policy'
 
     _revalidate_staged_row(row, preserve_include=True)
@@ -2170,8 +2185,8 @@ def branch_ai_import_commit(request, batch_id):
                         deps_by_id.setdefault((ed.policy_id, raw_eid), ed)
                     deps_by_name.setdefault(
                         (ed.policy_id, (ed.first_name or '').strip().lower(), (ed.last_name or '').strip().lower()),
-                        ed,
-                    )
+                        [],
+                    ).append(ed)
 
             spouse_members_to_update = {}
             new_dependents = []
@@ -2182,7 +2197,8 @@ def branch_ai_import_commit(request, batch_id):
                 main_m = policy.member
                 main_ids = {_clean_sa_id(main_m.id_number)} if _clean_sa_id(main_m.id_number) else set()
                 main_names = {((main_m.first_name or '').strip().lower(), (main_m.last_name or '').strip().lower())}
-                if _is_duplicate_of_main_member(r, main_ids, main_names):
+                main_dobs = {main_m.date_of_birth} if main_m.date_of_birth else set()
+                if _is_duplicate_of_main_member(r, main_ids, main_names, main_dobs=main_dobs):
                     continue
 
                 dep_dob = _parse_date_str(r.date_of_birth) or _extract_dob_from_partial_id(r.id_number) or date(2000, 1, 1)
@@ -2240,7 +2256,14 @@ def branch_ai_import_commit(request, batch_id):
                 if not existing_dep and raw_dep_id_13:
                     existing_dep = deps_by_id.get((policy.pk, raw_dep_id_13.lower()))
                 if not existing_dep:
-                    existing_dep = deps_by_name.get((policy.pk, dep_first.lower(), dep_last.lower()))
+                    for cand_dep in deps_by_name.get((policy.pk, dep_first.lower(), dep_last.lower()), ()):
+                        cand_clean_id = _clean_sa_id(cand_dep.id_number)
+                        if clean_dep_id and cand_clean_id and clean_dep_id != cand_clean_id:
+                            continue
+                        if dep_dob and cand_dep.date_of_birth and dep_dob != cand_dep.date_of_birth:
+                            continue
+                        existing_dep = cand_dep
+                        break
 
                 if existing_dep is not None:
                     prev_dep_prem = existing_dep.premium_amount or Decimal('0.00')
@@ -2276,7 +2299,10 @@ def branch_ai_import_commit(request, batch_id):
                         deps_by_id[(policy.pk, clean_dep_id)] = new_dep
                     if raw_dep_id_13:
                         deps_by_id[(policy.pk, raw_dep_id_13.lower())] = new_dep
-                    deps_by_name[(policy.pk, dep_first.lower(), dep_last.lower())] = new_dep
+                    deps_by_name.setdefault(
+                        (policy.pk, dep_first.lower(), dep_last.lower()),
+                        [],
+                    ).append(new_dep)
                     if dep_prem > 0:
                         policies_to_reprice[policy.pk] = policy
                     dependents_created += 1
