@@ -1413,3 +1413,163 @@ class AIBranchImportTests(TestCase):
         self.assertEqual(calls[0]['timeout'], 45.0)
         self.assertEqual(calls[1]['model'], 'gemini-3.5-flash-lite')
         self.assertEqual(calls[1]['generation_config'], {'thinking_level': 'minimal'})
+
+    def test_ai_branch_import_bypass_id_errors_button_and_unchecked_skip_errors(self):
+        self.client.force_login(self.user)
+
+        # Batch A: Using 1-click "Bypass ID Errors" button
+        batch_a = BranchAIImportBatch.objects.create(
+            branch=self.branch,
+            default_scheme=self.scheme,
+            created_by=self.user,
+            source_filename='bad_ids_bypass_btn.xlsx',
+            status='STAGED',
+            total_rows=3,
+            valid_rows=0,
+            error_rows=3,
+        )
+        r_bad_main = BranchAIImportRow.objects.create(
+            batch=batch_a,
+            sheet_name='Sheet1',
+            row_number=2,
+            scheme_name=self.scheme.name,
+            policy_number='BYPASS001',
+            relationship_type='Main member',
+            first_name='Pule',
+            last_name='Ndlovu',
+            id_number='9001015009081',  # bad Luhn checksum
+            plan_name=self.plan.name,
+            matched_plan=self.plan,
+            validation_status='ERROR',
+            validation_notes='Invalid SA ID checksum',
+            include_in_import=False,
+        )
+        r_bad_dep = BranchAIImportRow.objects.create(
+            batch=batch_a,
+            sheet_name='Sheet1',
+            row_number=3,
+            scheme_name=self.scheme.name,
+            policy_number='BYPASS001',
+            relationship_type='Child',
+            first_name='Lethabo',
+            last_name='Ndlovu',
+            id_number='1501015009081',  # bad checksum
+            plan_name=self.plan.name,
+            matched_plan=self.plan,
+            validation_status='ERROR',
+            validation_notes='Invalid SA ID checksum',
+            include_in_import=False,
+        )
+        r_no_pol = BranchAIImportRow.objects.create(
+            batch=batch_a,
+            sheet_name='Sheet1',
+            row_number=4,
+            scheme_name=self.scheme.name,
+            policy_number='',
+            relationship_type='Main member',
+            first_name='Missing',
+            last_name='Policy',
+            id_number='9001015009081',
+            plan_name=self.plan.name,
+            matched_plan=self.plan,
+            validation_status='ERROR',
+            validation_notes='Missing Policy Number',
+            include_in_import=False,
+        )
+
+        # Preview shows Bypass ID Errors button
+        prev = self.client.get(reverse('import_data:branch_ai_import_preview', args=[batch_a.pk]))
+        self.assertContains(prev, 'Bypass ID Errors (3)')
+
+        bypass_resp = self.client.post(reverse('import_data:branch_ai_import_bypass_id_errors', args=[batch_a.pk]))
+        self.assertEqual(bypass_resp.status_code, 302)
+        r_bad_main.refresh_from_db()
+        r_bad_dep.refresh_from_db()
+        r_no_pol.refresh_from_db()
+        self.assertEqual(r_bad_main.validation_status, 'WARNING')
+        self.assertTrue(r_bad_main.include_in_import)
+        self.assertTrue(r_bad_main.validation_notes.startswith('ID Bypassed:'))
+        self.assertTrue(r_bad_dep.include_in_import)
+        self.assertFalse(r_no_pol.include_in_import)
+
+        commit_a = self.client.post(reverse('import_data:branch_ai_import_commit', args=[batch_a.pk]), {
+            'commit_options_submitted': '1',
+            'commit_scheme_id': str(self.scheme.pk),
+            'skip_errors': 'on',
+        })
+        self.assertEqual(commit_a.status_code, 302)
+        pol_a = Policy.objects.get(membership_number='BYPASS001')
+        self.assertIn('ID bypass', pol_a.servicing_notes)
+        self.assertEqual(pol_a.dependents.count(), 1)
+
+        # Batch B: Unchecking "Skip rows with Errors" at commit time directly imports ERROR rows
+        batch_b = BranchAIImportBatch.objects.create(
+            branch=self.branch,
+            default_scheme=self.scheme,
+            created_by=self.user,
+            source_filename='bad_ids_uncheck_skip.xlsx',
+            status='STAGED',
+            total_rows=2,
+            valid_rows=0,
+            error_rows=2,
+        )
+        r_row1 = BranchAIImportRow.objects.create(
+            batch=batch_b,
+            sheet_name='Sheet1',
+            row_number=2,
+            scheme_name=self.scheme.name,
+            policy_number='UNCHECK01',
+            relationship_type='Main member',
+            first_name='Tshepo',
+            last_name='Mahlangu',
+            id_number='8802025009081',
+            plan_name=self.plan.name,
+            matched_plan=self.plan,
+            validation_status='ERROR',
+            validation_notes='Invalid SA ID checksum',
+            include_in_import=False,
+        )
+        r_row2 = BranchAIImportRow.objects.create(
+            batch=batch_b,
+            sheet_name='Sheet1',
+            row_number=3,
+            scheme_name=self.scheme.name,
+            policy_number='UNCHECK02',
+            relationship_type='Main member',
+            first_name='Kabelo',
+            last_name='Mahlangu',
+            id_number='8902025009081',
+            plan_name=self.plan.name,
+            matched_plan=self.plan,
+            validation_status='ERROR',
+            validation_notes='Invalid SA ID checksum',
+            include_in_import=False,
+        )
+
+        # Manual row edit include toggle on r_row1 unlocks it individually
+        upd = self.client.post(
+            reverse('import_data:branch_ai_import_row_update', args=[r_row1.pk]),
+            {
+                'row_edit_submitted': '1',
+                'include_in_import': 'on',
+                'policy_number': 'UNCHECK01',
+                'first_name': 'Tshepo',
+                'last_name': 'Mahlangu',
+                'id_number': '8802025009081',
+                'matched_plan': self.plan.pk,
+            },
+            HTTP_HX_REQUEST='true',
+        )
+        self.assertEqual(upd.status_code, 200)
+        r_row1.refresh_from_db()
+        self.assertTrue(r_row1.include_in_import)
+        self.assertEqual(r_row1.validation_status, 'WARNING')
+
+        # Unchecking skip_errors (omitting 'skip_errors' when commit_options_submitted='1') also imports r_row2
+        commit_b = self.client.post(reverse('import_data:branch_ai_import_commit', args=[batch_b.pk]), {
+            'commit_options_submitted': '1',
+            'commit_scheme_id': str(self.scheme.pk),
+        })
+        self.assertEqual(commit_b.status_code, 302)
+        self.assertTrue(Policy.objects.filter(membership_number='UNCHECK01').exists())
+        self.assertTrue(Policy.objects.filter(membership_number='UNCHECK02').exists())

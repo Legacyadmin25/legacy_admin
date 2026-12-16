@@ -58,6 +58,7 @@
   <section class="rounded-xl border border-emerald-300 bg-white p-5 text-gray-900 shadow-sm">
     <form method="post" action="{% url 'import_data:branch_ai_import_commit' batch.pk %}" class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
       {% csrf_token %}
+      <input type="hidden" name="commit_options_submitted" value="1">
       <div class="flex flex-wrap items-center gap-4 text-sm">
         <div class="flex items-center gap-2">
           <label for="commit_scheme_id" class="font-semibold text-gray-800 whitespace-nowrap mb-0">Commit Into Scheme:</label>
@@ -75,6 +76,10 @@
         <label class="inline-flex items-center gap-2 text-gray-800 mb-0">
           <input type="checkbox" name="skip_errors" checked class="h-4 w-4 rounded text-emerald-600">
           <span>Skip rows with Errors</span>
+        </label>
+        <label class="inline-flex items-center gap-2 text-amber-800 font-medium mb-0">
+          <input type="checkbox" name="bypass_id_errors" class="h-4 w-4 rounded text-amber-600">
+          <span>Bypass ID Errors (import rows with bad IDs)</span>
         </label>
       </div>
       <button type="submit" class="inline-flex items-center rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 shrink-0">
@@ -115,12 +120,22 @@
           {% endif %}
         </div>
       </div>
-      <form method="post" action="{% url 'import_data:branch_ai_import_autoclean' batch.pk %}">
-        {% csrf_token %}
-        <button type="submit" class="inline-flex items-center rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-500">
-          <i class="fa-solid fa-broom mr-2"></i> Auto-Clean IDs &amp; Re-Match Plans
-        </button>
-      </form>
+      <div class="flex flex-wrap items-center gap-2 shrink-0">
+        {% if batch.error_rows %}
+        <form method="post" action="{% url 'import_data:branch_ai_import_bypass_id_errors' batch.pk %}">
+          {% csrf_token %}
+          <button type="submit" class="inline-flex items-center rounded-lg bg-amber-600 px-4 py-2 text-xs font-semibold text-white hover:bg-amber-500">
+            <i class="fa-solid fa-forward mr-2"></i> Bypass ID Errors ({{ batch.error_rows }})
+          </button>
+        </form>
+        {% endif %}
+        <form method="post" action="{% url 'import_data:branch_ai_import_autoclean' batch.pk %}">
+          {% csrf_token %}
+          <button type="submit" class="inline-flex items-center rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-500">
+            <i class="fa-solid fa-broom mr-2"></i> Auto-Clean IDs &amp; Re-Match Plans
+          </button>
+        </form>
+      </div>
     </div>
 
     {% if unmatched_plan_groups %}

@@ -27,6 +27,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
+from django.db.models import Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -1181,6 +1182,7 @@ def _revalidate_staged_row(row, preserve_include=False):
         row.include_in_import = False
         return
 
+    was_bypassed = (row.validation_notes or '').startswith('ID Bypassed:')
     val_status, val_notes = validate_insured_life(
         relationship=row.relationship_type,
         first_name=row.first_name,
@@ -1193,6 +1195,12 @@ def _revalidate_staged_row(row, preserve_include=False):
     if not row.policy_number:
         val_status = 'ERROR'
         val_notes = (val_notes + '; ' if val_notes != 'OK' else '') + 'Missing Policy Number'
+
+    if was_bypassed and val_status == 'ERROR' and row.policy_number:
+        row.validation_status = 'WARNING'
+        row.validation_notes = f"ID Bypassed: {val_notes}"[:255]
+        row.include_in_import = True
+        return
 
     row.validation_status = val_status
     row.validation_notes = val_notes
@@ -1474,8 +1482,16 @@ def branch_ai_import_row_update(request, row_id):
             row.validation_notes = 'Auto-excluded: duplicate of Main Member on same policy'
 
     _revalidate_staged_row(row, preserve_include=True)
-    if 'Auto-excluded:' in (row.validation_notes or '') or row.validation_status == 'ERROR':
+    if 'Auto-excluded:' in (row.validation_notes or ''):
         row.include_in_import = False
+    elif row.validation_status == 'ERROR':
+        if 'row_edit_submitted' in request.POST and desired_include and row.policy_number:
+            row.validation_status = 'WARNING'
+            if not (row.validation_notes or '').startswith('ID Bypassed:'):
+                row.validation_notes = f"ID Bypassed: {row.validation_notes}"[:255]
+            row.include_in_import = True
+        else:
+            row.include_in_import = False
     elif was_error and row.validation_status in ('OK', 'WARNING'):
         row.include_in_import = True
     else:
@@ -1563,6 +1579,47 @@ def branch_ai_import_delete_excluded(request, batch_id):
 
 @login_required
 @require_POST
+def branch_ai_import_bypass_id_errors(request, batch_id):
+    """Allow importing rows flagged with invalid/incomplete ID numbers as bypassed warnings."""
+    if not can_use_ai_branch_import(request.user):
+        raise PermissionDenied('Permission denied.')
+
+    branches = get_user_branches(request.user)
+    batch = get_object_or_404(BranchAIImportBatch, pk=batch_id, branch__in=branches)
+    if batch.status == 'COMMITTED':
+        messages.info(request, f'Batch #{batch.pk} has already been committed.')
+        return redirect('import_data:branch_ai_import_preview', batch_id=batch.pk)
+
+    error_rows = list(
+        batch.rows.filter(validation_status='ERROR')
+        .exclude(policy_number='')
+        .exclude(validation_notes__startswith='Auto-excluded:')
+    )
+    if not error_rows:
+        messages.info(request, 'No eligible error rows with a policy number to bypass.')
+        return redirect('import_data:branch_ai_import_preview', batch_id=batch.pk)
+
+    for r in error_rows:
+        r.validation_status = 'WARNING'
+        if not (r.validation_notes or '').startswith('ID Bypassed:'):
+            r.validation_notes = f"ID Bypassed: {r.validation_notes}"[:255]
+        r.include_in_import = True
+
+    BranchAIImportRow.objects.bulk_update(
+        error_rows,
+        ['validation_status', 'validation_notes', 'include_in_import'],
+        batch_size=500,
+    )
+    _recompute_batch_counts(batch)
+    messages.success(
+        request,
+        f'Bypassed ID validation on {len(error_rows)} row(s) — marked Included and ready to commit (verify IDs later in Find Policy).',
+    )
+    return redirect('import_data:branch_ai_import_preview', batch_id=batch.pk)
+
+
+@login_required
+@require_POST
 def branch_ai_import_commit(request, batch_id):
     """Atomically commit validated staged rows into Branch -> Scheme -> Plan -> Member -> Policy & Dependents."""
     if not can_use_ai_branch_import(request.user):
@@ -1575,7 +1632,13 @@ def branch_ai_import_commit(request, batch_id):
         return redirect('import_data:branch_ai_import_preview', batch_id=batch.pk)
 
     auto_create_schemes = request.POST.get('auto_create_schemes') == 'on'
-    skip_errors = request.POST.get('skip_errors', 'on') == 'on'
+    bypass_id_errors = request.POST.get('bypass_id_errors') == 'on'
+    if 'commit_options_submitted' in request.POST:
+        skip_errors = request.POST.get('skip_errors') == 'on'
+    else:
+        skip_errors = request.POST.get('skip_errors', 'on') == 'on'
+    if bypass_id_errors:
+        skip_errors = False
     commit_scheme_id = (request.POST.get('commit_scheme_id') or '').strip()
 
     forced_scheme = None
@@ -1586,9 +1649,20 @@ def branch_ai_import_commit(request, batch_id):
     elif batch.default_scheme_id:
         forced_scheme = batch.default_scheme
 
-    rows_qs = batch.rows.filter(include_in_import=True).select_related('matched_plan')
     if skip_errors:
-        rows_qs = rows_qs.exclude(validation_status='ERROR')
+        rows_qs = batch.rows.filter(include_in_import=True).exclude(validation_status='ERROR').select_related('matched_plan')
+    else:
+        rows_qs = (
+            batch.rows.filter(
+                Q(include_in_import=True)
+                | (
+                    Q(validation_status='ERROR')
+                    & ~Q(policy_number='')
+                    & ~Q(validation_notes__startswith='Auto-excluded:')
+                )
+            )
+            .select_related('matched_plan')
+        )
 
     rows = list(rows_qs)
     if not rows:
@@ -1668,7 +1742,7 @@ def branch_ai_import_commit(request, batch_id):
             member = Member.objects.create(
                 first_name=r.first_name or 'Unknown',
                 last_name=r.last_name or 'Member',
-                id_number=r.id_number or None,
+                id_number=(r.id_number or '')[:13] or None,
                 passport_number=r.passport_number or '',
                 gender=_normalize_gender(r.gender),
                 date_of_birth=dob,
@@ -1688,6 +1762,16 @@ def branch_ai_import_commit(request, batch_id):
             if clean_sub_branch and scheme and not SchemeSubBranch.objects.filter(scheme=scheme, name__iexact=clean_sub_branch).exists():
                 SchemeSubBranch.objects.create(scheme=scheme, name=clean_sub_branch)
 
+            is_id_bypassed = (
+                r.validation_status == 'ERROR'
+                or (r.validation_notes or '').startswith('ID Bypassed:')
+            )
+            servicing_note = (
+                f"Imported with ID bypass ({r.validation_notes}) — please verify client ID number."[:500]
+                if is_id_bypassed
+                else ''
+            )
+
             policy = Policy.objects.create(
                 member=member,
                 scheme=scheme,
@@ -1698,6 +1782,7 @@ def branch_ai_import_commit(request, batch_id):
                 unique_policy_number=r.policy_number[:50],
                 base_policy_number=base_no[:50],
                 member_branch=clean_sub_branch,
+                servicing_notes=servicing_note,
                 status=_normalize_policy_status(r.policy_status),
                 payment_method='EFT',
                 eft_agreed=True,
@@ -1755,7 +1840,7 @@ def branch_ai_import_commit(request, batch_id):
                 if not (main_m.spouse_first_name or '').strip():
                     main_m.spouse_first_name = r.first_name or 'Unknown'
                     main_m.spouse_last_name = r.last_name or main_m.last_name
-                    main_m.spouse_id_number = r.id_number or ''
+                    main_m.spouse_id_number = (r.id_number or '')[:13]
                     main_m.spouse_passport_number = (r.passport_number or '').strip()[:50]
                     main_m.spouse_date_of_birth = dep_dob
                     main_m.spouse_gender = _normalize_gender(r.gender)
@@ -1794,7 +1879,7 @@ def branch_ai_import_commit(request, batch_id):
                 relationship=dep_rel,
                 first_name=r.first_name or 'Unknown',
                 last_name=r.last_name or main_m.last_name,
-                id_number=r.id_number or '',
+                id_number=(r.id_number or '')[:20],
                 gender=_normalize_gender(r.gender),
                 date_of_birth=dep_dob,
                 cover_amount=dep_cover,
