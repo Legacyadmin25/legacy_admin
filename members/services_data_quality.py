@@ -97,23 +97,24 @@ def get_policy_data_issues(policy, dependents=None):
     for dep in deps:
         dep_name = f"{dep.first_name} {dep.last_name}".strip() or 'Dependent'
         dep_id = (dep.id_number or '').strip()
-        if dep_id:
-            if not re.fullmatch(r'\d{13}', dep_id) or not luhn_sa_id_valid(dep_id):
+        if not dep.date_of_birth:
+            if dep_id:
+                if not re.fullmatch(r'\d{13}', dep_id) or not luhn_sa_id_valid(dep_id):
+                    issues.append({
+                        'code': 'invalid_dep_id',
+                        'severity': 'error',
+                        'tab': 'dependents',
+                        'label': f'Invalid Dependent ID: {dep_name}',
+                        'detail': f"Dependent ID '{dep_id}' failed SA ID checksum validation.",
+                    })
+            else:
                 issues.append({
-                    'code': 'invalid_dep_id',
-                    'severity': 'error',
+                    'code': 'missing_dep_id_dob',
+                    'severity': 'warning',
                     'tab': 'dependents',
-                    'label': f'Invalid Dependent ID: {dep_name}',
-                    'detail': f"Dependent ID '{dep_id}' failed SA ID checksum validation.",
+                    'label': f'Missing Dependent ID & DOB: {dep_name}',
+                    'detail': 'Add ID number or date of birth for this dependent.',
                 })
-        elif not dep.date_of_birth:
-            issues.append({
-                'code': 'missing_dep_id_dob',
-                'severity': 'warning',
-                'tab': 'dependents',
-                'label': f'Missing Dependent ID & DOB: {dep_name}',
-                'detail': 'Add ID number or date of birth for this dependent.',
-            })
 
     if not getattr(policy, 'plan_id', None):
         issues.append({

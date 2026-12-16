@@ -93,10 +93,17 @@ def validate_insured_life(
         elif not has_dob:
             errors.append('Missing ID Number and Date of Birth')
     elif clean_id:
-        if not re.fullmatch(r'\d{13}', clean_id):
-            errors.append('Invalid ID Number (must be 13 digits)')
-        elif not luhn_sa_id_valid(clean_id):
-            errors.append('Invalid ID Number (failed Luhn checksum)')
+        is_valid_13 = bool(re.fullmatch(r'\d{13}', clean_id)) and luhn_sa_id_valid(clean_id)
+        if not is_valid_13:
+            if is_main or is_spouse:
+                if not re.fullmatch(r'\d{13}', clean_id):
+                    errors.append('Invalid ID Number (must be 13 digits)')
+                else:
+                    errors.append('Invalid ID Number (failed Luhn checksum)')
+            elif has_dob:
+                warnings.append('Incomplete/unverified ID (using Date of Birth)')
+            else:
+                errors.append('Invalid ID Number and missing Date of Birth')
 
     if not has_dob and (clean_id or is_main or is_spouse):
         warnings.append('Missing Date of Birth')

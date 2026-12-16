@@ -2177,3 +2177,113 @@ class AIBranchImportTests(TestCase):
         })
         self.assertEqual(resp2.status_code, 302)
         self.assertEqual(pol.dependents.count(), 3)
+
+    def test_child_and_extended_with_incomplete_id_and_dob_import_without_errors(self):
+        from members.services_data_quality import get_policy_data_issues
+
+        # 1. Unit checks on validate_insured_life
+        st_child, notes_child = validate_insured_life(
+            relationship='Child',
+            first_name='Lethabo',
+            last_name='Mokoena',
+            id_number='150812',
+            dob=date(2015, 8, 12),
+        )
+        self.assertEqual(st_child, 'WARNING')
+        self.assertIn('Date of Birth', notes_child)
+
+        st_ext, notes_ext = validate_insured_life(
+            relationship='Extended Family',
+            first_name='Gogo',
+            last_name='Mokoena',
+            id_number='7804120000000',
+            dob=date(1978, 4, 12),
+        )
+        self.assertEqual(st_ext, 'WARNING')
+        self.assertIn('Date of Birth', notes_ext)
+
+        st_child_nodob, _ = validate_insured_life(
+            relationship='Child',
+            first_name='NoDob',
+            last_name='Mokoena',
+            id_number='ABC',
+            dob=None,
+        )
+        self.assertEqual(st_child_nodob, 'ERROR')
+
+        st_main, _ = validate_insured_life(
+            relationship='Main member',
+            first_name='Thabo',
+            last_name='Mokoena',
+            id_number='800101',
+            dob=date(1980, 1, 1),
+            plan_name=self.plan.name,
+        )
+        self.assertEqual(st_main, 'ERROR')
+
+        # 2. Full upload -> stage -> commit via Excel workbook
+        self.client.force_login(self.user)
+        wb = Workbook()
+        ws = wb.active
+        ws.title = 'Sheet1'
+        ws.append([
+            'Scheme Name', 'Policy Number', 'Relationship Type', 'Surname',
+            'Full Names', 'ID Number', 'Date Of Birth', 'Gender',
+            'Cellphone', 'Address', 'City', 'Plan Name',
+        ])
+        ws.append([
+            self.scheme.name, 'PARTIAL01', 'Main member', 'Mokoena',
+            'Thabo', '8001015009087', '1980-01-01', 'Male',
+            '0821112222', '10 Kerk St', 'Johannesburg', self.plan.name,
+        ])
+        ws.append([
+            self.scheme.name, 'PARTIAL01', 'Child', 'Mokoena',
+            'Lethabo', "'150812", '', 'Male',
+            '', '', '', '',
+        ])
+        ws.append([
+            self.scheme.name, 'PARTIAL01', 'Extended Family', 'Mokoena',
+            'Gogo', '7804120000000', '1978-04-12', 'Female',
+            '', '', '', '',
+        ])
+        buf = io.BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+        upload = SimpleUploadedFile(
+            'partial_dep_id.xlsx',
+            buf.read(),
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+
+        up_resp = self.client.post(reverse('import_data:branch_ai_import'), {
+            'branch': self.branch.id,
+            'default_scheme': self.scheme.id,
+            'ai_provider': 'heuristic',
+            'import_file': upload,
+        })
+        self.assertEqual(up_resp.status_code, 302)
+        batch = BranchAIImportBatch.objects.latest('id')
+        self.assertEqual(batch.error_rows, 0)
+
+        for dep_row in batch.rows.exclude(relationship_type__istartswith='main'):
+            self.assertTrue(dep_row.include_in_import)
+            self.assertNotEqual(dep_row.validation_status, 'ERROR')
+
+        commit_resp = self.client.post(reverse('import_data:branch_ai_import_commit', args=[batch.pk]), {
+            'commit_options_submitted': '1',
+            'commit_scheme_id': str(self.scheme.pk),
+            'skip_errors': 'on',
+        })
+        self.assertEqual(commit_resp.status_code, 302)
+
+        pol = Policy.objects.get(scheme=self.scheme, membership_number='PARTIAL01')
+        self.assertEqual(pol.dependents.count(), 2)
+        child_dep = pol.dependents.get(first_name='Lethabo')
+        self.assertEqual(child_dep.date_of_birth, date(2015, 8, 12))
+        ext_dep = pol.dependents.get(first_name='Gogo')
+        self.assertEqual(ext_dep.date_of_birth, date(1978, 4, 12))
+
+        issues = get_policy_data_issues(pol)
+        dep_issue_codes = {i['code'] for i in issues}
+        self.assertNotIn('invalid_dep_id', dep_issue_codes)
+        self.assertNotIn('missing_dep_id_dob', dep_issue_codes)
