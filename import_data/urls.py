@@ -26,6 +26,7 @@ from import_data.views.ai_branch_import import (
     branch_ai_import_row_delete,
     branch_ai_import_delete_excluded,
     branch_ai_import_bypass_id_errors,
+    branch_ai_import_export_issues,
     branch_ai_import_commit,
 )
 
@@ -81,6 +82,7 @@ urlpatterns = [
     path('branch/ai-import/row/<int:row_id>/delete/', branch_ai_import_row_delete, name='branch_ai_import_row_delete'),
     path('branch/ai-import/<int:batch_id>/delete-excluded/', branch_ai_import_delete_excluded, name='branch_ai_import_delete_excluded'),
     path('branch/ai-import/<int:batch_id>/bypass-id-errors/', branch_ai_import_bypass_id_errors, name='branch_ai_import_bypass_id_errors'),
+    path('branch/ai-import/<int:batch_id>/export-issues/', branch_ai_import_export_issues, name='branch_ai_import_export_issues'),
     path('branch/ai-import/<int:batch_id>/commit/', branch_ai_import_commit, name='branch_ai_import_commit'),
 
     # Logs & Errors

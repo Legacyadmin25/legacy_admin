@@ -17,7 +17,13 @@
         {% endif %}
       </p>
     </div>
-    <a href="{% url 'import_data:branch_ai_import' %}" class="inline-flex items-center rounded-lg border border-slate-600 bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700">New AI Import</a>
+    <div class="flex flex-wrap items-center gap-2 shrink-0">
+      <a href="{% url 'import_data:branch_ai_import_export_issues' batch.pk %}"
+         class="inline-flex items-center rounded-lg border border-amber-500/50 bg-amber-600/20 px-4 py-2 text-sm font-medium text-amber-200 hover:bg-amber-600/30">
+        <i class="fa-solid fa-file-excel mr-2 text-amber-400"></i> Download Errors &amp; Warnings (.xlsx){% if issues_export_count %} ({{ issues_export_count }}){% endif %}
+      </a>
+      <a href="{% url 'import_data:branch_ai_import' %}" class="inline-flex items-center rounded-lg border border-slate-600 bg-slate-800 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-700">New AI Import</a>
+    </div>
   </div>
 
   {% if batch.ai_notes %}

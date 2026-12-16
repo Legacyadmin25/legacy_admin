@@ -2287,3 +2287,115 @@ class AIBranchImportTests(TestCase):
         dep_issue_codes = {i['code'] for i in issues}
         self.assertNotIn('invalid_dep_id', dep_issue_codes)
         self.assertNotIn('missing_dep_id_dob', dep_issue_codes)
+
+    def test_ai_branch_import_export_issues_excel_workbook(self):
+        self.client.force_login(self.user)
+        batch = BranchAIImportBatch.objects.create(
+            branch=self.branch,
+            default_scheme=self.scheme,
+            created_by=self.user,
+            source_filename='issues_export_test.xlsx',
+            status='STAGED',
+            total_rows=4,
+            valid_rows=1,
+            warning_rows=2,
+            error_rows=1,
+        )
+        BranchAIImportRow.objects.bulk_create([
+            BranchAIImportRow(
+                batch=batch,
+                sheet_name='Sheet1',
+                row_number=2,
+                scheme_name=self.scheme.name,
+                policy_number='EXP001',
+                relationship_type='Main member',
+                first_name='Valid',
+                last_name='Member',
+                id_number='8001015009087',
+                date_of_birth='1980-01-01',
+                plan_name=self.plan.name,
+                matched_plan=self.plan,
+                validation_status='OK',
+                validation_notes='OK',
+                include_in_import=True,
+            ),
+            BranchAIImportRow(
+                batch=batch,
+                sheet_name='Sheet1',
+                row_number=3,
+                scheme_name=self.scheme.name,
+                policy_number='EXP002',
+                relationship_type='Main member',
+                first_name='BadId',
+                last_name='Member',
+                id_number='9001015009081',
+                date_of_birth='1990-01-01',
+                plan_name=self.plan.name,
+                matched_plan=self.plan,
+                validation_status='ERROR',
+                validation_notes='Invalid ID Number (failed Luhn checksum)',
+                include_in_import=False,
+            ),
+            BranchAIImportRow(
+                batch=batch,
+                sheet_name='Sheet1',
+                row_number=4,
+                scheme_name=self.scheme.name,
+                policy_number='EXP001',
+                relationship_type='Child',
+                first_name='Partial',
+                last_name='Child',
+                id_number='150812',
+                date_of_birth='2015-08-12',
+                plan_name=self.plan.name,
+                matched_plan=self.plan,
+                validation_status='WARNING',
+                validation_notes='Incomplete/unverified ID (using Date of Birth)',
+                include_in_import=True,
+            ),
+            BranchAIImportRow(
+                batch=batch,
+                sheet_name='Sheet1',
+                row_number=5,
+                scheme_name=self.scheme.name,
+                policy_number='MISSINGPOL99',
+                relationship_type='Child',
+                first_name='Orphan',
+                last_name='Dependent',
+                id_number='',
+                date_of_birth='2016-01-01',
+                validation_status='WARNING',
+                validation_notes='No ID/DOB warning',
+                include_in_import=True,
+            ),
+        ])
+
+        export_url = reverse('import_data:branch_ai_import_export_issues', args=[batch.pk])
+        resp = self.client.get(export_url)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(
+            resp['Content-Type'],
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+        self.assertIn(f'ai_import_batch_{batch.pk}_issues.xlsx', resp['Content-Disposition'])
+
+        wb = load_workbook(io.BytesIO(resp.content))
+        self.assertEqual(wb.sheetnames, ['Not Loaded & Errors', 'Warnings', 'Summary'])
+
+        ws_err = wb['Not Loaded & Errors']
+        err_rows = list(ws_err.iter_rows(values_only=True))
+        err_pols = [r[2] for r in err_rows[1:]]
+        self.assertIn('EXP002', err_pols)
+        self.assertIn('MISSINGPOL99', err_pols)
+        self.assertNotIn('EXP001', err_pols)
+
+        ws_warn = wb['Warnings']
+        warn_rows = list(ws_warn.iter_rows(values_only=True))
+        self.assertEqual(len(warn_rows), 2)
+        self.assertEqual(warn_rows[1][2], 'EXP001')
+        self.assertEqual(warn_rows[1][5], 'Partial')
+
+        preview_resp = self.client.get(reverse('import_data:branch_ai_import_preview', args=[batch.pk]))
+        self.assertContains(preview_resp, export_url)
+        upload_resp = self.client.get(reverse('import_data:branch_ai_import'))
+        self.assertContains(upload_resp, export_url)

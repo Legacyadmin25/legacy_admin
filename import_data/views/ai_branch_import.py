@@ -33,7 +33,9 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
 
 from branches.models import Branch
 from config.permissions import (
@@ -1176,6 +1178,9 @@ def branch_ai_import_preview(request, batch_id):
             dirty_id_count += 1
 
     excluded_rows_count = batch.rows.filter(include_in_import=False).count()
+    issues_export_count = batch.rows.filter(
+        Q(validation_status__in=['ERROR', 'WARNING']) | Q(include_in_import=False)
+    ).count()
     scheme_count = len({p.scheme_id for p in branch_plans})
     branch_schemes = Scheme.objects.filter(branch=batch.branch, active=True).order_by('name')
     return render(request, 'import_data/branch_ai_import_preview.html', {
@@ -1192,6 +1197,7 @@ def branch_ai_import_preview(request, batch_id):
         'duplicate_main_count': duplicate_main_count,
         'dirty_id_count': dirty_id_count,
         'excluded_rows_count': excluded_rows_count,
+        'issues_export_count': issues_export_count,
     })
 
 
@@ -2376,3 +2382,196 @@ def branch_ai_import_commit(request, batch_id):
         f'{dependents_created} dependent(s) created, {dependents_updated} updated.',
     )
     return redirect('import_data:branch_ai_import_preview', batch_id=batch.pk)
+
+
+@login_required
+def branch_ai_import_export_issues(request, batch_id):
+    """
+    Export an Excel (.xlsx) workbook of all rows that were not loaded (errors,
+    excluded rows, orphan dependents without a parent policy) and rows loaded
+    with warnings, formatted for easy editing and re-upload.
+    """
+    if not can_use_ai_branch_import(request.user):
+        raise PermissionDenied('Permission denied.')
+
+    branches = get_user_branches(request.user)
+    batch = get_object_or_404(
+        BranchAIImportBatch.objects.select_related('branch', 'default_scheme'),
+        pk=batch_id,
+        branch__in=branches,
+    )
+
+    all_rows = list(batch.rows.select_related('matched_plan').order_by('row_number', 'id'))
+    target_scheme = _resolve_batch_target_scheme(batch)
+
+    batch_main_pol_keys = set()
+    for r in all_rows:
+        is_main = (r.relationship_type or '').lower().startswith('main')
+        if is_main and r.include_in_import and r.validation_status != 'ERROR' and r.policy_number:
+            batch_main_pol_keys.add(r.policy_number.strip().upper())
+
+    live_pol_qs = Policy.objects.filter(scheme=target_scheme) if target_scheme else Policy.objects.filter(scheme__branch=batch.branch)
+    live_pol_keys = set()
+    for m_no, p_no in live_pol_qs.values_list('membership_number', 'policy_number'):
+        if m_no:
+            live_pol_keys.add(m_no.strip().upper())
+        if p_no:
+            live_pol_keys.add(p_no.strip().upper())
+
+    not_loaded_rows = []
+    warning_rows = []
+    ok_count = 0
+
+    for r in all_rows:
+        is_main = (r.relationship_type or '').lower().startswith('main')
+        pol_key = (r.policy_number or '').strip().upper()
+        notes_low = (r.validation_notes or '').lower()
+
+        if not r.include_in_import:
+            reason = r.validation_notes or 'Excluded / unchecked from import'
+            if 'auto-excluded' in notes_low:
+                load_status = 'Not Loaded — Auto-Excluded Duplicate'
+            elif r.validation_status == 'ERROR':
+                load_status = 'Not Loaded — Error (Skipped)'
+            else:
+                load_status = 'Not Loaded — Excluded'
+            not_loaded_rows.append((r, load_status, reason))
+            continue
+
+        if r.validation_status == 'ERROR':
+            if batch.status == 'COMMITTED' and pol_key and pol_key in live_pol_keys:
+                warning_rows.append((r, 'Loaded (ID/Error Bypassed)', r.validation_notes or 'Imported with bypassed validation error'))
+            else:
+                not_loaded_rows.append((r, 'Not Loaded — Validation Error', r.validation_notes or 'Validation error'))
+            continue
+
+        if not is_main and (not pol_key or (pol_key not in batch_main_pol_keys and pol_key not in live_pol_keys)):
+            reason = (
+                (r.validation_notes + '; ' if r.validation_notes and r.validation_notes != 'OK' else '')
+                + f"Parent policy '{r.policy_number or '(blank)'}' not found in batch or target scheme"
+            )
+            not_loaded_rows.append((r, 'Not Loaded — Parent Policy Not Found', reason))
+            continue
+
+        if r.validation_status == 'WARNING':
+            load_status = 'Loaded with Warning' if batch.status == 'COMMITTED' else 'Will Load with Warning'
+            warning_rows.append((r, load_status, r.validation_notes or 'Warning'))
+            continue
+
+        ok_count += 1
+
+    headers = [
+        'Scheme Name', 'Member Branch', 'Policy Number', 'Underwriter Policy Number',
+        'Relationship Type', 'Full Names', 'Surname', 'ID Number', 'Passport Number',
+        'Date Of Birth', 'Gender', 'Cellphone', 'Email', 'Address 1', 'City',
+        'Province', 'Postal Code', 'Inception Date', 'Policy Status', 'Plan Name',
+        'Underwriter Cover', 'Retail Premium', 'Load Status', 'Validation Status',
+        'Warning / Error Reason', 'Source Sheet', 'Source Row',
+    ]
+    text_col_indices = {
+        headers.index('ID Number') + 1,
+        headers.index('Passport Number') + 1,
+        headers.index('Cellphone') + 1,
+        headers.index('Postal Code') + 1,
+    }
+
+    def _build_row_values(row_obj, load_status, reason):
+        return [
+            row_obj.scheme_name or '',
+            row_obj.member_branch or '',
+            row_obj.policy_number or '',
+            row_obj.underwriter_policy_number or '',
+            row_obj.relationship_type or '',
+            row_obj.first_name or '',
+            row_obj.last_name or '',
+            row_obj.id_number or '',
+            row_obj.passport_number or '',
+            row_obj.date_of_birth or '',
+            row_obj.gender or '',
+            row_obj.phone_number or '',
+            row_obj.email or '',
+            row_obj.address or '',
+            row_obj.city or '',
+            row_obj.province or '',
+            row_obj.postal_code or '',
+            row_obj.inception_date or '',
+            row_obj.policy_status or '',
+            (row_obj.matched_plan.name if row_obj.matched_plan_id else row_obj.plan_name) or '',
+            float(row_obj.underwriter_cover) if row_obj.underwriter_cover is not None else '',
+            float(row_obj.retail_premium) if row_obj.retail_premium is not None else '',
+            load_status,
+            row_obj.validation_status or '',
+            reason or '',
+            row_obj.sheet_name or '',
+            row_obj.row_number,
+        ]
+
+    def _write_issue_sheet(ws, entries, header_hex):
+        ws.append(headers)
+        header_fill = PatternFill(start_color=header_hex, end_color=header_hex, fill_type='solid')
+        header_font = Font(color='FFFFFF', bold=True)
+        for col_idx in range(1, len(headers) + 1):
+            cell = ws.cell(row=1, column=col_idx)
+            cell.fill = header_fill
+            cell.font = header_font
+            cell.alignment = Alignment(horizontal='left', vertical='center')
+
+        for r_idx, (row_obj, load_status, reason) in enumerate(entries, start=2):
+            vals = _build_row_values(row_obj, load_status, reason)
+            for col_idx, val in enumerate(vals, start=1):
+                c = ws.cell(row=r_idx, column=col_idx, value=val)
+                if col_idx in text_col_indices:
+                    c.number_format = '@'
+
+        ws.freeze_panes = 'A2'
+        ws.auto_filter.ref = f'A1:{get_column_letter(len(headers))}{max(1, len(entries) + 1)}'
+        for col_idx, col_name in enumerate(headers, start=1):
+            max_len = len(col_name) + 3
+            if col_name in ('Warning / Error Reason', 'Address 1', 'Plan Name', 'Load Status'):
+                max_len = max(max_len, 34)
+            elif col_name in ('ID Number', 'Policy Number', 'Full Names', 'Surname', 'Email'):
+                max_len = max(max_len, 20)
+            ws.column_dimensions[get_column_letter(col_idx)].width = min(max_len, 48)
+
+    wb = Workbook()
+    ws_not_loaded = wb.active
+    ws_not_loaded.title = 'Not Loaded & Errors'
+    _write_issue_sheet(ws_not_loaded, not_loaded_rows, '9F1239')
+
+    ws_warnings = wb.create_sheet('Warnings')
+    _write_issue_sheet(ws_warnings, warning_rows, 'B45309')
+
+    ws_summary = wb.create_sheet('Summary')
+    summary_rows = [
+        ('AI Import Batch ID', batch.pk),
+        ('Branch', batch.branch.name),
+        ('Target Scheme', target_scheme.name if target_scheme else (batch.default_scheme.name if batch.default_scheme else 'Multi-Scheme')),
+        ('Source Filename', batch.source_filename or ''),
+        ('Batch Status', batch.get_status_display()),
+        ('Total Staged Rows', len(all_rows)),
+        ('Valid (OK)', ok_count),
+        ('Warnings', len(warning_rows)),
+        ('Not Loaded / Errors', len(not_loaded_rows)),
+        ('Note', 'Fix the rows on the "Not Loaded & Errors" tab and re-upload into AI Branch Importer — existing policies update cleanly in place without creating duplicates.'),
+    ]
+    ws_summary.append(['Metric', 'Value'])
+    sum_fill = PatternFill(start_color='1E293B', end_color='1E293B', fill_type='solid')
+    sum_font = Font(color='FFFFFF', bold=True)
+    for c_idx in (1, 2):
+        cell = ws_summary.cell(row=1, column=c_idx)
+        cell.fill = sum_fill
+        cell.font = sum_font
+    for metric, val in summary_rows:
+        ws_summary.append([metric, val])
+    ws_summary.column_dimensions['A'].width = 26
+    ws_summary.column_dimensions['B'].width = 90
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    resp = HttpResponse(
+        buf.read(),
+        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    )
+    resp['Content-Disposition'] = f'attachment; filename="ai_import_batch_{batch.pk}_issues.xlsx"'
+    return resp

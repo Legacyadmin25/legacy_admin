@@ -132,6 +132,9 @@
           <span class="rounded-full bg-emerald-500/20 px-2 py-0.5 text-emerald-300">{{ b.valid_rows }} OK</span>
           {% if b.warning_rows %}<span class="rounded-full bg-amber-500/20 px-2 py-0.5 text-amber-300">{{ b.warning_rows }} Warn</span>{% endif %}
           {% if b.error_rows %}<span class="rounded-full bg-rose-500/20 px-2 py-0.5 text-rose-300">{{ b.error_rows }} Err</span>{% endif %}
+          <a href="{% url 'import_data:branch_ai_import_export_issues' b.pk %}" class="inline-flex items-center rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 font-medium text-amber-200 hover:bg-amber-500/25" title="Download Errors &amp; Warnings Excel">
+            <i class="fa-solid fa-file-excel mr-1"></i> Issues .xlsx
+          </a>
           <span class="rounded-full bg-slate-700 px-2.5 py-0.5 font-medium text-slate-200">{{ b.get_status_display }}</span>
         </div>
       </div>
