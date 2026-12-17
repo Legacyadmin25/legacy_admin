@@ -44,6 +44,7 @@ from config.permissions import (
     get_user_branches,
 )
 from import_data.models import BranchAIImportBatch, BranchAIImportRow, ImportLog
+from import_data.services_privacy import scrub_committed_batch_pii
 from members.models import Dependent, Member, Policy, format_person_name
 from members.services_policy_pricing import (
     attach_prefetched_plan_tiers,
@@ -2384,6 +2385,7 @@ def branch_ai_import_commit(request, batch_id):
                 status='completed',
                 created_by=request.user,
             )
+            scrub_committed_batch_pii(batch, loaded_row_ids=[r.pk for r in rows])
     except Exception as exc:
         logger.exception('AI branch import commit failed for batch %s', batch.pk)
         messages.error(request, f'Could not commit Batch #{batch.pk}: {exc}')

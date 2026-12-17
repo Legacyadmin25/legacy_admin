@@ -2638,3 +2638,104 @@ class AIBranchImportTests(TestCase):
         self.assertContains(preview_resp, export_url)
         upload_resp = self.client.get(reverse('import_data:branch_ai_import'))
         self.assertContains(upload_resp, export_url)
+
+    def test_branch_ai_import_commit_scrubs_loaded_staging_pii_and_keeps_error_rows(self):
+        from django.core.management import call_command
+
+        self.client.force_login(self.user)
+        batch = BranchAIImportBatch.objects.create(
+            branch=self.branch,
+            default_scheme=self.scheme,
+            created_by=self.user,
+            source_filename='popia_scrub_test.xlsx',
+            status='STAGED',
+            total_rows=2,
+            valid_rows=1,
+            error_rows=1,
+        )
+        r_loaded = BranchAIImportRow.objects.create(
+            batch=batch,
+            sheet_name='Sheet1',
+            row_number=2,
+            scheme_name=self.scheme.name,
+            policy_number='SCRUB001',
+            relationship_type='Main member',
+            first_name='Clean',
+            last_name='Member',
+            id_number='8001015009087',
+            passport_number='AB123456',
+            date_of_birth='1980-01-01',
+            phone_number='0821112222',
+            email='clean@example.com',
+            address='10 Main Road',
+            plan_name=self.plan.name,
+            matched_plan=self.plan,
+            validation_status='OK',
+            validation_notes='OK',
+            include_in_import=True,
+            raw_payload={'ID Number': '8001015009087', 'Email': 'clean@example.com'},
+        )
+        r_error = BranchAIImportRow.objects.create(
+            batch=batch,
+            sheet_name='Sheet1',
+            row_number=3,
+            scheme_name=self.scheme.name,
+            policy_number='SCRUBERR',
+            relationship_type='Main member',
+            first_name='Broken',
+            last_name='Member',
+            id_number='9001015009081',
+            date_of_birth='1990-01-01',
+            phone_number='0823334444',
+            email='broken@example.com',
+            address='20 Error Street',
+            plan_name=self.plan.name,
+            matched_plan=self.plan,
+            validation_status='ERROR',
+            validation_notes='Invalid ID Number (failed Luhn checksum)',
+            include_in_import=False,
+            raw_payload={'ID Number': '9001015009081'},
+        )
+
+        resp = self.client.post(reverse('import_data:branch_ai_import_commit', args=[batch.pk]), {
+            'commit_options_submitted': '1',
+            'skip_errors': 'on',
+        })
+        self.assertEqual(resp.status_code, 302)
+
+        r_loaded.refresh_from_db()
+        r_error.refresh_from_db()
+
+        # Loaded row staging PII is masked/cleared, while Member keeps real encrypted data
+        self.assertEqual(r_loaded.id_number, '*********9087')
+        self.assertEqual(r_loaded.passport_number, '****3456')
+        self.assertEqual(r_loaded.date_of_birth, '')
+        self.assertEqual(r_loaded.phone_number, '')
+        self.assertEqual(r_loaded.email, '')
+        self.assertEqual(r_loaded.address, '')
+        self.assertEqual(r_loaded.raw_payload, {})
+
+        committed_pol = Policy.objects.get(membership_number='SCRUB001')
+        self.assertEqual(committed_pol.member.id_number, '8001015009087')
+        self.assertEqual(committed_pol.member.phone_number, '0821112222')
+
+        # Unloaded error row keeps structured fixable fields, only raw_payload is cleared
+        self.assertEqual(r_error.id_number, '9001015009081')
+        self.assertEqual(r_error.phone_number, '0823334444')
+        self.assertEqual(r_error.raw_payload, {})
+
+        # Management command dry-run preserves error row, --all-rows scrubs it too
+        out_dry = io.StringIO()
+        call_command('scrub_ai_import_pii', '--dry-run', '--all-rows', stdout=out_dry)
+        self.assertIn('DRY_RUN', out_dry.getvalue())
+        r_error.refresh_from_db()
+        self.assertEqual(r_error.id_number, '9001015009081')
+
+        out_apply = io.StringIO()
+        call_command('scrub_ai_import_pii', '--all-rows', stdout=out_apply)
+        self.assertIn('APPLIED', out_apply.getvalue())
+        r_error.refresh_from_db()
+        self.assertEqual(r_error.id_number, '*********9081')
+        self.assertEqual(r_error.phone_number, '')
+        self.assertEqual(r_error.email, '')
+        self.assertEqual(r_error.address, '')
