@@ -48,7 +48,7 @@ ROLE_PERMISSIONS = {
         "view_reports", "manage_claims", "manage_documents", "generate_agent_signup_links"
     ],
     "Branch Owner": [
-        "dashboard_access", "view_branch", "manage_branch", "manage_agents", "manage_schemes",
+        "dashboard_access", "view_branch", "manage_branch", "manage_users", "manage_agents", "manage_schemes",
         "manage_policies", "manage_payments", "view_reports", "generate_agent_signup_links"
     ],
     "Scheme Manager": [

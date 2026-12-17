@@ -5,8 +5,10 @@ from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.urls import reverse, reverse_lazy
-from django.core.exceptions import ObjectDoesNotExist
+from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
 from django.conf import settings
+from django.db.models import Q
+from config.permissions import has_permission, user_has_role
 from settings_app.models import UserProfile, Branch as LegacyBranch
 from settings_app.forms import UserSetupForm
 from django.http import HttpResponse
@@ -185,8 +187,48 @@ class UserEnrollmentLinkMixin:
         return link
 
 
+class UserSetupAccessMixin:
+    """Enforce manage_users permission and branch-level isolation for Branch Owners."""
+
+    PRIVILEGED_ROLES = (
+        'Superuser', 'Administrator', 'Branch Owner',
+        'Finance Officer', 'Claims Officer', 'Compliance Auditor',
+    )
+
+    def dispatch(self, request, *args, **kwargs):
+        if request.user.is_authenticated and not has_permission(request.user, 'manage_users'):
+            raise PermissionDenied("You do not have permission to manage users.")
+        return super().dispatch(request, *args, **kwargs)
+
+    @staticmethod
+    def _is_global_user_admin(user):
+        return bool(user.is_superuser or user_has_role(user, 'Administrator', 'Superuser'))
+
+    def _get_scoped_users_queryset(self):
+        qs = (
+            User.objects.all()
+            .select_related('branch', 'userprofile__latest_enrollment_link')
+            .prefetch_related('assigned_schemes', 'groups')
+            .order_by('username')
+        )
+        if self._is_global_user_admin(self.request.user):
+            return qs
+
+        branch_id = getattr(self.request.user, 'branch_id', None)
+        if not branch_id:
+            return qs.none()
+
+        return (
+            qs.filter(Q(branch_id=branch_id) | Q(assigned_schemes__branch_id=branch_id))
+            .exclude(is_superuser=True)
+            .exclude(groups__name__in=self.PRIVILEGED_ROLES)
+            .exclude(pk=self.request.user.pk)
+            .distinct()
+        )
+
+
 # ─── User List View ────────────────────────────────────────────────────────
-class UserListView(UserEnrollmentLinkMixin, LoginRequiredMixin, ListView):
+class UserListView(UserSetupAccessMixin, UserEnrollmentLinkMixin, LoginRequiredMixin, ListView):
     model = User
     template_name = 'settings_app/user_setup.html'
     context_object_name = 'users'
@@ -194,36 +236,31 @@ class UserListView(UserEnrollmentLinkMixin, LoginRequiredMixin, ListView):
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
-        ctx['form'] = UserSetupForm()
+        ctx['form'] = UserSetupForm(acting_user=self.request.user)
         self._attach_user_display_fields(ctx['users'])
         ctx.update(self._build_enrollment_link_context())
         return ctx
 
     def get_queryset(self):
-        return (
-            User.objects.all()
-            .select_related('branch', 'userprofile__latest_enrollment_link')
-            .prefetch_related('assigned_schemes', 'groups')
-            .order_by('username')
-        )
+        return self._get_scoped_users_queryset()
 
 
 # ─── User Create View ───────────────────────────────────────────────────────
-class UserCreateView(UserEnrollmentLinkMixin, LoginRequiredMixin, CreateView):
+class UserCreateView(UserSetupAccessMixin, UserEnrollmentLinkMixin, LoginRequiredMixin, CreateView):
     model = User
     form_class = UserSetupForm
     template_name = 'settings_app/user_setup.html'
     success_url = reverse_lazy('settings:user_setup')
 
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs['acting_user'] = self.request.user
+        return kwargs
+
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx['editing'] = False
-        users = (
-            User.objects.all()
-            .select_related('branch', 'userprofile__latest_enrollment_link')
-            .prefetch_related('assigned_schemes', 'groups')
-            .order_by('username')
-        )
+        users = self._get_scoped_users_queryset()
         self._attach_user_display_fields(users)
         ctx['users'] = users
         return ctx
@@ -242,21 +279,24 @@ class UserCreateView(UserEnrollmentLinkMixin, LoginRequiredMixin, CreateView):
 
 
 # ─── User Update View ───────────────────────────────────────────────────────
-class UserUpdateView(UserEnrollmentLinkMixin, LoginRequiredMixin, UpdateView):
+class UserUpdateView(UserSetupAccessMixin, UserEnrollmentLinkMixin, LoginRequiredMixin, UpdateView):
     model = User
     form_class = UserSetupForm
     template_name = 'settings_app/user_setup.html'
     success_url = reverse_lazy('settings:user_setup')
 
+    def get_queryset(self):
+        return self._get_scoped_users_queryset()
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs['acting_user'] = self.request.user
+        return kwargs
+
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx['editing'] = True
-        users = (
-            User.objects.all()
-            .select_related('branch', 'userprofile__latest_enrollment_link')
-            .prefetch_related('assigned_schemes', 'groups')
-            .order_by('username')
-        )
+        users = self._get_scoped_users_queryset()
         self._attach_user_display_fields(users)
         ctx['users'] = users
         ctx.update(self._build_enrollment_link_context(self.object))
@@ -276,10 +316,13 @@ class UserUpdateView(UserEnrollmentLinkMixin, LoginRequiredMixin, UpdateView):
 
 
 # ─── User Delete View ───────────────────────────────────────────────────────
-class UserDeleteView(LoginRequiredMixin, DeleteView):
+class UserDeleteView(UserSetupAccessMixin, LoginRequiredMixin, DeleteView):
     model = User
     template_name = 'settings_app/user_confirm_delete.html'
     success_url = reverse_lazy('settings:user_setup')
+
+    def get_queryset(self):
+        return self._get_scoped_users_queryset().exclude(pk=self.request.user.pk)
 
 
 # ─── User Import Logic ───────────────────────────────────────────────────────

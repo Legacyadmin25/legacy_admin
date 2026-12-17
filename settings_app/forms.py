@@ -284,6 +284,9 @@ from config.permissions import CANONICAL_ROLE_HIERARCHY, get_user_accessible_sch
 User = get_user_model()
 
 
+BRANCH_OWNER_ASSIGNABLE_ROLES = ('Scheme Manager', 'Internal Admin', 'Agent')
+
+
 class SchemeBranchSelect(forms.Select):
     def create_option(self, name, value, label, selected, index, subindex=None, attrs=None):
         option = super().create_option(name, value, label, selected, index, subindex=subindex, attrs=attrs)
@@ -439,18 +442,44 @@ class UserSetupForm(forms.ModelForm):
             if field_name in profile_field_names:
                 setattr(profile, field_name, value)
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, acting_user=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self.acting_user = acting_user
+        self._is_branch_scoped = bool(
+            acting_user
+            and not (acting_user.is_superuser or user_has_role(acting_user, 'Administrator', 'Superuser'))
+            and user_has_role(acting_user, 'Branch Owner')
+        )
+        self.acting_branch_id = getattr(acting_user, 'branch_id', None) if self._is_branch_scoped else None
 
         canonical_groups = []
-        for role_name in CANONICAL_ROLE_HIERARCHY:
+        role_pool = BRANCH_OWNER_ASSIGNABLE_ROLES if self._is_branch_scoped else CANONICAL_ROLE_HIERARCHY
+        for role_name in role_pool:
             group, _ = Group.objects.get_or_create(name=role_name)
             canonical_groups.append(group.pk)
         self.fields['security_groups'].queryset = Group.objects.filter(pk__in=canonical_groups).order_by('name')
 
+        if self._is_branch_scoped:
+            if self.acting_branch_id:
+                self.fields['branch'].queryset = EnrollmentBranch.objects.filter(pk=self.acting_branch_id)
+                self.fields['branch'].initial = acting_user.branch
+                self.fields['branch'].empty_label = None
+                branch_schemes = SchemeModel.objects.filter(
+                    active=True,
+                    branch_id=self.acting_branch_id,
+                ).select_related('branch').order_by('name')
+            else:
+                self.fields['branch'].queryset = EnrollmentBranch.objects.none()
+                branch_schemes = SchemeModel.objects.none()
+            self.fields['assigned_scheme'].queryset = branch_schemes
+            self.fields['agent_scheme'].queryset = branch_schemes
+            self.fields['enrollment_scheme'].queryset = branch_schemes
+
         selected_branch_id = None
         if self.is_bound:
-            selected_branch_id = self.data.get('branch') or None
+            selected_branch_id = self.data.get('branch') or (str(self.acting_branch_id) if self.acting_branch_id else None)
+        elif self.acting_branch_id:
+            selected_branch_id = str(self.acting_branch_id)
 
         self.fields['enrollment_scheme'].help_text = "The generated client signup link will open this scheme's enrollment flow."
         self.fields['generate_enrollment_link'].help_text = "Use the selected branch and scheme to generate a public enrollment link for this user or agent."
@@ -602,6 +631,14 @@ class UserSetupForm(forms.ModelForm):
             self.add_error('confirm_password', 'Please confirm the password.')
         elif password and confirm and password != confirm:
             self.add_error("confirm_password", "Passwords do not match.")
+
+        if self._is_branch_scoped:
+            if not self.acting_branch_id:
+                raise ValidationError("Your account must be assigned to a branch before adding or editing users.")
+            if branch and branch.pk != self.acting_branch_id:
+                self.add_error('branch', 'You can only add or manage users within your own branch.')
+            if any(group.name not in BRANCH_OWNER_ASSIGNABLE_ROLES for group in selected_groups):
+                self.add_error('security_groups', 'You can only assign Scheme Manager, Internal Admin, or Agent roles.')
 
         if branch and assigned_scheme and assigned_scheme.branch_id != branch.id:
             self.add_error('assigned_scheme', 'Selected scheme does not belong to the selected branch.')

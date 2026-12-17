@@ -361,3 +361,109 @@ class UserSetupViewTests(TestCase):
 		self.assertEqual(edit_resp.status_code, 302)
 		kagiso.refresh_from_db()
 		self.assertEqual(kagiso.last_name, 'Motaung-Updated')
+
+	def test_branch_owner_can_use_user_setup_for_own_branch_scheme_managers_only(self):
+		from django.contrib.auth.models import Group
+		from django.urls import reverse
+		from branches.models import Branch
+		from schemes.models import Scheme
+
+		tfsg_branch = Branch.objects.create(name='TFSG', code='TFSG', bank=self.bank)
+		tfsg_scheme = Scheme.objects.create(
+			name='TFSG Funeral',
+			prefix='TFSG',
+			registration_no='REG-TFSG',
+			fsp_number='FSP-TFSG',
+			email='tfsg@example.com',
+			phone='0111112222',
+			debit_order_no='DO-TFSG',
+			account_no='222333',
+			branch=tfsg_branch,
+		)
+		bo_group, _ = Group.objects.get_or_create(name='Branch Owner')
+		sm_group, _ = Group.objects.get_or_create(name='Scheme Manager')
+		admin_group, _ = Group.objects.get_or_create(name='Administrator')
+
+		tfsg_owner = get_user_model().objects.create_user(
+			username='tfsg_owner',
+			password='Password@2026!',
+			email='tfsgowner@example.com',
+			phone='0820001111',
+			branch=tfsg_branch,
+		)
+		tfsg_owner.groups.add(bo_group)
+
+		lggs_user = get_user_model().objects.create_user(
+			username='lggs_only_user',
+			password='Password@2026!',
+			email='lggsuser@example.com',
+			phone='0820002222',
+			branch=self.branch,
+		)
+		lggs_user.groups.add(sm_group)
+
+		self.client.force_login(tfsg_owner)
+
+		# 1. Sidebar and User Setup page load for Branch Owner with only own branch, own schemes, and assignable roles
+		setup_resp = self.client.get(reverse('settings:user_setup'))
+		self.assertEqual(setup_resp.status_code, 200)
+		self.assertTrue(setup_resp.context['can_manage_users'])
+		self.assertContains(setup_resp, reverse('settings:user_setup'))
+		form = setup_resp.context['form']
+		self.assertEqual(list(form.fields['branch'].queryset), [tfsg_branch])
+		self.assertEqual(list(form.fields['assigned_scheme'].queryset), [tfsg_scheme])
+		allowed_roles = set(form.fields['security_groups'].queryset.values_list('name', flat=True))
+		self.assertEqual(allowed_roles, {'Scheme Manager', 'Internal Admin', 'Agent'})
+		self.assertNotContains(setup_resp, 'lggs_only_user')
+		self.assertNotContains(setup_resp, self.superuser.username)
+
+		# 2. Create a Scheme Manager assigned to a TFSG scheme
+		create_resp = self.client.post(
+			reverse('settings:user_create'),
+			{
+				'first_name': 'Naledi',
+				'last_name': 'Khumalo',
+				'email': 'naledi@tfsg.co.za',
+				'cell_no': '0825551234',
+				'username': 'naledi_sm',
+				'password': 'Password@2026!',
+				'confirm_password': 'Password@2026!',
+				'branch': str(tfsg_branch.pk),
+				'assigned_scheme': str(tfsg_scheme.pk),
+				'security_groups': [str(sm_group.pk)],
+				'is_active': 'on',
+			},
+		)
+		self.assertEqual(create_resp.status_code, 302)
+		naledi = get_user_model().objects.get(username='naledi_sm')
+		self.assertEqual(naledi.branch_id, tfsg_branch.pk)
+		self.assertEqual(list(naledi.assigned_schemes.all()), [tfsg_scheme])
+		self.assertEqual(list(naledi.groups.values_list('name', flat=True)), ['Scheme Manager'])
+
+		# 3. Escalation to Administrator or assigning LGGS scheme is rejected
+		bad_resp = self.client.post(
+			reverse('settings:user_create'),
+			{
+				'first_name': 'Hack',
+				'last_name': 'Admin',
+				'email': 'hack@tfsg.co.za',
+				'cell_no': '0825559999',
+				'username': 'hack_admin',
+				'password': 'Password@2026!',
+				'confirm_password': 'Password@2026!',
+				'branch': str(self.branch.pk),
+				'assigned_scheme': str(self.scheme.pk),
+				'security_groups': [str(admin_group.pk)],
+				'is_active': 'on',
+			},
+		)
+		self.assertEqual(bad_resp.status_code, 200)
+		self.assertFalse(get_user_model().objects.filter(username='hack_admin').exists())
+
+		# 4. Cannot edit or delete other branch users or superusers
+		self.assertEqual(self.client.get(reverse('settings:user_edit', args=[lggs_user.pk])).status_code, 404)
+		self.assertEqual(self.client.get(reverse('settings:user_delete', args=[self.superuser.pk])).status_code, 404)
+
+		# 5. Scheme Manager cannot access User Setup (403 Forbidden)
+		self.client.force_login(naledi)
+		self.assertEqual(self.client.get(reverse('settings:user_setup')).status_code, 403)
