@@ -209,22 +209,33 @@ class UserSetupAccessMixin:
             User.objects.all()
             .select_related('branch', 'userprofile__latest_enrollment_link')
             .prefetch_related('assigned_schemes', 'groups')
-            .order_by('username')
+            .order_by('-date_joined', '-id')
         )
-        if self._is_global_user_admin(self.request.user):
-            return qs
+        if not self._is_global_user_admin(self.request.user):
+            branch_id = getattr(self.request.user, 'branch_id', None)
+            if not branch_id:
+                return qs.none()
 
-        branch_id = getattr(self.request.user, 'branch_id', None)
-        if not branch_id:
-            return qs.none()
+            qs = (
+                qs.filter(Q(branch_id=branch_id) | Q(assigned_schemes__branch_id=branch_id))
+                .exclude(is_superuser=True)
+                .exclude(groups__name__in=self.PRIVILEGED_ROLES)
+                .exclude(pk=self.request.user.pk)
+                .distinct()
+            )
 
-        return (
-            qs.filter(Q(branch_id=branch_id) | Q(assigned_schemes__branch_id=branch_id))
-            .exclude(is_superuser=True)
-            .exclude(groups__name__in=self.PRIVILEGED_ROLES)
-            .exclude(pk=self.request.user.pk)
-            .distinct()
-        )
+        q = (self.request.GET.get('q') or '').strip()
+        if q:
+            qs = qs.filter(
+                Q(username__icontains=q)
+                | Q(first_name__icontains=q)
+                | Q(last_name__icontains=q)
+                | Q(email__icontains=q)
+                | Q(phone__icontains=q)
+                | Q(branch__name__icontains=q)
+                | Q(assigned_schemes__name__icontains=q)
+            ).distinct()
+        return qs
 
 
 # ─── User List View ────────────────────────────────────────────────────────
@@ -232,13 +243,15 @@ class UserListView(UserSetupAccessMixin, UserEnrollmentLinkMixin, LoginRequiredM
     model = User
     template_name = 'settings_app/user_setup.html'
     context_object_name = 'users'
-    paginate_by = 10
+    paginate_by = 50
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx['form'] = UserSetupForm(acting_user=self.request.user)
         self._attach_user_display_fields(ctx['users'])
         ctx.update(self._build_enrollment_link_context())
+        ctx['user_search_query'] = (self.request.GET.get('q') or '').strip()
+        ctx['total_users_count'] = ctx['paginator'].count if ctx.get('paginator') else len(ctx['users'])
         return ctx
 
     def get_queryset(self):
@@ -260,9 +273,12 @@ class UserCreateView(UserSetupAccessMixin, UserEnrollmentLinkMixin, LoginRequire
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx['editing'] = False
-        users = self._get_scoped_users_queryset()
+        users_qs = self._get_scoped_users_queryset()
+        users = list(users_qs[:50])
         self._attach_user_display_fields(users)
         ctx['users'] = users
+        ctx['user_search_query'] = (self.request.GET.get('q') or '').strip()
+        ctx['total_users_count'] = users_qs.count()
         return ctx
 
     def form_invalid(self, form):
@@ -296,9 +312,12 @@ class UserUpdateView(UserSetupAccessMixin, UserEnrollmentLinkMixin, LoginRequire
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
         ctx['editing'] = True
-        users = self._get_scoped_users_queryset()
+        users_qs = self._get_scoped_users_queryset()
+        users = list(users_qs[:50])
         self._attach_user_display_fields(users)
         ctx['users'] = users
+        ctx['user_search_query'] = (self.request.GET.get('q') or '').strip()
+        ctx['total_users_count'] = users_qs.count()
         ctx.update(self._build_enrollment_link_context(self.object))
         return ctx
 

@@ -336,60 +336,114 @@
 
   <!-- Existing Users -->
   <div class="bg-white p-6 rounded-lg shadow mt-8">
-    <h2 class="text-xl font-bold mb-4">Existing Users</h2>
-    <table class="min-w-full divide-y divide-gray-200 text-sm">
-      <thead class="bg-gray-50">
-        <tr>
-          <th class="px-6 py-2 text-left font-medium text-gray-500 uppercase">Username</th>
-          <th class="px-6 py-2 text-left font-medium text-gray-500 uppercase">Name</th>
-          <th class="px-6 py-2 text-left font-medium text-gray-500 uppercase">Branch</th>
-          <th class="px-6 py-2 text-left font-medium text-gray-500 uppercase">Schemes</th>
-          <th class="px-6 py-2 text-left font-medium text-gray-500 uppercase">Active</th>
-          <th class="px-6 py-2 text-left font-medium text-gray-500 uppercase">Joined</th>
-          <th class="px-6 py-2 text-right font-medium text-gray-500 uppercase">Actions</th>
-        </tr>
-      </thead>
-      <tbody class="bg-white divide-y divide-gray-200">
-        {% for u in users %}
-        <tr>
-          <td class="px-6 py-2">{{ u.username }}</td>
-          <td class="px-6 py-2">{{ u.first_name }} {{ u.last_name }}</td>
-          <td class="px-6 py-2">{{ u.branch_display_name|default:"—" }}</td>
-          <td class="px-6 py-2">
-            {% for scheme in u.assigned_schemes.all %}
-              <span class="inline-block px-2 py-1 mb-1 mr-1 rounded bg-gray-100 text-xs text-gray-700">{{ scheme.name }}</span>
-            {% empty %}
-              <span class="text-gray-400">—</span>
-            {% endfor %}
-          </td>
-          <td class="px-6 py-2">
-            {% if u.is_active %}
-              <span class="text-green-600 font-semibold">Yes</span>
-            {% else %}
-              <span class="text-red-500">No</span>
-            {% endif %}
-          </td>
-          <td class="px-6 py-2">{{ u.date_joined|date:"d-m-Y" }}</td>
-          <td class="px-6 py-2 text-right space-x-2 whitespace-nowrap">
-            {% if u.signup_link_url %}
-            <button type="button"
-                    data-copy-url="{{ u.signup_link_url }}"
-                    title="Copy client signup link"
-                    class="inline-flex items-center px-2 py-1 rounded bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 text-xs font-medium">
-              Copy Link
-            </button>
-            {% endif %}
-            <a href="{% url 'settings:user_edit' u.pk %}" class="hover:text-blue-600">✏️</a>
-            <a href="{% url 'settings:user_delete' u.pk %}" class="hover:text-red-600">🗑️</a>
-          </td>
-        </tr>
-        {% empty %}
-        <tr>
-          <td colspan="7" class="px-6 py-4 text-center text-gray-500">No users yet.</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
+      <div class="flex items-center gap-2.5">
+        <h2 class="text-xl font-bold text-gray-900">Existing Users</h2>
+        <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-100 text-blue-800">
+          {{ total_users_count|default:users|length }}
+        </span>
+      </div>
+      <form method="get" action="{% url 'settings:user_setup' %}" class="flex flex-wrap items-center gap-2">
+        <input type="search"
+               name="q"
+               value="{{ user_search_query|default:'' }}"
+               placeholder="Search username, name, email, branch, scheme..."
+               class="w-64 sm:w-72 px-3 py-1.5 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500">
+        <button type="submit"
+                class="px-3.5 py-1.5 rounded-lg bg-blue-600 text-sm font-medium text-white hover:bg-blue-700">
+          Search
+        </button>
+        {% if user_search_query %}
+        <a href="{% url 'settings:user_setup' %}"
+           class="px-3 py-1.5 rounded-lg border border-gray-300 text-sm font-medium text-gray-700 hover:bg-gray-100">
+          Clear
+        </a>
+        {% endif %}
+      </form>
+    </div>
+
+    <div class="overflow-x-auto">
+      <table class="min-w-full divide-y divide-gray-200 text-sm">
+        <thead class="bg-gray-50">
+          <tr>
+            <th class="px-6 py-2 text-left font-medium text-gray-500 uppercase">Username</th>
+            <th class="px-6 py-2 text-left font-medium text-gray-500 uppercase">Name</th>
+            <th class="px-6 py-2 text-left font-medium text-gray-500 uppercase">Branch</th>
+            <th class="px-6 py-2 text-left font-medium text-gray-500 uppercase">Schemes</th>
+            <th class="px-6 py-2 text-left font-medium text-gray-500 uppercase">Active</th>
+            <th class="px-6 py-2 text-left font-medium text-gray-500 uppercase">Joined</th>
+            <th class="px-6 py-2 text-right font-medium text-gray-500 uppercase">Actions</th>
+          </tr>
+        </thead>
+        <tbody class="bg-white divide-y divide-gray-200">
+          {% for u in users %}
+          <tr>
+            <td class="px-6 py-2 font-medium text-gray-900">{{ u.username }}</td>
+            <td class="px-6 py-2 text-gray-800">{{ u.first_name }} {{ u.last_name }}</td>
+            <td class="px-6 py-2 text-gray-800">{{ u.branch_display_name|default:"—" }}</td>
+            <td class="px-6 py-2">
+              {% for scheme in u.assigned_schemes.all %}
+                <span class="inline-block px-2 py-1 mb-1 mr-1 rounded bg-gray-100 text-xs text-gray-700">{{ scheme.name }}</span>
+              {% empty %}
+                <span class="text-gray-400">—</span>
+              {% endfor %}
+            </td>
+            <td class="px-6 py-2">
+              {% if u.is_active %}
+                <span class="text-green-600 font-semibold">Yes</span>
+              {% else %}
+                <span class="text-red-500">No</span>
+              {% endif %}
+            </td>
+            <td class="px-6 py-2 text-gray-700">{{ u.date_joined|date:"d-m-Y" }}</td>
+            <td class="px-6 py-2 text-right space-x-2 whitespace-nowrap">
+              {% if u.signup_link_url %}
+              <button type="button"
+                      data-copy-url="{{ u.signup_link_url }}"
+                      title="Copy client signup link"
+                      class="inline-flex items-center px-2 py-1 rounded bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 text-xs font-medium">
+                Copy Link
+              </button>
+              {% endif %}
+              <a href="{% url 'settings:user_edit' u.pk %}" class="hover:text-blue-600">✏️</a>
+              <a href="{% url 'settings:user_delete' u.pk %}" class="hover:text-red-600">🗑️</a>
+            </td>
+          </tr>
+          {% empty %}
+          <tr>
+            <td colspan="7" class="px-6 py-4 text-center text-gray-500">
+              {% if user_search_query %}No users match "{{ user_search_query }}".{% else %}No users yet.{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    {% if is_paginated %}
+    <div class="mt-4 pt-3 border-t border-gray-200 flex flex-wrap items-center justify-between gap-3 text-sm text-gray-600">
+      <div>
+        Showing <strong>{{ page_obj.start_index }}–{{ page_obj.end_index }}</strong> of <strong>{{ paginator.count }}</strong> users
+      </div>
+      <div class="flex items-center gap-2">
+        {% if page_obj.has_previous %}
+          <a href="?page={{ page_obj.previous_page_number }}{% if user_search_query %}&q={{ user_search_query|urlencode }}{% endif %}"
+             class="px-3 py-1.5 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-100 font-medium">
+            ← Previous
+          </a>
+        {% endif %}
+        <span class="px-2 py-1 text-xs font-semibold text-gray-700">
+          Page {{ page_obj.number }} of {{ paginator.num_pages }}
+        </span>
+        {% if page_obj.has_next %}
+          <a href="?page={{ page_obj.next_page_number }}{% if user_search_query %}&q={{ user_search_query|urlencode }}{% endif %}"
+             class="px-3 py-1.5 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-100 font-medium">
+            Next →
+          </a>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
   </div>
 
 </div>

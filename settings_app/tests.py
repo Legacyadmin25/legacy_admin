@@ -467,3 +467,113 @@ class UserSetupViewTests(TestCase):
 		# 5. Scheme Manager cannot access User Setup (403 Forbidden)
 		self.client.force_login(naledi)
 		self.assertEqual(self.client.get(reverse('settings:user_setup')).status_code, 403)
+
+	def test_existing_users_shows_newest_first_past_old_10_limit(self):
+		from datetime import timedelta
+		from django.urls import reverse
+		from django.utils import timezone
+
+		UserModel = get_user_model()
+		base_time = timezone.now() - timedelta(days=5)
+		for idx in range(15):
+			u = UserModel.objects.create_user(
+				username=f'a_user_{idx:02d}',
+				email=f'a_user_{idx:02d}@example.com',
+				password='Password@2026!',
+				branch=self.branch,
+			)
+			UserModel.objects.filter(pk=u.pk).update(date_joined=base_time + timedelta(minutes=idx))
+
+		self.client.force_login(self.superuser)
+		create_resp = self.client.post(
+			reverse('settings:user_create'),
+			{
+				'first_name': 'Zanele',
+				'last_name': 'Newest',
+				'email': 'zanele.newest@example.com',
+				'cell_no': '0829990001',
+				'username': 'z_brand_new_user',
+				'password': 'Password@2026!',
+				'confirm_password': 'Password@2026!',
+				'branch': str(self.branch.pk),
+				'assigned_scheme': str(self.scheme.pk),
+				'security_groups': [str(self.scheme_mgr_group.pk)],
+				'is_active': 'on',
+			},
+			follow=True,
+		)
+		self.assertEqual(create_resp.status_code, 200)
+		self.assertContains(create_resp, 'z_brand_new_user')
+		self.assertContains(create_resp, 'a_user_00')
+		first_displayed = create_resp.context['users'][0]
+		self.assertEqual(first_displayed.username, 'z_brand_new_user')
+
+	def test_existing_users_pagination_over_50_and_search(self):
+		from django.urls import reverse
+
+		UserModel = get_user_model()
+		for idx in range(55):
+			UserModel.objects.create_user(
+				username=f'bulk_user_{idx:02d}',
+				email=f'bulk_{idx:02d}@example.com',
+				first_name='Member',
+				last_name=f'Num{idx:02d}',
+				password='Password@2026!',
+				branch=self.branch,
+			)
+
+		self.client.force_login(self.superuser)
+		page1_resp = self.client.get(reverse('settings:user_setup'))
+		self.assertEqual(page1_resp.status_code, 200)
+		self.assertTrue(page1_resp.context['is_paginated'])
+		self.assertEqual(len(page1_resp.context['users']), 50)
+		self.assertContains(page1_resp, '?page=2')
+
+		page2_resp = self.client.get(reverse('settings:user_setup'), {'page': 2})
+		self.assertEqual(page2_resp.status_code, 200)
+		self.assertEqual(len(page2_resp.context['users']), 6)  # 55 + self.superuser
+
+		search_resp = self.client.get(reverse('settings:user_setup'), {'q': 'bulk_user_07'})
+		self.assertEqual(search_resp.status_code, 200)
+		self.assertContains(search_resp, 'bulk_user_07')
+		self.assertNotContains(search_resp, 'bulk_user_08')
+
+	def test_existing_users_search_respects_branch_owner_scope(self):
+		from django.contrib.auth.models import Group
+		from django.urls import reverse
+		from branches.models import Branch
+
+		bo_group, _ = Group.objects.get_or_create(name='Branch Owner')
+		other_branch = Branch.objects.create(name='TFSG', bank=self.bank, code='TFSG')
+
+		UserModel = get_user_model()
+		branch_owner = UserModel.objects.create_user(
+			username='lggs_owner',
+			email='owner@lggs.co.za',
+			password='Password@2026!',
+			branch=self.branch,
+		)
+		branch_owner.groups.add(bo_group)
+
+		own_staff = UserModel.objects.create_user(
+			username='shared_token_lggs',
+			email='lggs_staff@example.com',
+			password='Password@2026!',
+			branch=self.branch,
+		)
+		own_staff.groups.add(self.scheme_mgr_group)
+
+		other_staff = UserModel.objects.create_user(
+			username='shared_token_tfsg',
+			email='tfsg_staff@example.com',
+			password='Password@2026!',
+			branch=other_branch,
+		)
+		other_staff.groups.add(self.scheme_mgr_group)
+
+		self.client.force_login(branch_owner)
+		resp = self.client.get(reverse('settings:user_setup'), {'q': 'shared_token'})
+		self.assertEqual(resp.status_code, 200)
+		self.assertContains(resp, 'shared_token_lggs')
+		self.assertNotContains(resp, 'shared_token_tfsg')
+
