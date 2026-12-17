@@ -1,18 +1,74 @@
-<svg width="320" height="88" viewBox="0 0 320 88" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="legacyCoreLogoTitle legacyCoreLogoDesc">
+<svg width="340" height="88" viewBox="0 0 340 88" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="legacyCoreLogoTitle legacyCoreLogoDesc">
   <title id="legacyCoreLogoTitle">Legacy Core logo</title>
-  <desc id="legacyCoreLogoDesc">Shield mark with LC monogram and Legacy Core wordmark.</desc>
+  <desc id="legacyCoreLogoDesc">Faceted platinum and sapphire shield emblem with LC monogram and Legacy Core wordmark.</desc>
   <defs>
-    <linearGradient id="legacyCoreShield" x1="12" y1="10" x2="76" y2="78" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#1E3A8A"/>
-      <stop offset="1" stop-color="#0A2540"/>
+    <linearGradient id="lcLogoBevelTopLeft" x1="12" y1="6" x2="44" y2="21" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#CBD5E1"/>
     </linearGradient>
+    <linearGradient id="lcLogoBevelTopRight" x1="44" y1="6" x2="76" y2="21" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#E2E8F0"/>
+      <stop offset="1" stop-color="#94A3B8"/>
+    </linearGradient>
+    <linearGradient id="lcLogoBevelSideLeft" x1="12" y1="17" x2="21" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#F8FAFC"/>
+      <stop offset="1" stop-color="#CBD5E1"/>
+    </linearGradient>
+    <linearGradient id="lcLogoBevelSideRight" x1="76" y1="17" x2="67" y2="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#CBD5E1"/>
+      <stop offset="1" stop-color="#64748B"/>
+    </linearGradient>
+    <linearGradient id="lcLogoBevelBottomLeft" x1="16" y1="54" x2="44" y2="82" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#CBD5E1"/>
+      <stop offset="1" stop-color="#94A3B8"/>
+    </linearGradient>
+    <linearGradient id="lcLogoBevelBottomRight" x1="72" y1="54" x2="44" y2="82" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#64748B"/>
+      <stop offset="1" stop-color="#475569"/>
+    </linearGradient>
+    <linearGradient id="lcLogoSapphireCore" x1="20" y1="14" x2="68" y2="74" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2563EB"/>
+      <stop offset="0.45" stop-color="#14326B"/>
+      <stop offset="1" stop-color="#071327"/>
+    </linearGradient>
+    <linearGradient id="lcLogoMonogramBright" x1="28" y1="26" x2="44" y2="62" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#DCE6F2"/>
+    </linearGradient>
+    <linearGradient id="lcLogoMonogramSilver" x1="38" y1="26" x2="60" y2="62" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#F1F5F9"/>
+      <stop offset="0.55" stop-color="#CBD5E1"/>
+      <stop offset="1" stop-color="#94A3B8"/>
+    </linearGradient>
+    <filter id="lcLogoDropShadow" x="22" y="21" width="44" height="47" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="1.8" stdDeviation="1.6" flood-color="#020617" flood-opacity="0.65"/>
+    </filter>
   </defs>
-  <rect x="4" y="4" width="80" height="80" rx="24" fill="#0B1220"/>
-  <path d="M44 12L66 20V40C66 54.6 57.2 67.9 44 74C30.8 67.9 22 54.6 22 40V20L44 12Z" fill="url(#legacyCoreShield)" stroke="#C0C0C0" stroke-width="2"/>
-  <path d="M35 30V53H49" stroke="#F8FAFC" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M56 31C53.3 29.1 50.7 28.2 47.8 28.2C41.9 28.2 37.7 32.4 37.7 39.8C37.7 47.3 41.9 51.6 47.8 51.6C50.6 51.6 53.2 50.8 56 48.9" stroke="#C0C0C0" stroke-width="4" stroke-linecap="round"/>
-  <g fill="#F8FAFC">
-    <text x="102" y="39" font-family="Manrope, Arial, sans-serif" font-size="30" font-weight="800" letter-spacing="0.08em">LEGACY</text>
-    <text x="102" y="66" font-family="Manrope, Arial, sans-serif" font-size="26" font-weight="700" letter-spacing="0.16em" fill="#C0C0C0">CORE</text>
+
+  <!-- Faceted Platinum Outer Bevel -->
+  <polygon points="44,5 12,17 18,21.5 44,12" fill="url(#lcLogoBevelTopLeft)"/>
+  <polygon points="44,5 76,17 70,21.5 44,12" fill="url(#lcLogoBevelTopRight)"/>
+  <polygon points="12,17 16,54 21.5,52 18,21.5" fill="url(#lcLogoBevelSideLeft)"/>
+  <polygon points="76,17 72,54 66.5,52 70,21.5" fill="url(#lcLogoBevelSideRight)"/>
+  <polygon points="16,54 44,82 44,75 21.5,52" fill="url(#lcLogoBevelBottomLeft)"/>
+  <polygon points="72,54 44,82 44,75 66.5,52" fill="url(#lcLogoBevelBottomRight)"/>
+
+  <!-- Inner Sapphire Shield Body -->
+  <polygon points="44,12 70,21.5 66.5,52 44,75 21.5,52 18,21.5" fill="url(#lcLogoSapphireCore)"/>
+  <polygon points="44,12 18,21.5 21.5,52 44,75" fill="#60A5FA" fill-opacity="0.14"/>
+  <polygon points="44,13.5 68.5,22.5 65.2,51.2 44,73.2 22.8,51.2 19.5,22.5" stroke="#93C5FD" stroke-opacity="0.32" stroke-width="0.9" fill="none"/>
+
+  <!-- Architectural Hexagonal LC Monogram -->
+  <g filter="url(#lcLogoDropShadow)">
+    <polygon points="28,30.5 33.5,27 33.5,50.5 44,56.8 44,62.8 28,53.2" fill="url(#lcLogoMonogramBright)"/>
+    <polygon points="28,30.5 30.8,28.7 30.8,51.9 44,59.8 44,62.8 28,53.2" fill="#FFFFFF" fill-opacity="0.45"/>
+    <polygon points="44,21 58,29.5 58,36 44,27.6 38,31.2 38,43.6 44,47.2 58,38.8 58,45.3 44,53.8 38,50.2 38,24.6" fill="url(#lcLogoMonogramSilver)"/>
+    <polygon points="44,21 58,29.5 55.2,31.2 44,24.4 38,28 38,24.6" fill="#FFFFFF" fill-opacity="0.7"/>
+  </g>
+
+  <!-- Refined Fintech Wordmark -->
+  <g>
+    <text x="102" y="42" font-family="Manrope, 'Segoe UI', Arial, sans-serif" font-size="33" font-weight="800" letter-spacing="0.1em" fill="#F8FAFC">LEGACY</text>
+    <text x="104" y="68" font-family="Manrope, 'Segoe UI', Arial, sans-serif" font-size="22" font-weight="600" letter-spacing="0.32em" fill="#CBD5E1">CORE</text>
   </g>
 </svg>
