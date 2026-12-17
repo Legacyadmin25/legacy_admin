@@ -3,10 +3,12 @@
 import uuid
 import logging
 from datetime import datetime, timedelta
+from functools import wraps
 
 from django.shortcuts import render, redirect, get_object_or_404
 from django.db.models import Avg, Q, Sum, Count
-from django.contrib.auth.decorators import login_required, user_passes_test
+from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
 from django.contrib import messages
 from django.http import JsonResponse, HttpResponse
 from django.utils import timezone
@@ -16,7 +18,7 @@ from django.contrib.auth.mixins import UserPassesTestMixin
 from django.views.generic import DetailView, UpdateView, DeleteView, ListView
 import calendar
 
-from config.permissions import filter_by_user_scope
+from config.permissions import filter_by_user_scope, user_has_role
 from members.models import Member, Policy
 from members.services_policy_search import find_exact_policy_redirect, search_policies
 from payments.models import Payment, PaymentAllocation, PaymentReceipt, PaymentImport, ImportRecord
@@ -763,8 +765,23 @@ def export_payments_pdf(payments):
     return response
 
 
-@login_required
-@user_passes_test(lambda u: u.is_staff)
+def _require_payment_ops_access(view_func):
+    @login_required
+    @wraps(view_func)
+    def _wrapped(request, *args, **kwargs):
+        user = request.user
+        allowed = (
+            user.is_superuser
+            or user.is_staff
+            or user_has_role(user, 'Administrator', 'Branch Owner', 'Finance Officer', 'Internal Admin')
+        )
+        if not allowed:
+            raise PermissionDenied("You do not have permission to access this payment page.")
+        return view_func(request, *args, **kwargs)
+    return _wrapped
+
+
+@_require_payment_ops_access
 def process_unmatched_record(request, record_id):
     """
     Process an unmatched record from an import file by manually assigning it to a member.
@@ -854,8 +871,7 @@ def process_unmatched_record(request, record_id):
         return redirect('payments:payment_list')
 
 
-@login_required
-@user_passes_test(lambda u: u.is_staff)
+@_require_payment_ops_access
 def import_detail(request, import_id):
     """
     Display details of an import, including matched and unmatched records.
@@ -878,8 +894,7 @@ def import_detail(request, import_id):
         return redirect('payments:payment_list')
 
 
-@login_required
-@user_passes_test(lambda u: u.is_staff)
+@_require_payment_ops_access
 def payment_detail(request, payment_id):
     """
     Display details of a specific payment

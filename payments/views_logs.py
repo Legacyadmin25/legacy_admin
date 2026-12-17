@@ -4,28 +4,46 @@ Payment import logs views for viewing and managing import logs.
 import os
 import logging
 from datetime import datetime
+from functools import wraps
 
 from django.shortcuts import render, redirect, get_object_or_404
-from django.contrib.auth.decorators import login_required, user_passes_test
+from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
 from django.contrib import messages
 from django.contrib.auth import get_user_model
+from django.db.models import Q
 
 User = get_user_model()
 from django.http import HttpResponse
 from django.core.paginator import Paginator
 
 from .models import PaymentImport
-from config.permissions import filter_by_user_scope
+from config.permissions import filter_by_user_scope, user_has_role
 
 logger = logging.getLogger(__name__)
 
+
 def is_staff_or_admin(user):
-    """Check if user is staff, admin, or superuser"""
-    return user.is_staff or user.is_superuser or user.groups.filter(name__in=['Admin', 'Branch Manager']).exists()
+    """Return True if user is authorized to view payment import logs."""
+    return bool(
+        user.is_superuser
+        or user.is_staff
+        or user_has_role(user, 'Administrator', 'Branch Owner', 'Finance Officer', 'Internal Admin')
+    )
 
 
-@login_required
-@user_passes_test(is_staff_or_admin)
+def require_payment_import_access(view_func):
+    """Require authentication and payment import permission (raises 403 instead of redirect loops)."""
+    @login_required
+    @wraps(view_func)
+    def _wrapped(request, *args, **kwargs):
+        if not is_staff_or_admin(request.user):
+            raise PermissionDenied("You do not have permission to access payment import logs.")
+        return view_func(request, *args, **kwargs)
+    return _wrapped
+
+
+@require_payment_import_access
 def import_log_list(request):
     """
     Display a list of all import logs with filtering and pagination.
@@ -39,6 +57,13 @@ def import_log_list(request):
     
     # Start with all imports with multi-tenancy filtering
     imports = filter_by_user_scope(PaymentImport.objects.all(), request.user, PaymentImport).order_by('-imported_at')
+    if not (request.user.is_superuser or request.user.is_staff or user_has_role(request.user, 'Administrator', 'Finance Officer')):
+        if getattr(request.user, 'branch_id', None):
+            imports = imports.filter(
+                Q(imported_by=request.user) | Q(imported_by__branch_id=request.user.branch_id)
+            )
+        else:
+            imports = imports.filter(imported_by=request.user)
     
     # Apply filters
     if import_type:
@@ -85,8 +110,7 @@ def import_log_list(request):
     return render(request, 'payments/import_log_list.html', context)
 
 
-@login_required
-@user_passes_test(is_staff_or_admin)
+@require_payment_import_access
 def download_error_csv(request, log_id):
     """
     Download the error CSV for a specific import log.

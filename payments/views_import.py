@@ -8,11 +8,12 @@ import logging
 import os
 import pandas as pd
 from datetime import datetime
+from functools import wraps
 
 from django.shortcuts import render, redirect, get_object_or_404
-from django.contrib.auth.decorators import login_required, user_passes_test
+from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
 from django.contrib import messages
-from django.contrib.auth.models import User
 from django.urls import reverse
 from django.utils import timezone
 from django.http import HttpResponse, JsonResponse
@@ -20,6 +21,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.core.paginator import Paginator
 
+from config.permissions import user_has_role
 from members.models import Member, Policy
 from .models import Payment, PaymentImport, ImportRecord
 from .forms import PaymentImportForm
@@ -27,12 +29,28 @@ from .utils.policy_utils import update_policy_status
 
 logger = logging.getLogger(__name__)
 
-def is_staff_or_admin(user):
-    """Check if user is staff, admin, or superuser"""
-    return user.is_staff or user.is_superuser or user.groups.filter(name__in=['Admin', 'Branch Manager']).exists()
 
-@login_required
-@user_passes_test(is_staff_or_admin)
+def is_staff_or_admin(user):
+    """Return True if user is authorized to manage payment imports."""
+    return bool(
+        user.is_superuser
+        or user.is_staff
+        or user_has_role(user, 'Administrator', 'Branch Owner', 'Finance Officer', 'Internal Admin')
+    )
+
+
+def require_payment_import_access(view_func):
+    """Require authentication and payment import permission (raises 403 instead of redirect loops)."""
+    @login_required
+    @wraps(view_func)
+    def _wrapped(request, *args, **kwargs):
+        if not is_staff_or_admin(request.user):
+            raise PermissionDenied("You do not have permission to import or manage payment files.")
+        return view_func(request, *args, **kwargs)
+    return _wrapped
+
+
+@require_payment_import_access
 def import_payments(request):
     """
     Unified payment import page for EasyPay, Debit Orders, and Bank Reconciliation.
@@ -76,8 +94,16 @@ def import_payments(request):
         elif import_type == 'bank_reconciliation':
             initial_data['import_type'] = 'BANK_RECONCILIATION'
     
-    # Get recent imports for each type
-    recent_imports = PaymentImport.objects.order_by('-imported_at')[:15]
+    # Get recent imports scoped by branch for Branch Owners
+    recent_imports_qs = PaymentImport.objects.select_related('imported_by').order_by('-imported_at')
+    if not (request.user.is_superuser or request.user.is_staff or user_has_role(request.user, 'Administrator', 'Finance Officer')):
+        if getattr(request.user, 'branch_id', None):
+            recent_imports_qs = recent_imports_qs.filter(
+                Q(imported_by=request.user) | Q(imported_by__branch_id=request.user.branch_id)
+            )
+        else:
+            recent_imports_qs = recent_imports_qs.filter(imported_by=request.user)
+    recent_imports = recent_imports_qs[:15]
     
     context = {
         'recent_imports': recent_imports,
@@ -85,8 +111,7 @@ def import_payments(request):
     }
     return render(request, 'payments/import_payments.html', context)
 
-@login_required
-@user_passes_test(is_staff_or_admin)
+@require_payment_import_access
 def process_easypay_import(request, import_id):
     """
     Process an EasyPay import file.
@@ -262,8 +287,7 @@ def process_easypay_import(request, import_id):
     
     return redirect('payments:import_detail', import_id=payment_import.id)
 
-@login_required
-@user_passes_test(is_staff_or_admin)
+@require_payment_import_access
 def process_bank_reconciliation_import(request, import_id):
     """
     Process a bank reconciliation import file.
@@ -472,8 +496,7 @@ def process_bank_reconciliation_import(request, import_id):
     return redirect('payments:import_detail', import_id=payment_import.id)
 
 
-@login_required
-@user_passes_test(is_staff_or_admin)
+@require_payment_import_access
 def process_linkserv_import(request, import_id):
     """
     Process a Linkserv debit order import file.
@@ -647,8 +670,7 @@ def process_linkserv_import(request, import_id):
     
     return redirect('payments:import_detail', import_id=payment_import.id)
 
-@login_required
-@user_passes_test(is_staff_or_admin)
+@require_payment_import_access
 def import_detail(request, import_id):
     """
     Show details of a payment import, including matched and unmatched records.
@@ -673,8 +695,7 @@ def import_detail(request, import_id):
     }
     return render(request, 'payments/import_detail.html', context)
 
-@login_required
-@user_passes_test(is_staff_or_admin)
+@require_payment_import_access
 @transaction.atomic
 def process_unmatched_record(request, record_id):
     """
