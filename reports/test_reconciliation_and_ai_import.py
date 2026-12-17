@@ -1159,6 +1159,165 @@ class AIBranchImportTests(TestCase):
         batch.refresh_from_db()
         self.assertEqual(batch.total_rows, 1)
 
+    def test_branch_ai_import_row_update_refreshes_cover_when_plan_changes(self):
+        from import_data.models import BranchAIImportBatch, BranchAIImportRow
+        from schemes.models import PlanTier
+
+        self.client.force_login(self.user)
+        plan_r10k = Plan.objects.create(
+            name='Plan R10k',
+            scheme=self.scheme,
+            premium=Decimal('150.00'),
+            main_cover=Decimal('10000.00'),
+            main_uw_cover=Decimal('10000.00'),
+            main_uw_premium=Decimal('90.00'),
+            is_active=True,
+        )
+        plan_r30k = Plan.objects.create(
+            name='Plan R30k',
+            scheme=self.scheme,
+            premium=Decimal('420.00'),
+            main_cover=Decimal('30000.00'),
+            main_uw_cover=Decimal('30000.00'),
+            main_uw_premium=Decimal('260.00'),
+            is_active=True,
+        )
+        PlanTier.objects.create(
+            plan=plan_r30k,
+            user_type='child',
+            age_from=0,
+            age_to=21,
+            cover_amount=Decimal('15000.00'),
+            premium_amount=Decimal('0.00'),
+        )
+
+        batch = BranchAIImportBatch.objects.create(
+            branch=self.branch,
+            default_scheme=self.scheme,
+            created_by=self.user,
+            source_filename='plan_cover_refresh.xlsx',
+            status='STAGED',
+        )
+        r_main = BranchAIImportRow.objects.create(
+            batch=batch,
+            sheet_name='Sheet1',
+            row_number=2,
+            scheme_name=self.scheme.name,
+            policy_number='COV001',
+            relationship_type='Main member',
+            first_name='Alice',
+            last_name='Naidoo',
+            id_number='8001015009087',
+            date_of_birth='1980-01-01',
+            gender='Female',
+            plan_name=plan_r10k.name,
+            matched_plan=plan_r10k,
+            underwriter_cover=Decimal('10000.00'),
+            underwriter_premium=Decimal('90.00'),
+            retail_premium=Decimal('150.00'),
+            validation_status='OK',
+            include_in_import=True,
+        )
+        r_child = BranchAIImportRow.objects.create(
+            batch=batch,
+            sheet_name='Sheet1',
+            row_number=3,
+            scheme_name=self.scheme.name,
+            policy_number='COV001',
+            relationship_type='Child',
+            first_name='Liam',
+            last_name='Naidoo',
+            id_number='1501015009087',
+            date_of_birth='2015-01-01',
+            gender='Male',
+            plan_name=plan_r10k.name,
+            matched_plan=plan_r10k,
+            underwriter_cover=Decimal('5000.00'),
+            underwriter_premium=Decimal('0.00'),
+            retail_premium=Decimal('0.00'),
+            validation_status='OK',
+            include_in_import=True,
+        )
+        r_unmatched = BranchAIImportRow.objects.create(
+            batch=batch,
+            sheet_name='Sheet1',
+            row_number=4,
+            scheme_name=self.scheme.name,
+            policy_number='COV002',
+            relationship_type='Main member',
+            first_name='Bob',
+            last_name='Govender',
+            id_number='7901015009087',
+            date_of_birth='1979-01-01',
+            gender='Male',
+            plan_name='Legacy Plan',
+            matched_plan=None,
+            underwriter_cover=Decimal('10000.00'),
+            underwriter_premium=Decimal('90.00'),
+            retail_premium=Decimal('150.00'),
+            validation_status='WARNING',
+            include_in_import=True,
+        )
+
+        # 1. Inline HTMX save switching Main member plan to Plan R30k (even with stale cover in POST)
+        resp_main = self.client.post(
+            reverse('import_data:branch_ai_import_row_update', args=[r_main.pk]),
+            {
+                'row_edit_submitted': '1',
+                'include_in_import': 'on',
+                'policy_number': 'COV001',
+                'relationship_type': 'Main member',
+                'first_name': 'Alice',
+                'last_name': 'Naidoo',
+                'id_number': '8001015009087',
+                'date_of_birth': '1980-01-01',
+                'matched_plan': str(plan_r30k.pk),
+                'underwriter_cover': '10000.00',
+            },
+            HTTP_HX_REQUEST='true',
+        )
+        self.assertEqual(resp_main.status_code, 200)
+        self.assertContains(resp_main, 'R30000')
+        r_main.refresh_from_db()
+        self.assertEqual(r_main.underwriter_cover, Decimal('30000.00'))
+        self.assertEqual(r_main.underwriter_premium, Decimal('260.00'))
+        self.assertEqual(r_main.retail_premium, Decimal('420.00'))
+
+        # 2. Inline HTMX save switching Child row plan to Plan R30k updates child cover tier
+        resp_child = self.client.post(
+            reverse('import_data:branch_ai_import_row_update', args=[r_child.pk]),
+            {
+                'row_edit_submitted': '1',
+                'include_in_import': 'on',
+                'policy_number': 'COV001',
+                'relationship_type': 'Child',
+                'first_name': 'Liam',
+                'last_name': 'Naidoo',
+                'id_number': '1501015009087',
+                'date_of_birth': '2015-01-01',
+                'matched_plan': str(plan_r30k.pk),
+            },
+            HTTP_HX_REQUEST='true',
+        )
+        self.assertEqual(resp_child.status_code, 200)
+        r_child.refresh_from_db()
+        self.assertEqual(r_child.underwriter_cover, Decimal('15000.00'))
+
+        # 3. Bulk Map Plans switching unmatched row with stale 10000 cover refreshes to Plan R30k
+        resp_bulk = self.client.post(
+            reverse('import_data:branch_ai_import_bulk_map_plans', args=[batch.pk]),
+            {
+                'raw_plan_key_0': 'Legacy Plan',
+                'target_plan_0': str(plan_r30k.pk),
+            },
+            follow=True,
+        )
+        self.assertEqual(resp_bulk.status_code, 200)
+        r_unmatched.refresh_from_db()
+        self.assertEqual(r_unmatched.matched_plan_id, plan_r30k.pk)
+        self.assertEqual(r_unmatched.underwriter_cover, Decimal('30000.00'))
+        self.assertEqual(r_unmatched.retail_premium, Decimal('420.00'))
+
     def test_branch_ai_import_commit_assigns_main_cover_for_included_extended_and_statutory_child(self):
         from django.utils import timezone
         from import_data.models import BranchAIImportBatch, BranchAIImportRow

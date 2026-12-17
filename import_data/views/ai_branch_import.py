@@ -1201,7 +1201,7 @@ def branch_ai_import_preview(request, batch_id):
     })
 
 
-def _revalidate_staged_row(row, preserve_include=False):
+def _revalidate_staged_row(row, preserve_include=False, force_plan_pricing=False):
     """Extract missing DOB/gender, run Col-Y validation, and fill missing pricing from matched_plan."""
     dob_obj = _parse_date_str(row.date_of_birth)
     if dob_obj:
@@ -1222,12 +1222,15 @@ def _revalidate_staged_row(row, preserve_include=False):
 
     if row.matched_plan:
         if (row.relationship_type or '').lower().startswith('main'):
-            if row.underwriter_cover is None:
-                row.underwriter_cover = row.matched_plan.main_uw_cover
-            if row.underwriter_premium is None:
-                row.underwriter_premium = row.matched_plan.main_uw_premium
-            if row.retail_premium is None:
-                row.retail_premium = row.matched_plan.premium or row.matched_plan.main_premium
+            plan_cover = row.matched_plan.main_uw_cover or row.matched_plan.main_cover
+            plan_uw_prem = row.matched_plan.main_uw_premium
+            plan_retail = row.matched_plan.premium or row.matched_plan.main_premium
+            if force_plan_pricing or row.underwriter_cover is None or row.underwriter_cover == 0:
+                row.underwriter_cover = plan_cover
+            if force_plan_pricing or row.underwriter_premium is None:
+                row.underwriter_premium = plan_uw_prem
+            if force_plan_pricing or row.retail_premium is None:
+                row.retail_premium = plan_retail
         else:
             _sync_dependent_row_pricing(row)
 
@@ -1419,7 +1422,10 @@ def branch_ai_import_bulk_map_plans(request, batch_id):
             continue
         row.matched_plan = chosen_plan
         row.plan_name = chosen_plan.name[:200]
-        _revalidate_staged_row(row)
+        rel_low = (row.relationship_type or '').lower().strip()
+        if rel_low.startswith('main') or rel_low not in ('extended family', 'extended', 'extended child', 'dependent'):
+            row.underwriter_cover = None
+        _revalidate_staged_row(row, force_plan_pricing=True)
         updated_rows.append(row)
 
     if updated_rows:
@@ -1470,6 +1476,8 @@ def branch_ai_import_row_update(request, row_id):
 
     was_error = (row.validation_status == 'ERROR')
     old_id = _clean_sa_id(row.id_number)
+    old_plan_id = row.matched_plan_id
+    old_rel = (row.relationship_type or '').strip().lower()
     if 'row_edit_submitted' in request.POST:
         desired_include = request.POST.get('include_in_import') == 'on'
     elif 'include_in_import' in request.POST:
@@ -1506,11 +1514,6 @@ def branch_ai_import_row_update(request, row_id):
         parsed_dob = _parse_date_str(raw_dob)
         row.date_of_birth = (parsed_dob.isoformat() if parsed_dob else raw_dob)[:30]
 
-    if 'underwriter_cover' in request.POST:
-        parsed_cov = _parse_decimal_opt(request.POST.get('underwriter_cover'))
-        if parsed_cov is not None:
-            row.underwriter_cover = parsed_cov
-
     if 'plan_name' in request.POST:
         row.plan_name = _clean_cell(request.POST.get('plan_name'))[:200]
     if 'matched_plan' in request.POST:
@@ -1521,6 +1524,17 @@ def branch_ai_import_row_update(request, row_id):
                 row.plan_name = row.matched_plan.name[:200]
         else:
             row.matched_plan = None
+
+    plan_changed = (row.matched_plan_id != old_plan_id)
+    rel_changed = ((row.relationship_type or '').strip().lower() != old_rel)
+    if plan_changed or rel_changed:
+        row.underwriter_cover = None
+        row.underwriter_premium = None
+        row.retail_premium = None
+    elif 'underwriter_cover' in request.POST:
+        parsed_cov = _parse_decimal_opt(request.POST.get('underwriter_cover'))
+        if parsed_cov is not None:
+            row.underwriter_cover = parsed_cov
 
     # Clear prior auto-excluded flag before re-evaluating duplicate status
     if 'Auto-excluded:' in (row.validation_notes or ''):
@@ -1546,7 +1560,7 @@ def branch_ai_import_row_update(request, row_id):
         if _is_duplicate_of_main_member(row, m_ids, m_names, main_dobs=m_dobs):
             row.validation_notes = 'Auto-excluded: duplicate of Main Member on same policy'
 
-    _revalidate_staged_row(row, preserve_include=True)
+    _revalidate_staged_row(row, preserve_include=True, force_plan_pricing=(plan_changed or rel_changed))
     if 'Auto-excluded:' in (row.validation_notes or ''):
         row.include_in_import = False
     elif row.validation_status == 'ERROR':
