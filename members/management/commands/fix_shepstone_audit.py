@@ -6,7 +6,7 @@ from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.db.models import Q
 
-from members.models import Dependent, Policy, format_person_name
+from members.models import Dependent, Policy, PolicyNote, format_person_name
 from members.services_policy_pricing import (
     calculate_age,
     recalculate_policy_pricing,
@@ -28,6 +28,9 @@ DEPS_TO_ADD = [
     ('LGS000205', 'Extended Family', 'Aiden', 'Pillay', '9901035260082', date(1999, 1, 3), 'Male'),
     ('LGS000298', 'Child', 'Joash', 'Solomon', '0506205906080', date(2005, 6, 20), 'Male'),
     ('LGS000298', 'Child', 'Isabella', 'Solomon', '0605291146088', date(2006, 5, 29), 'Female'),
+    ('SFS000825', 'Child', 'Kiara', 'Naidu', '0705820489080', date(2007, 5, 1), 'Female'),
+    ('GFS184', 'Child', 'Leche', 'Naicker', '1110140365087', date(2011, 10, 14), 'Female'),
+    ('GFS184', 'Child', 'Aiden', 'Naicker', '0903035226088', date(2009, 3, 3), 'Male'),
 ]
 
 SPOUSE_FIXES = [
@@ -35,6 +38,7 @@ SPOUSE_FIXES = [
     ('SFS936', {'id_number': '4610155141080', 'dob': date(1946, 10, 15), 'gender': 'Male'}),
     ('SFS920', {'first_name': 'Umawathie', 'last_name': 'Matura'}),
     ('SFS761', {'id_number': '6204250074087', 'dob': date(1962, 4, 25), 'gender': 'Female'}),
+    ('SFS000800', {'id_number': '5003260693089', 'dob': date(1950, 3, 26), 'gender': 'Female'}),
 ]
 
 SFSF200_CHILD_RECLASSIFICATIONS = [
@@ -153,6 +157,25 @@ DEPENDENT_FIXES = [
         'id_numbers': ('', '6405090203089'),
         'updates': {'id_number': '6405090203089', 'date_of_birth': date(1964, 5, 9)},
     },
+    # Cross-referenced Luhn-valid ID fixes from sister policies
+    {
+        'policy': 'LGS000031',
+        'first_name': 'Sodhala',
+        'last_name': 'Naicker',
+        'id_numbers': ('6504033188085', '6504030188085'),
+        'updates': {'id_number': '6504030188085'},
+    },
+    {
+        'policy': 'SFS000894',
+        'first_name': 'Vigia',
+        'last_name': 'Van Vollenhoven',
+        'id_numbers': ('651015', '5509180196086'),
+        'updates': {
+            'id_number': '5509180196086',
+            'date_of_birth': date(1955, 9, 18),
+            'gender': 'Female',
+        },
+    },
 ]
 
 POLICY_PLAN_UPDATES = [
@@ -162,6 +185,8 @@ POLICY_PLAN_UPDATES = [
     ('SFSF0000237', 'CNT SINGLE MEMBER - (75 - 89) - R30 000'),
     ('SFSF0000237342', 'CNT SINGLE MEMBER - (75 - 89) - R30 000'),
     ('LGS000160', 'CNT MEMBER + 6 PLAN - (75 - 89) - R30 000'),
+    ('SFS000825', 'CNT FAMILY PLAN - (18 - 64) - R30 000'),
+    ('GFS184', 'CNT MEMBER + CHILDREN PLAN - (18 - 64) - R30 000'),
 ]
 
 MAIN_MEMBER_FIXES = [
@@ -171,6 +196,7 @@ MAIN_MEMBER_FIXES = [
     ('GFS137/1', {'id_number': '0003185261082'}),
     ('LEG1002', {'id_number': '0008105416088'}),
     ('LGS000258', {'date_of_birth': date(1948, 10, 8)}),
+    ('LGS000270', {'id_number': '6402120049087'}),
 ]
 
 SPOUSE_DOB_FIXES = [
@@ -216,7 +242,12 @@ class Command(BaseCommand):
         parser.add_argument(
             '--cancel-dup-sfs9611111',
             action='store_true',
-            help='Cancel the blank-date duplicate Single Member policy SFS9611111 (Michendran Govender).',
+            help='Cancel the blank-date duplicate Single Member policy SFS9611111 (now enabled by default).',
+        )
+        parser.add_argument(
+            '--keep-dup-sfs9611111',
+            action='store_true',
+            help='Skip cancelling the blank-date duplicate Single Member policy SFS9611111.',
         )
 
     def find_policy(self, scheme_qs, pol_no):
@@ -334,7 +365,7 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         apply = bool(options.get('apply'))
         reband_by_oldest = bool(options.get('reband_by_oldest'))
-        cancel_dup = bool(options.get('cancel_dup_sfs9611111'))
+        cancel_dup = not bool(options.get('keep_dup_sfs9611111'))
 
         schemes = Scheme.objects.filter(name__icontains='SHEPSTONE')
         if not schemes.exists():
@@ -349,53 +380,7 @@ class Command(BaseCommand):
                 policies_to_reprice[pol.pk] = pol
 
         def run_fixes():
-            # 1. Missing dependents
-            for pol_no, rel, fname, lname, idn, dob, gender in DEPS_TO_ADD:
-                pol = self.find_policy(schemes, pol_no)
-                if not pol:
-                    self.stdout.write(f'[SKIP] Add dependent: policy {pol_no} not found')
-                    counts['skipped'] += 1
-                    continue
-                existing = self.find_dependent(pol, fname, lname, (idn,))
-                if existing:
-                    self.stdout.write(f'[ALREADY OK] {pol_no}: {fname} {lname} already exists')
-                    counts['already_ok'] += 1
-                    continue
-                dep = Dependent(
-                    policy=pol,
-                    relationship=rel,
-                    first_name=fname,
-                    last_name=lname,
-                    id_number=idn,
-                    date_of_birth=dob,
-                    gender=gender,
-                    cover_amount=Decimal('0.00'),
-                    premium_amount=Decimal('0.00'),
-                )
-                self.reprice_dependent(pol, dep, apply=False)
-                if apply:
-                    dep.save()
-                record_reprice(pol)
-                self.stdout.write(f'[CHANGE] {pol_no}: add {fname} {lname} ({rel}, ID={idn}, cover={dep.cover_amount})')
-                counts['changed'] += 1
-
-            # 2 & 7 (spouse). Spouse fixes
-            for pol_no, fixes in SPOUSE_FIXES + SPOUSE_DOB_FIXES:
-                pol = self.find_policy(schemes, pol_no)
-                if not pol:
-                    self.stdout.write(f'[SKIP] Spouse fix: policy {pol_no} not found')
-                    counts['skipped'] += 1
-                    continue
-                targets = self.apply_spouse_fix(pol, fixes, apply=apply)
-                if targets:
-                    record_reprice(pol)
-                    self.stdout.write(f'[CHANGE] {pol_no}: update spouse {fixes} ({", ".join(targets)})')
-                    counts['changed'] += 1
-                else:
-                    self.stdout.write(f'[ALREADY OK] {pol_no}: spouse already matches {fixes}')
-                    counts['already_ok'] += 1
-
-            # 3, 4, 5. Policy plan updates
+            # 1. Policy plan updates (applied first so added/updated dependents price against target plan)
             plan_updates = list(POLICY_PLAN_UPDATES)
             if reband_by_oldest:
                 plan_updates.extend(REBAND_BY_OLDEST_MAP)
@@ -422,6 +407,69 @@ class Command(BaseCommand):
                 record_reprice(pol)
                 self.stdout.write(f'[CHANGE] {pol_no}: plan "{old_name}" -> "{target_plan.name}"')
                 counts['changed'] += 1
+
+            # 2. Missing dependents
+            for pol_no, rel, fname, lname, idn, dob, gender in DEPS_TO_ADD:
+                base_pol = self.find_policy(schemes, pol_no)
+                pol = policies_to_reprice.get(getattr(base_pol, 'pk', None)) or base_pol
+                if not pol:
+                    self.stdout.write(f'[SKIP] Add dependent: policy {pol_no} not found')
+                    counts['skipped'] += 1
+                    continue
+                existing = self.find_dependent(pol, fname, lname, (idn,))
+                if existing:
+                    self.stdout.write(f'[ALREADY OK] {pol_no}: {fname} {lname} already exists')
+                    counts['already_ok'] += 1
+                else:
+                    dep = Dependent(
+                        policy=pol,
+                        relationship=rel,
+                        first_name=fname,
+                        last_name=lname,
+                        id_number=idn,
+                        date_of_birth=dob,
+                        gender=gender,
+                        cover_amount=Decimal('0.00'),
+                        premium_amount=Decimal('0.00'),
+                    )
+                    self.reprice_dependent(pol, dep, apply=False)
+                    if apply:
+                        dep.save()
+                    record_reprice(pol)
+                    self.stdout.write(f'[CHANGE] {pol_no}: add {fname} {lname} ({rel}, ID={idn}, cover={dep.cover_amount})')
+                    counts['changed'] += 1
+
+                if pol_no == 'SFS000825' and fname == 'Kiara' and apply:
+                    if not PolicyNote.objects.filter(policy=pol, tags__icontains='kiara-id-verify').exists():
+                        PolicyNote.objects.create(
+                            policy=pol,
+                            content=(
+                                'Kiara Naidu added as Child using worksheet ID 0705820489080 '
+                                '(invalid day "82" in digits 5-6) and placeholder DOB 2007-05-01. '
+                                'Please verify and update her exact SA ID / DOB from her birth certificate.'
+                            ),
+                            category='underwriting',
+                            priority='medium',
+                            is_important=True,
+                            needs_follow_up=True,
+                            tags='kiara-id-verify,data-quality',
+                        )
+
+            # 3. Spouse fixes
+            for pol_no, fixes in SPOUSE_FIXES + SPOUSE_DOB_FIXES:
+                pol = self.find_policy(schemes, pol_no)
+                if not pol:
+                    self.stdout.write(f'[SKIP] Spouse fix: policy {pol_no} not found')
+                    counts['skipped'] += 1
+                    continue
+                targets = self.apply_spouse_fix(pol, fixes, apply=apply)
+                if targets:
+                    record_reprice(pol)
+                    self.stdout.write(f'[CHANGE] {pol_no}: update spouse {fixes} ({", ".join(targets)})')
+                    counts['changed'] += 1
+                else:
+                    self.stdout.write(f'[ALREADY OK] {pol_no}: spouse already matches {fixes}')
+                    counts['already_ok'] += 1
 
             # 3, 4, 6, 7 (dependents). Dependent updates
             for spec in DEPENDENT_FIXES:

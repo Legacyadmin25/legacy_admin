@@ -6,7 +6,7 @@ from django.core.management import call_command
 from django.test import TestCase
 
 from branches.models import Bank, Branch
-from members.models import Dependent, Member, Policy
+from members.models import Dependent, Member, Policy, PolicyNote
 from schemes.models import Plan, Scheme
 
 
@@ -28,6 +28,8 @@ class FixShepstoneAuditCommandTests(TestCase):
 
         self.plan_single_18_64 = self._make_plan('CNT SINGLE MEMBER - (18 - 64) - R30 000', 45, 30000, 18, 64)
         self.plan_single_75_89 = self._make_plan('CNT SINGLE MEMBER - (75 - 89) - R30 000', 106, 30000, 75, 99)
+        self.plan_ms_18_64 = self._make_plan('CNT MEMBER + SPOUSE PLAN - (18 - 64) - R30 000', 115, 30000, 18, 64, spouses=1)
+        self.plan_mc_18_64 = self._make_plan('CNT MEMBER + CHILDREN PLAN - (18 - 64) - R30 000', 62, 30000, 18, 64, children=6)
         self.plan_fam_18_64 = self._make_plan('CNT FAMILY PLAN - (18 - 64) - R30 000', 95, 30000, 18, 64, spouses=1, children=6)
         self.plan_fam_65_74 = self._make_plan('CNT FAMILY PLAN - (65 - 74) - R30 000', 162, 30000, 65, 74, spouses=1, children=6)
         self.plan_fam_75_89 = self._make_plan('CNT FAMILY PLAN - (75 - 89) - R30 000', 162, 30000, 75, 99, spouses=1, children=6)
@@ -99,8 +101,34 @@ class FixShepstoneAuditCommandTests(TestCase):
         # SFSF0000237: 77yo on 18-64 + swapped name
         self.pol_237 = self._create_policy('SFSF0000237', 'Robertson', 'Siegfried Elizabeth', '4911210143081', date(1949, 11, 21), 'Female', self.plan_single_18_64)
 
-        # SFS9611111: duplicate policy for cancel flag
+        # SFS9611111: duplicate policy cancelled by default
         self.pol_dup = self._create_policy('SFS9611111', 'Michendran', 'Govender', '9802125302083', date(1998, 2, 12), 'Male', self.plan_single_18_64)
+
+        # SFS000825: upgrade Member+Spouse -> Family & add Kiara Naidu with follow-up PolicyNote
+        self.pol_825 = self._create_policy(
+            'SFS000825', 'Tickvalloo', 'Naidu', '7403065128083', date(1974, 3, 6), 'Male', self.plan_ms_18_64,
+            spouse=('Venolla', 'Naidu', '7903090148089', date(1979, 3, 9), 'Female'),
+        )
+
+        # GFS184: upgrade Single Member -> Member + Children & add Leche + Aiden Naicker
+        self.pol_gfs184 = self._create_policy('GFS184', 'Narainsamy Perumal', 'Naicker', '7207165239082', date(1972, 7, 16), 'Male', self.plan_single_18_64)
+
+        # Cross-referenced Luhn-valid ID fixes
+        self.pol_270 = self._create_policy('LGS000270', 'Kistamma', 'Moodley', '6402120049208', date(1964, 2, 12), 'Female', self.plan_single_18_64)
+        self.pol_031 = self._create_policy('LGS000031', 'Ramasamy', 'Naicker', '6001015009087', date(1960, 1, 1), 'Male', self.plan_m6_18_64)
+        Dependent.objects.create(
+            policy=self.pol_031, relationship='Extended Family', first_name='Sodhala', last_name='Naicker',
+            id_number='6504033188085', date_of_birth=date(1965, 4, 3), gender='Female', cover_amount=30000,
+        )
+        self.pol_800 = self._create_policy(
+            'SFS000800', 'Moorgase', 'Ramdhun', '4801015009087', date(1948, 1, 1), 'Male', self.plan_fam_75_89,
+            spouse=('Aadiamah', 'Ramdhun', '', date(1950, 3, 26), 'Female'),
+        )
+        self.pol_894 = self._create_policy('SFS000894', 'Brandon', 'Van Vollenhoven', '9001015009087', date(1990, 1, 1), 'Male', self.plan_m6_18_64)
+        Dependent.objects.create(
+            policy=self.pol_894, relationship='Extended Family', first_name='Vigia', last_name='Van Vollenhoven',
+            id_number='651015', date_of_birth=date(1965, 10, 15), gender='Female', cover_amount=30000,
+        )
 
     def _make_plan(self, name, prem, cover, amin, amax, spouses=0, children=0, extended=0):
         return Plan.objects.create(
@@ -158,9 +186,9 @@ class FixShepstoneAuditCommandTests(TestCase):
         self.pol_sfs945.refresh_from_db()
         self.assertEqual(self.pol_sfs945.plan, self.plan_single_75_89)
 
-        # 2. Apply persists all fixes
+        # 2. Apply persists all fixes (cancels SFS9611111 by default)
         out_apply = io.StringIO()
-        call_command('fix_shepstone_audit', '--apply', '--cancel-dup-sfs9611111', stdout=out_apply)
+        call_command('fix_shepstone_audit', '--apply', stdout=out_apply)
         text = out_apply.getvalue()
         self.assertIn('APPLIED', text)
 
@@ -213,8 +241,34 @@ class FixShepstoneAuditCommandTests(TestCase):
         self.pol_dup.refresh_from_db()
         self.assertEqual(self.pol_dup.status, 'cancelled')
 
-        # 3. Second run is completely idempotent (changed=0)
+        # SFS000825 upgraded & Kiara Naidu added + PolicyNote logged
+        self.pol_825.refresh_from_db()
+        self.assertEqual(self.pol_825.plan, self.plan_fam_18_64)
+        self.assertEqual(self.pol_825.premium_amount, Decimal('95.00'))
+        kiara = next(d for d in self.pol_825.dependents.all() if d.first_name == 'Kiara')
+        self.assertEqual(kiara.relationship, 'Child')
+        self.assertEqual(kiara.cover_amount, Decimal('30000.00'))
+        self.assertEqual(PolicyNote.objects.filter(policy=self.pol_825, tags__icontains='kiara-id-verify').count(), 1)
+
+        # GFS184 upgraded & Leche + Aiden Naicker added
+        self.pol_gfs184.refresh_from_db()
+        self.assertEqual(self.pol_gfs184.plan, self.plan_mc_18_64)
+        self.assertEqual(self.pol_gfs184.premium_amount, Decimal('62.00'))
+        self.assertEqual(self.pol_gfs184.dependents.filter(relationship='Child').count(), 2)
+
+        # 4 cross-referenced Luhn-valid ID fixes
+        self.pol_270.member.refresh_from_db()
+        self.assertEqual(self.pol_270.member.id_number, '6402120049087')
+        self.assertEqual(self.pol_031.dependents.first().id_number, '6504030188085')
+        self.pol_800.member.refresh_from_db()
+        self.assertEqual(self.pol_800.member.spouse_id_number, '5003260693089')
+        vigia = self.pol_894.dependents.first()
+        self.assertEqual(vigia.id_number, '5509180196086')
+        self.assertEqual(vigia.date_of_birth, date(1955, 9, 18))
+
+        # 3. Second run is completely idempotent (changed=0, PolicyNote count still 1)
         out_second = io.StringIO()
-        call_command('fix_shepstone_audit', '--apply', '--cancel-dup-sfs9611111', stdout=out_second)
+        call_command('fix_shepstone_audit', '--apply', stdout=out_second)
         self.assertIn('changed=0,', out_second.getvalue())
         self.assertIn('repriced_items=0', out_second.getvalue())
+        self.assertEqual(PolicyNote.objects.filter(policy=self.pol_825, tags__icontains='kiara-id-verify').count(), 1)
