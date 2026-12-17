@@ -446,6 +446,47 @@ class PaymentAllocationReportTests(TestCase):
         self.assertEqual(self.client.get('/reports/full_policy_report/').status_code, 404)
         self.assertEqual(self.client.get('/reports/plan_fee_report/').status_code, 404)
 
+    def test_report_hub_direct_export_downloads_excel_for_all_members(self):
+        response = self.client.get(reverse('reports:report_hub'), {
+            'report': 'all_members',
+            'scheme': self.scheme.id,
+            'export': 'excel',
+            'generate': '1',
+        }, follow=True)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response['Content-Type'],
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+
+    def test_report_hub_lggs_excel_falls_back_to_excel_for_non_all_members(self):
+        response = self.client.get(reverse('reports:report_hub'), {
+            'report': 'payment_admin',
+            'scheme': self.scheme.id,
+            'cover_month': '2026-05',
+            'export': 'lggs_excel',
+            'generate': '1',
+        })
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn('export=excel', response['Location'])
+        self.assertNotIn('lggs_excel', response['Location'])
+
+    def test_report_screens_render_export_above_collapsed_policy_details(self):
+        for url in (
+            reverse('reports:all_members_report'),
+            reverse('reports:payment_allocation_report') + '?version=admin&cover_month=2026-05',
+            reverse('reports:amendments_report'),
+        ):
+            resp = self.client.get(url)
+            self.assertEqual(resp.status_code, 200)
+            html = resp.content.decode('utf-8')
+            self.assertIn('Export Report', html)
+            self.assertIn('<details ', html)
+            self.assertNotIn('<details open', html)
+            self.assertLess(html.index('Export Report'), html.index('<details '))
+
 
 class ReportPermissionTests(TestCase):
     def setUp(self):

@@ -1210,6 +1210,13 @@ def build_report_redirect(report_key, request):
     else:
         return None
 
+    export_format = request.GET.get('export', '').strip().lower()
+    allowed_exports = {'excel', 'lggs_excel', 'csv', 'pdf'} if report_key == 'all_members' else {'excel', 'csv', 'pdf'}
+    if export_format == 'lggs_excel' and report_key != 'all_members':
+        export_format = 'excel'
+    if export_format in allowed_exports:
+        params['export'] = export_format
+
     cleaned_params = {key: value for key, value in params.items() if value not in ('', None)}
     return f"{base_url}?{urlencode(cleaned_params)}" if cleaned_params else base_url
 
@@ -1823,6 +1830,7 @@ def generate_report(request):
         'report_options': report_options,
         'selected_report': selected_report,
         'selected_report_description': report_descriptions.get(selected_report, ''),
+        'selected_export': request.GET.get('export', 'excel').strip().lower() or 'excel',
         'filter_branch': filter_branch,
         'filter_sub_branch': filter_sub_branch,
         'filter_scheme': filter_scheme,

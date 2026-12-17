@@ -88,6 +88,15 @@
     </div>
   </div>
 
+  <section class="rounded-lg border border-emerald-200 overflow-hidden bg-white shadow-sm">
+    <div class="bg-emerald-500 px-4 py-3 text-sm font-semibold text-white">Export Profit &amp; Reconciliation Summary</div>
+    <div class="p-5 flex flex-wrap gap-2">
+      <a href="?branch={{ filter_branch|urlencode }}&scheme={{ filter_scheme|urlencode }}&underwriter={{ filter_underwriter|urlencode }}&cover_month={{ cover_month|date:'Y-m' }}&export=excel" class="inline-flex items-center rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700">Excel</a>
+      <a href="?branch={{ filter_branch|urlencode }}&scheme={{ filter_scheme|urlencode }}&underwriter={{ filter_underwriter|urlencode }}&cover_month={{ cover_month|date:'Y-m' }}&export=csv" class="inline-flex items-center rounded-md bg-slate-600 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700">CSV</a>
+      <a href="?branch={{ filter_branch|urlencode }}&scheme={{ filter_scheme|urlencode }}&underwriter={{ filter_underwriter|urlencode }}&cover_month={{ cover_month|date:'Y-m' }}&export=pdf" class="inline-flex items-center rounded-md bg-rose-600 px-4 py-2 text-sm font-medium text-white hover:bg-rose-700">PDF</a>
+    </div>
+  </section>
+
   {% if scheme_rows %}
   <section class="rounded-lg border border-gray-200 bg-white p-5 shadow-sm">
     <h2 class="text-sm font-semibold uppercase tracking-wide text-gray-600 mb-3">Potential vs. Paid Wholesale &amp; Margin by Scheme ({{ cover_month|date:'F Y' }})</h2>
@@ -145,7 +154,16 @@
         </tr>
         {% endfor %}
       </tbody>
-      {% if scheme_rows %}
+      <section class="rounded-lg border border-emerald-200 overflow-hidden bg-white shadow-sm">
+    <div class="bg-emerald-500 px-4 py-3 text-sm font-semibold text-white">Export Profit &amp; Reconciliation Summary</div>
+    <div class="p-5 flex flex-wrap gap-2">
+      <a href="?branch={{ filter_branch|urlencode }}&scheme={{ filter_scheme|urlencode }}&underwriter={{ filter_underwriter|urlencode }}&cover_month={{ cover_month|date:'Y-m' }}&export=excel" class="inline-flex items-center rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700">Excel</a>
+      <a href="?branch={{ filter_branch|urlencode }}&scheme={{ filter_scheme|urlencode }}&underwriter={{ filter_underwriter|urlencode }}&cover_month={{ cover_month|date:'Y-m' }}&export=csv" class="inline-flex items-center rounded-md bg-slate-600 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700">CSV</a>
+      <a href="?branch={{ filter_branch|urlencode }}&scheme={{ filter_scheme|urlencode }}&underwriter={{ filter_underwriter|urlencode }}&cover_month={{ cover_month|date:'Y-m' }}&export=pdf" class="inline-flex items-center rounded-md bg-rose-600 px-4 py-2 text-sm font-medium text-white hover:bg-rose-700">PDF</a>
+    </div>
+  </section>
+
+  {% if scheme_rows %}
       <tfoot class="bg-gray-100 font-semibold text-gray-900">
         <tr>
           <td class="px-3 py-3">TOTAL</td>
@@ -170,15 +188,6 @@
       {% endif %}
     </table>
   </div>
-
-  <section class="rounded-lg border border-emerald-200 overflow-hidden bg-white shadow-sm">
-    <div class="bg-emerald-500 px-4 py-3 text-sm font-semibold text-white">Export Profit &amp; Reconciliation Summary</div>
-    <div class="p-5 flex flex-wrap gap-2">
-      <a href="?branch={{ filter_branch|urlencode }}&scheme={{ filter_scheme|urlencode }}&underwriter={{ filter_underwriter|urlencode }}&cover_month={{ cover_month|date:'Y-m' }}&export=excel" class="inline-flex items-center rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700">Excel</a>
-      <a href="?branch={{ filter_branch|urlencode }}&scheme={{ filter_scheme|urlencode }}&underwriter={{ filter_underwriter|urlencode }}&cover_month={{ cover_month|date:'Y-m' }}&export=csv" class="inline-flex items-center rounded-md bg-slate-600 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700">CSV</a>
-      <a href="?branch={{ filter_branch|urlencode }}&scheme={{ filter_scheme|urlencode }}&underwriter={{ filter_underwriter|urlencode }}&cover_month={{ cover_month|date:'Y-m' }}&export=pdf" class="inline-flex items-center rounded-md bg-rose-600 px-4 py-2 text-sm font-medium text-white hover:bg-rose-700">PDF</a>
-    </div>
-  </section>
 </div>
 
 {% if scheme_rows %}

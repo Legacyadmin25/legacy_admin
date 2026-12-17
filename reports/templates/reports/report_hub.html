@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 
 {% block content %}
-<div class="space-y-6" x-data="{ selectedReport: '{{ selected_report }}' }">
+<div class="space-y-6" x-data="{ selectedReport: '{{ selected_report }}', exportType: '{{ selected_export|default:"excel" }}' }" x-effect="if (selectedReport !== 'all_members' && exportType === 'lggs_excel') exportType = 'excel'">
   <div>
     <h1 class="text-2xl font-semibold text-gray-900">Reports</h1>
     <p class="mt-1 text-sm text-gray-600">Choose one operational report and apply filters from this page.</p>
@@ -112,9 +112,13 @@
     <section class="rounded-lg border border-emerald-200 overflow-hidden bg-white shadow-sm">
       <div class="grid grid-cols-1 gap-4 p-6 md:grid-cols-2">
         <div>
-          <label class="block text-sm font-medium text-gray-700 mb-1">Report Export Type</label>
-          <select class="w-full border rounded-md px-3 py-2" disabled>
-            <option selected>Available on result screen</option>
+          <label for="export" class="block text-sm font-medium text-gray-700 mb-1">Report Export Type</label>
+          <select name="export" id="export" x-model="exportType" class="w-full border rounded-md px-3 py-2">
+            <option value="excel">Excel (.xlsx) — Direct Download</option>
+            <option value="lggs_excel" x-show="selectedReport === 'all_members'">Excel (25-Col LGGS Schedule)</option>
+            <option value="csv">CSV (.csv) — Direct Download</option>
+            <option value="pdf">PDF (.pdf) — Direct Download</option>
+            <option value="">View Summary on Screen</option>
           </select>
         </div>
         <div>

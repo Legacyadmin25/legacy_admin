@@ -22,51 +22,6 @@
     </div>
   </section>
 
-  <div class="bg-white rounded-lg shadow-sm overflow-x-auto">
-    <table class="min-w-full text-sm">
-      <thead class="bg-gray-50 text-gray-700">
-        <tr>
-          <th class="px-3 py-3 text-left">Date</th>
-          <th class="px-3 py-3 text-left">Source</th>
-          <th class="px-3 py-3 text-left">Scheme</th>
-          <th class="px-3 py-3 text-left">Sub-Branch</th>
-          <th class="px-3 py-3 text-left">Policy No.</th>
-          <th class="px-3 py-3 text-left">UW Policy No.</th>
-          <th class="px-3 py-3 text-left">Client</th>
-          <th class="px-3 py-3 text-left">Amendment</th>
-          <th class="px-3 py-3 text-left">Old Value</th>
-          <th class="px-3 py-3 text-left">New Value</th>
-          <th class="px-3 py-3 text-left">Reason / Notes</th>
-          <th class="px-3 py-3 text-left">Changed By</th>
-          <th class="px-3 py-3 text-left">Reference</th>
-        </tr>
-      </thead>
-      <tbody class="divide-y divide-gray-100">
-        {% for entry in entries %}
-          <tr class="hover:bg-gray-50">
-            <td class="px-3 py-3">{{ entry.date }}</td>
-            <td class="px-3 py-3">{{ entry.source }}</td>
-            <td class="px-3 py-3">{{ entry.scheme }}</td>
-            <td class="px-3 py-3">{{ entry.sub_branch|default:'—' }}</td>
-            <td class="px-3 py-3 font-mono text-xs">{{ entry.membership_number|default:entry.policy_number }}</td>
-            <td class="px-3 py-3 font-mono text-xs text-indigo-700">{{ entry.uw_policy_number|default:"—" }}</td>
-            <td class="px-3 py-3">{{ entry.client }}</td>
-            <td class="px-3 py-3 font-semibold">{{ entry.field }}</td>
-            <td class="px-3 py-3">{{ entry.old_value }}</td>
-            <td class="px-3 py-3">{{ entry.new_value }}</td>
-            <td class="px-3 py-3 text-xs text-gray-600">{{ entry.notes|default:"—" }}</td>
-            <td class="px-3 py-3">{{ entry.changed_by }}</td>
-            <td class="px-3 py-3">{{ entry.reference }}</td>
-          </tr>
-        {% empty %}
-        <tr>
-          <td colspan="13" class="px-3 py-6 text-center text-gray-500">No amendment activity found for the selected filters.</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-
   <section class="rounded-lg border border-emerald-200 overflow-hidden bg-white shadow-sm">
     <div class="bg-emerald-500 px-4 py-3 text-sm font-semibold text-white">Export Report</div>
     <div class="grid grid-cols-1 gap-4 p-6 md:grid-cols-2">
@@ -84,5 +39,56 @@
       </div>
     </div>
   </section>
+
+  <details class="rounded-lg border border-gray-200 bg-white shadow-sm overflow-hidden">
+    <summary class="cursor-pointer select-none bg-gray-50 px-4 py-3 text-sm font-medium text-gray-700 hover:bg-gray-100 flex items-center justify-between">
+      <span>View Individual Amendment Rows (Optional — {{ entries|length }} record{{ entries|length|pluralize }})</span>
+      <span class="text-xs text-gray-500">Click to expand</span>
+    </summary>
+    <div class="bg-white overflow-x-auto border-t border-gray-200">
+      <table class="min-w-full text-sm">
+        <thead class="bg-gray-50 text-gray-700">
+          <tr>
+            <th class="px-3 py-3 text-left">Date</th>
+            <th class="px-3 py-3 text-left">Source</th>
+            <th class="px-3 py-3 text-left">Scheme</th>
+            <th class="px-3 py-3 text-left">Sub-Branch</th>
+            <th class="px-3 py-3 text-left">Policy No.</th>
+            <th class="px-3 py-3 text-left">UW Policy No.</th>
+            <th class="px-3 py-3 text-left">Client</th>
+            <th class="px-3 py-3 text-left">Amendment</th>
+            <th class="px-3 py-3 text-left">Old Value</th>
+            <th class="px-3 py-3 text-left">New Value</th>
+            <th class="px-3 py-3 text-left">Reason / Notes</th>
+            <th class="px-3 py-3 text-left">Changed By</th>
+            <th class="px-3 py-3 text-left">Reference</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-gray-100">
+          {% for entry in entries %}
+            <tr class="hover:bg-gray-50">
+              <td class="px-3 py-3">{{ entry.date }}</td>
+              <td class="px-3 py-3">{{ entry.source }}</td>
+              <td class="px-3 py-3">{{ entry.scheme }}</td>
+              <td class="px-3 py-3">{{ entry.sub_branch|default:'—' }}</td>
+              <td class="px-3 py-3 font-mono text-xs">{{ entry.membership_number|default:entry.policy_number }}</td>
+              <td class="px-3 py-3 font-mono text-xs text-indigo-700">{{ entry.uw_policy_number|default:"—" }}</td>
+              <td class="px-3 py-3">{{ entry.client }}</td>
+              <td class="px-3 py-3 font-semibold">{{ entry.field }}</td>
+              <td class="px-3 py-3">{{ entry.old_value }}</td>
+              <td class="px-3 py-3">{{ entry.new_value }}</td>
+              <td class="px-3 py-3 text-xs text-gray-600">{{ entry.notes|default:"—" }}</td>
+              <td class="px-3 py-3">{{ entry.changed_by }}</td>
+              <td class="px-3 py-3">{{ entry.reference }}</td>
+            </tr>
+          {% empty %}
+          <tr>
+            <td colspan="13" class="px-3 py-6 text-center text-gray-500">No amendment activity found for the selected filters.</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </details>
 </div>
 {% endblock %}
