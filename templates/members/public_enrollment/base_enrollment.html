@@ -3,7 +3,22 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{% block title %}Policy Enrollment{% endblock %}</title>
+    <title>{% if scheme %}{{ scheme.name }} — {% endif %}{% block title %}Policy Enrollment{% endblock %}</title>
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="{{ scheme.name|default:'Funeral Cover Application' }}">
+    <meta property="og:title" content="{{ scheme.name|default:'Online Funeral Cover' }} — Online Policy Application">
+    <meta property="og:description" content="Apply online for funeral cover{% if scheme %} with {{ scheme.name }}{% endif %}{% if agent %} (Referred by {{ agent.full_name }} {{ agent.surname }}){% endif %}.">
+    {% if canonical_url %}<meta property="og:url" content="{{ canonical_url }}">{% endif %}
+    {% if scheme and scheme.logo %}
+    <meta property="og:image" content="{{ request.scheme }}://{{ request.get_host }}{{ scheme.logo.url }}">
+    <meta property="og:image:alt" content="{{ scheme.name }} logo">
+    <meta name="twitter:image" content="{{ request.scheme }}://{{ request.get_host }}{{ scheme.logo.url }}">
+    {% elif og_image_url %}
+    <meta property="og:image" content="{{ og_image_url }}">
+    <meta property="og:image:alt" content="{{ scheme.name|default:'Scheme' }} logo">
+    <meta name="twitter:image" content="{{ og_image_url }}">
+    {% endif %}
+    <meta name="twitter:card" content="summary_large_image">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap">
@@ -54,14 +69,26 @@
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            width: 48px;
-            height: 48px;
+            width: 56px;
+            height: 56px;
             border-radius: 16px;
             background: linear-gradient(135deg, rgba(59, 130, 246, 0.22), rgba(255, 255, 255, 0.08));
-            border: 1px solid rgba(255, 255, 255, 0.12);
+            border: 1px solid rgba(255, 255, 255, 0.14);
             color: #BFDBFE;
             font-weight: 800;
             letter-spacing: 0.08em;
+            overflow: hidden;
+            flex-shrink: 0;
+        }
+        .brand-badge.has-logo {
+            background: rgba(255, 255, 255, 0.96);
+            padding: 6px;
+        }
+        .brand-badge img {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+            display: block;
         }
 
         .brand-copy small {
@@ -395,17 +422,23 @@
     <div class="page-shell">
         <div class="brand-strip">
             <div class="brand-mark">
-                <div class="brand-badge">LC</div>
+                {% if scheme and scheme.logo %}
+                    <div class="brand-badge has-logo">
+                        <img src="{{ scheme.logo.url }}" alt="{{ scheme.name }} logo">
+                    </div>
+                {% else %}
+                    <div class="brand-badge">{% if scheme %}{{ scheme.name|slice:":2"|upper }}{% else %}LC{% endif %}</div>
+                {% endif %}
                 <div class="brand-copy">
-                    <small>Legacy Core</small>
-                    <strong>Public Policy Application</strong>
-                    <span>Same application journey, without requiring account login.</span>
+                    <small>{% if scheme and scheme.fsp_number %}FSP {{ scheme.fsp_number }}{% else %}Authorized Funeral Scheme{% endif %}</small>
+                    <strong>{% if scheme %}{{ scheme.name }}{% else %}Online Policy Application{% endif %}</strong>
+                    <span>Online Funeral Cover Application{% if agent %} &middot; Advisor: {{ agent.full_name }} {{ agent.surname }}{% endif %}</span>
                 </div>
             </div>
             <div class="brand-meta">
-                Secure enrollment<br>
-                {% if scheme %}{{ scheme.name }}{% else %}Scheme-linked application{% endif %}<br>
-                Agent-linked onboarding
+                Secure online enrollment<br>
+                {% if scheme and scheme.phone %}Tel: {{ scheme.phone }}<br>{% endif %}
+                {% if scheme and scheme.city %}{{ scheme.city }}{% elif scheme %}{{ scheme.name }}{% endif %}
             </div>
         </div>
 

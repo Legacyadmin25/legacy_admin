@@ -1201,4 +1201,76 @@ class PdfFontAndOtpSmsTests(TestCase):
             else:
                 os.environ['OTP_TEST_MODE'] = old_val
 
+    def test_scheme_enrollment_link_whatsapp_preview_and_landing_branding(self):
+        import io
+        import shutil
+        import tempfile
+        from PIL import Image
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from django.test import override_settings
+        from members.models_public_enrollment import EnrollmentLink
+
+        tmp_media = tempfile.mkdtemp(prefix='test_diy_scheme_logo_')
+        try:
+            with override_settings(MEDIA_ROOT=tmp_media):
+                buf = io.BytesIO()
+                Image.new('RGB', (40, 40), (15, 70, 140)).save(buf, format='PNG')
+                buf.seek(0)
+                self.scheme.logo = SimpleUploadedFile('scheme_diy_logo.png', buf.read(), content_type='image/png')
+                self.scheme.fsp_number = 'FSP-7788'
+                self.scheme.phone = '0112223333'
+                self.scheme.save()
+
+                link = EnrollmentLink.objects.create(
+                    scheme=self.scheme,
+                    branch=self.branch,
+                    agent=None,
+                    created_by=self.superuser,
+                )
+                short_url = reverse('public_enrollment:short_link', args=[link.pk])
+                start_url = reverse('public_enrollment:start', args=[link.token])
+
+                # 1. Short link serves scheme OG preview card to WhatsApp crawler without agent blurb
+                bot_short = self.client.get(
+                    short_url,
+                    HTTP_USER_AGENT='WhatsApp/2.24.1 A',
+                    HTTP_HOST='legacyadmin.co.za',
+                    **{'wsgi.url_scheme': 'https'},
+                )
+                self.assertEqual(bot_short.status_code, 200)
+                self.assertTemplateUsed(bot_short, 'members/diy_og_preview.html')
+                self.assertContains(bot_short, f'property="og:title" content="{self.scheme.name} — Online Funeral Cover Application"')
+                self.assertContains(bot_short, self.scheme.logo.url)
+                self.assertNotContains(bot_short, 'Referred by')
+
+                # 2. Direct token URL also serves OG card to WhatsApp crawler without consuming visit count
+                bot_start = self.client.get(
+                    start_url,
+                    HTTP_USER_AGENT='WhatsApp/2.24.1 A',
+                    HTTP_HOST='legacyadmin.co.za',
+                    **{'wsgi.url_scheme': 'https'},
+                )
+                self.assertEqual(bot_start.status_code, 200)
+                self.assertTemplateUsed(bot_start, 'members/diy_og_preview.html')
+                link.refresh_from_db()
+                self.assertEqual(link.times_used, 0)
+
+                # 3. Normal human browser gets scheme-branded landing page with logo + OG tags & increments count
+                human_start = self.client.get(start_url)
+                self.assertEqual(human_start.status_code, 200)
+                self.assertContains(human_start, self.scheme.name)
+                self.assertContains(human_start, self.scheme.logo.url)
+                self.assertContains(human_start, 'property="og:title"')
+                self.assertContains(human_start, 'property="og:image"')
+                link.refresh_from_db()
+                self.assertEqual(link.times_used, 1)
+
+                # 4. Normal browser on short link redirects cleanly to /apply/<token>/
+                human_short = self.client.get(short_url)
+                self.assertEqual(human_short.status_code, 302)
+                self.assertTrue(human_short['Location'].endswith(start_url))
+        finally:
+            shutil.rmtree(tmp_media, ignore_errors=True)
+
+
 

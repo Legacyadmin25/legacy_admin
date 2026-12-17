@@ -31,6 +31,16 @@ def diy_signup_start(request, token=None):
             status=404,
         )
 
+    from members.views_short_links import _is_link_preview_bot, _render_scheme_og_preview
+    if _is_link_preview_bot(request):
+        return _render_scheme_og_preview(
+            request,
+            agent.scheme,
+            target_url=request.build_absolute_uri(),
+            canonical_url=request.build_absolute_uri(),
+            agent=agent,
+        )
+
     request.session['enrollment_token'] = f'agent-diy-{agent.pk}'
     request.session['enrollment_scheme_id'] = agent.scheme_id
     request.session['enrollment_branch_id'] = agent.scheme.branch_id if agent.scheme_id else None

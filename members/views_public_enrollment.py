@@ -79,8 +79,16 @@ class PublicEnrollmentStartView(View):
     
     def get(self, request, token):
         """Access enrollment link and validate"""
+        from members.views_short_links import (
+            _build_og_image_url,
+            _is_link_preview_bot,
+            _render_scheme_og_preview,
+        )
+
         try:
-            link = EnrollmentLink.objects.get(token=token)
+            link = EnrollmentLink.objects.select_related(
+                'scheme', 'scheme__branch', 'branch', 'agent'
+            ).get(token=token)
         except EnrollmentLink.DoesNotExist:
             return render(request, 'members/public_enrollment/link_invalid.html', {
                 'error': 'Invalid or expired enrollment link'
@@ -91,6 +99,16 @@ class PublicEnrollmentStartView(View):
             return render(request, 'members/public_enrollment/link_invalid.html', {
                 'error': 'This enrollment link has expired or is inactive'
             }, status=403)
+
+        # Serve rich Open Graph scheme card to link preview crawlers without incrementing visit count
+        if _is_link_preview_bot(request):
+            return _render_scheme_og_preview(
+                request,
+                link.scheme,
+                target_url=request.build_absolute_uri(),
+                canonical_url=request.build_absolute_uri(),
+                agent=link.agent,
+            )
         
         # Mark as used
         link.mark_used()
@@ -106,6 +124,8 @@ class PublicEnrollmentStartView(View):
             'branch': link.branch,
             'agent': link.agent,
             'plans': link.scheme.plans.filter(is_active=True, is_diy_visible=True, is_master_template=False),
+            'og_image_url': _build_og_image_url(request, link.scheme),
+            'canonical_url': request.build_absolute_uri(),
         }
         
         return render(request, self.template_name, context)

@@ -43,9 +43,29 @@ def _build_og_image_url(request, scheme) -> str:
             except Exception:
                 pass
     try:
-        return request.build_absolute_uri(static('images/legacy-core-logo.svg'))
+        return request.build_absolute_uri(static('images/company-logo.png'))
     except Exception:
         return ''
+
+
+def _render_scheme_og_preview(request, scheme, target_url, canonical_url=None, agent=None):
+    agent_name = ''
+    if agent:
+        agent_name = f"{getattr(agent, 'full_name', '')} {getattr(agent, 'surname', '')}".strip() or getattr(agent, 'code', '') or ''
+    join_url = canonical_url or request.build_absolute_uri()
+    return render(
+        request,
+        'members/diy_og_preview.html',
+        {
+            'scheme': scheme,
+            'agent': agent,
+            'agent_name': agent_name,
+            'og_image_url': _build_og_image_url(request, scheme),
+            'join_url': join_url,
+            'target_url': target_url,
+            'preview_only': request.GET.get('preview') == '1',
+        },
+    )
 
 
 def _resolve_agent_for_join(agent_ref: str):
@@ -103,28 +123,33 @@ def _handle_agent_diy_entry(request, agent, canonical_url=None):
 
     if _is_link_preview_bot(request):
         scheme = agent.scheme
-        agent_name = f"{agent.full_name} {agent.surname}".strip() or agent.code or 'Advisor'
         join_url = canonical_url or request.build_absolute_uri(reverse('diy_join', args=[agent.get_join_slug()]))
-        return render(
+        return _render_scheme_og_preview(
             request,
-            'members/diy_og_preview.html',
-            {
-                'scheme': scheme,
-                'agent': agent,
-                'agent_name': agent_name,
-                'og_image_url': _build_og_image_url(request, scheme),
-                'join_url': join_url,
-                'target_url': request.build_absolute_uri(target_url),
-                'preview_only': request.GET.get('preview') == '1',
-            },
+            scheme,
+            target_url=request.build_absolute_uri(target_url),
+            canonical_url=join_url,
+            agent=agent,
         )
 
     return redirect('members:diy_signup_start', token=agent.diy_token)
 
 
 def enrollment_short_redirect(request, link_id):
-    link = get_object_or_404(EnrollmentLink, pk=link_id)
-    return redirect(link.get_apply_url(request))
+    link = get_object_or_404(
+        EnrollmentLink.objects.select_related('scheme', 'scheme__branch', 'agent'),
+        pk=link_id,
+    )
+    apply_url = link.get_apply_url(request)
+    if _is_link_preview_bot(request):
+        return _render_scheme_og_preview(
+            request,
+            link.scheme,
+            target_url=apply_url,
+            canonical_url=request.build_absolute_uri(),
+            agent=link.agent,
+        )
+    return redirect(apply_url)
 
 
 def diy_short_redirect(request, agent_id):
