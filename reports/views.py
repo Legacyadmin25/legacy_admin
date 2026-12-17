@@ -248,6 +248,19 @@ def build_all_members_dataset(policies, title='All Members Report'):
     return title, headers, rows
 
 
+def _has_member_spouse(member, dependents):
+    """Return True when a Member carries spouse_* details not already present in policy.dependents."""
+    if not member:
+        return False
+    has_name = bool((getattr(member, 'spouse_first_name', '') or '').strip() or (getattr(member, 'spouse_last_name', '') or '').strip())
+    if not has_name:
+        return False
+    for dep in dependents or ():
+        if (getattr(dep, 'relationship', '') or '').strip().lower().startswith('spouse'):
+            return False
+    return True
+
+
 def build_all_members_workbook(policies, selected_scheme=None, selected_branch=None, selected_sub_branch=None, date_from=None, date_to=None):
     def _excel_safe(value):
         if value is None:
@@ -480,7 +493,52 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
             worksheet.cell(row=row_idx, column=col_idx, value=_excel_safe(val))
         row_idx += 1
 
-        for dep in policy.dependents.all():
+        deps = list(policy.dependents.all())
+        if _has_member_spouse(member, deps):
+            sp_age = calculate_age(member.spouse_date_of_birth)
+            sp_tier = resolve_dependent_tier(plan, 'Spouse', sp_age)
+            sp_retail = float(sp_tier['retail_premium']) if sp_tier else retail_rate
+            sp_cover = float(sp_tier['cover_amount']) if sp_tier else cover_amount
+            sp_uw_prem = float(sp_tier['uw_premium']) if sp_tier else gross_uw_premium
+            sp_uw_cov = float(sp_tier['uw_cover']) if sp_tier else uw_cover
+            spouse_row = [
+                scheme_label,
+                branch_label,
+                start_or_inception,
+                cover_date,
+                policy_num,
+                uw_membership_num,
+                'Spouse',
+                member.spouse_first_name or '',
+                member.spouse_last_name or '',
+                member.spouse_id_number or '',
+                member.spouse_date_of_birth,
+                member.spouse_passport_number or '',
+                member.spouse_gender or '',
+                member.spouse_phone_number or '',
+                member.spouse_email or '',
+                '',
+                '',
+                province_value,
+                '',
+                plan_name,
+                plan_code,
+                product_type,
+                sp_retail,
+                sp_cover,
+                sp_uw_prem,
+                sp_uw_cov,
+                payment_method,
+                beneficiary_names,
+                beneficiary_surnames,
+                agent_name,
+                agent_code,
+            ]
+            for col_idx, val in enumerate(spouse_row, start=1):
+                worksheet.cell(row=row_idx, column=col_idx, value=_excel_safe(val))
+            row_idx += 1
+
+        for dep in deps:
             dep_age = calculate_age(dep.date_of_birth)
             dep_tier = resolve_dependent_tier(plan, dep.relationship, dep_age)
             dep_retail = float(dep_tier['retail_premium']) if dep_tier else retail_rate
@@ -594,7 +652,46 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
             ws_dq.cell(row=dq_row_idx, column=col_idx, value=_excel_safe(val))
         dq_row_idx += 1
 
-        for dep in policy.dependents.all():
+        deps = list(policy.dependents.all())
+        if _has_member_spouse(member, deps):
+            sp_age = calculate_age(member.spouse_date_of_birth)
+            sp_tier = resolve_dependent_tier(plan, 'Spouse', sp_age)
+            sp_dq_status, sp_dq_notes = validate_insured_life(
+                relationship='Spouse',
+                first_name=member.spouse_first_name or '',
+                last_name=member.spouse_last_name or '',
+                id_number=member.spouse_id_number or '',
+                passport_number=member.spouse_passport_number or '',
+                dob=member.spouse_date_of_birth,
+                plan_name=plan.name if plan else '',
+            )
+            sp_dq = [
+                policy.scheme.name if policy.scheme else '',
+                policy.effective_policy_number,
+                policy.base_policy_number or policy.effective_policy_number,
+                policy.get_status_display(),
+                'Spouse',
+                member.spouse_first_name or '',
+                member.spouse_last_name or '',
+                sp_age if sp_age is not None else '',
+                rates['underwriter'],
+                plan.name if plan else '',
+                rates['waiting_period'],
+                rates['lapse_period'],
+                float(sp_tier['retail_premium']) if sp_tier else 0.0,
+                0.0,
+                float(sp_tier['uw_premium']) if sp_tier else 0.0,
+                0.0,
+                0.0,
+                0.0, 0.0, 0.0, 0.0, 0.0,
+                sp_dq_status,
+                sp_dq_notes,
+            ]
+            for col_idx, val in enumerate(sp_dq, start=1):
+                ws_dq.cell(row=dq_row_idx, column=col_idx, value=_excel_safe(val))
+            dq_row_idx += 1
+
+        for dep in deps:
             dep_age = calculate_age(dep.date_of_birth)
             dep_tier = resolve_dependent_tier(plan, dep.relationship, dep_age)
             dep_dq_status, dep_dq_notes = validate_insured_life(
@@ -697,7 +794,44 @@ def build_lggs_schedule_workbook(policies):
             dq_notes,
         ])
 
-        for dep in policy.dependents.all():
+        deps = list(policy.dependents.all())
+        if _has_member_spouse(member, deps):
+            sp_age = calculate_age(member.spouse_date_of_birth)
+            sp_tier = resolve_dependent_tier(plan, 'Spouse', sp_age)
+            _, sp_notes = validate_insured_life(
+                relationship='Spouse',
+                first_name=member.spouse_first_name or '',
+                last_name=member.spouse_last_name or '',
+                id_number=member.spouse_id_number or '',
+                passport_number=member.spouse_passport_number or '',
+                dob=member.spouse_date_of_birth,
+                plan_name=plan.name if plan else '',
+            )
+            rows.append([
+                scheme.name if scheme else '',
+                policy.member_branch or (scheme.branch.name if scheme and scheme.branch_id else ''),
+                policy.effective_policy_number,
+                policy.inception_date.isoformat() if policy.inception_date else '',
+                policy.start_date.isoformat() if policy.start_date else '',
+                policy.cover_date.isoformat() if policy.cover_date else '',
+                'Spouse',
+                member.spouse_last_name or '',
+                member.spouse_first_name or '',
+                member.spouse_date_of_birth.isoformat() if member.spouse_date_of_birth else '',
+                member.spouse_id_number or '',
+                member.spouse_passport_number or '',
+                sp_age if sp_age is not None else '',
+                member.spouse_gender or '',
+                '', '', '', '', '',
+                policy.get_status_display(),
+                member.spouse_phone_number or '',
+                plan.name if plan else '',
+                float(sp_tier['uw_cover']) if sp_tier else float(rates['underwriter_cover']),
+                float(sp_tier['uw_premium']) if sp_tier else 0.0,
+                sp_notes,
+            ])
+
+        for dep in deps:
             dep_age = calculate_age(dep.date_of_birth)
             dep_tier = resolve_dependent_tier(plan, dep.relationship, dep_age)
             _, dep_notes = validate_insured_life(
@@ -1348,7 +1482,11 @@ def all_members_report(request):
 
         filtered_policies.append(p)
         book_summary['total_policies'] += 1
-        book_summary['total_lives'] += 1 + int(getattr(p, 'dependents_count', 0) or 0)
+        book_summary['total_lives'] += (
+            1
+            + int(getattr(p, 'dependents_count', 0) or 0)
+            + (1 if _has_member_spouse(p.member, list(p.dependents.all())) else 0)
+        )
         book_summary['potential_retail'] += p.rate_info['retail_premium']
         book_summary['potential_wholesale'] += p.rate_info['wholesale_amount']
         book_summary['potential_uw'] += p.rate_info['underwriter_premium']

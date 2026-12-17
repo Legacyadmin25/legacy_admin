@@ -1416,6 +1416,86 @@ class AIBranchImportTests(TestCase):
         self.assertEqual(calls[1]['model'], 'gemini-3.5-flash-lite')
         self.assertEqual(calls[1]['generation_config'], {'thinking_level': 'minimal'})
 
+    def test_gemini_structured_call_fails_over_from_free_tier_429_to_free_tier_flash(self):
+        from types import SimpleNamespace
+        from settings_app.models import AISettings
+        from settings_app.utils.ai_providers import BranchColumnMapping, _call_gemini_structured, ai_map_branch_columns
+
+        # 1. With primary=gemini-4-hydrogen, gemini-4-neon is skipped and 429s fail over to gemini-3.8-flash
+        calls_a = []
+
+        class FakeInteractionsA:
+            def create(self, **kwargs):
+                calls_a.append(kwargs)
+                if kwargs['model'] in ('gemini-3.5-flash-lite', 'gemini-4-hydrogen'):
+                    raise RuntimeError("Error code: 429 - {'error': {'message': 'Rate limit exceeded', 'code': 'too_many_requests'}}")
+                return SimpleNamespace(
+                    output_text='{"column_map": {"policy_number": "Policy No"}, "detected_scheme_name": "Test", "notes": "ok"}'
+                )
+
+        class FakeClientA:
+            def __init__(self, **kwargs):
+                self.interactions = FakeInteractionsA()
+
+        cfg_a = {'gemini_api_key': 'fake-key', 'gemini_model': 'gemini-4-hydrogen'}
+        with patch.dict('sys.modules', {'google': SimpleNamespace(genai=SimpleNamespace(Client=FakeClientA)), 'google.genai': SimpleNamespace(Client=FakeClientA)}):
+            res_a = _call_gemini_structured('prompt', BranchColumnMapping, cfg_a, 'sys', fast_mode=True)
+
+        attempted_a = [c['model'] for c in calls_a]
+        self.assertNotIn('gemini-4-neon', attempted_a)
+        self.assertEqual(attempted_a, ['gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-3.8-flash'])
+        self.assertEqual(cfg_a['_resolved_gemini_model'], 'gemini-3.8-flash')
+        self.assertEqual(calls_a[2]['generation_config'], {'thinking_level': 'low'})
+        self.assertEqual(res_a.column_map, {'policy_number': 'Policy No'})
+
+        # 2. If primary=gemini-4-neon hits Free Tier limit 0, fail over to gemini-3.5-flash-lite
+        calls_b = []
+
+        class FakeInteractionsB:
+            def create(self, **kwargs):
+                calls_b.append(kwargs)
+                if kwargs['model'] == 'gemini-4-neon':
+                    raise RuntimeError(
+                        "Error code: 429 - {'error': {'message': 'Rate limit exceeded for model gemini-4-neon (limit: 0 input tokens per minute on Free Tier).', 'code': 'too_many_requests'}}"
+                    )
+                return SimpleNamespace(
+                    output_text='{"column_map": {"policy_number": "Policy No"}, "detected_scheme_name": "Test", "notes": "ok"}'
+                )
+
+        class FakeClientB:
+            def __init__(self, **kwargs):
+                self.interactions = FakeInteractionsB()
+
+        cfg_b = {'gemini_api_key': 'fake-key', 'gemini_model': 'gemini-4-neon'}
+        with patch.dict('sys.modules', {'google': SimpleNamespace(genai=SimpleNamespace(Client=FakeClientB)), 'google.genai': SimpleNamespace(Client=FakeClientB)}):
+            res_b = _call_gemini_structured('prompt', BranchColumnMapping, cfg_b, 'sys', fast_mode=False)
+
+        self.assertEqual([c['model'] for c in calls_b], ['gemini-4-neon', 'gemini-3.5-flash-lite'])
+        self.assertEqual(cfg_b['_resolved_gemini_model'], 'gemini-3.5-flash-lite')
+        self.assertEqual(res_b.column_map, {'policy_number': 'Policy No'})
+
+        # 3. If all models return 429, ai_map_branch_columns returns heuristic mapping with clean rate-limit note
+        class FakeInteractionsAll429:
+            def create(self, **kwargs):
+                raise RuntimeError("Error code: 429 - {'error': {'message': 'Rate limit exceeded', 'code': 'too_many_requests'}}")
+
+        class FakeClientAll429:
+            def __init__(self, **kwargs):
+                self.interactions = FakeInteractionsAll429()
+
+        ai_cfg = AISettings.get_settings()
+        ai_cfg.provider = 'gemini'
+        ai_cfg.gemini_model = 'gemini-4-hydrogen'
+        ai_cfg.save()
+        with patch.dict('os.environ', {'GEMINI_API_KEY': 'fake-key'}), \
+             patch.dict('sys.modules', {'google': SimpleNamespace(genai=SimpleNamespace(Client=FakeClientAll429)), 'google.genai': SimpleNamespace(Client=FakeClientAll429)}):
+            mapping, prov, model_used = ai_map_branch_columns(['Policy Number', 'Surname'], [], [], sheet_name='Test')
+
+        self.assertEqual(prov, 'heuristic')
+        self.assertEqual(model_used, 'rule-based-fallback')
+        self.assertIn('rate limit reached on your API key', mapping.notes)
+        self.assertNotIn('too_many_requests', mapping.notes)
+
     def test_ai_branch_import_bypass_id_errors_button_and_unchecked_skip_errors(self):
         self.client.force_login(self.user)
 

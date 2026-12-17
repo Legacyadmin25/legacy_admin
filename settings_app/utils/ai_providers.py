@@ -260,14 +260,18 @@ def _call_gemini_structured(
             'gemini-3.5-flash-lite',
             primary_model,
             'gemini-4-hydrogen',
-            'gemini-4-neon',
+            'gemini-3.8-flash',
+            'gemini-3.6-flash',
+            'gemini-2.5-flash',
         ]
     else:
         fallback_order = [
             primary_model,
             'gemini-3.5-flash-lite',
-            'gemini-4-neon',
             'gemini-4-hydrogen',
+            'gemini-3.8-flash',
+            'gemini-3.6-flash',
+            'gemini-2.5-flash',
         ]
     models_to_try = list(dict.fromkeys(fallback_order))
 
@@ -304,6 +308,7 @@ def _call_gemini_structured(
             transient_tokens = (
                 '503', 'service_unavailable', 'high demand',
                 '429', 'overloaded', 'resource_exhausted',
+                'too_many_requests', 'rate limit',
                 'timeout', 'timed out', 'deadline', 'readtimeout', 'connecttimeout',
             )
             if any(tok in err_str for tok in transient_tokens):
@@ -476,6 +481,10 @@ def ai_map_branch_columns(
         if 'timed out' in err_low or 'timeout' in err_low:
             baseline.notes = (
                 f'{provider.title()} took too long to respond — applied built-in LGGS header mapping automatically.'
+            )
+        elif any(tok in err_low for tok in ('429', 'rate limit', 'too_many_requests', 'resource_exhausted')):
+            baseline.notes = (
+                f"{provider.title()} rate limit reached on your API key's current tier — applied built-in LGGS header mapping automatically."
             )
         else:
             baseline.notes = f'AI provider ({provider}) unavailable ({exc}); applied deterministic LGGS header mapping.'

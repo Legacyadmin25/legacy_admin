@@ -244,6 +244,78 @@ class PaymentAllocationReportTests(TestCase):
         self.assertEqual(worksheet['H7'].value, 'Jimmy')
         self.assertEqual(worksheet['I7'].value, 'Doe')
 
+    def test_all_members_and_lggs_exports_include_member_spouse_without_duplicates(self):
+        from members.models import Dependent
+
+        self.member.spouse_first_name = 'John'
+        self.member.spouse_last_name = 'Doe'
+        self.member.spouse_id_number = '8501015009087'
+        self.member.spouse_date_of_birth = date(1985, 1, 1)
+        self.member.spouse_gender = 'Male'
+        self.member.save()
+
+        # 1. Standard Excel export includes Spouse on Sheet 1 & Sheet 2
+        resp_excel = self.client.get(reverse('reports:all_members_report'), {
+            'scheme': self.scheme.id,
+            'export': 'excel',
+        })
+        self.assertEqual(resp_excel.status_code, 200)
+        wb = load_workbook(io.BytesIO(resp_excel.content))
+        ws1 = wb['All Members Report']
+        s1_rels = [ws1.cell(r, 7).value for r in range(6, ws1.max_row + 1)]
+        self.assertEqual(s1_rels.count('Spouse'), 1)
+        spouse_row_idx = 6 + s1_rels.index('Spouse')
+        self.assertEqual(ws1.cell(spouse_row_idx, 8).value, 'John')
+        self.assertEqual(ws1.cell(spouse_row_idx, 9).value, 'Doe')
+        self.assertEqual(ws1.cell(spouse_row_idx, 10).value, '8501015009087')
+
+        ws2 = wb['Plan Rates & Data Quality']
+        s2_rels = [ws2.cell(r, 5).value for r in range(2, ws2.max_row + 1)]
+        self.assertEqual(s2_rels.count('Spouse'), 1)
+        s2_spouse_idx = 2 + s2_rels.index('Spouse')
+        self.assertEqual(ws2.cell(s2_spouse_idx, 6).value, 'John')
+        self.assertEqual(ws2.cell(s2_spouse_idx, 7).value, 'Doe')
+
+        # 2. LGGS Master Policy Schedule export includes Spouse
+        resp_lggs = self.client.get(reverse('reports:all_members_report'), {
+            'scheme': self.scheme.id,
+            'export': 'lggs_excel',
+        })
+        self.assertEqual(resp_lggs.status_code, 200)
+        wb_lggs = load_workbook(io.BytesIO(resp_lggs.content))
+        ws_lggs = wb_lggs.active
+        lggs_spouse_rows = [
+            row for row in ws_lggs.iter_rows(min_row=4, values_only=True)
+            if row and len(row) >= 9 and row[6] == 'Spouse'
+        ]
+        self.assertEqual(len(lggs_spouse_rows), 1)
+        self.assertEqual(lggs_spouse_rows[0][7], 'Doe')
+        self.assertEqual(lggs_spouse_rows[0][8], 'John')
+
+        # 3. HTML summary total_lives counts Member.spouse_*
+        resp_html = self.client.get(reverse('reports:all_members_report'), {'scheme': self.scheme.id})
+        self.assertEqual(resp_html.status_code, 200)
+        self.assertGreaterEqual(resp_html.context['book_summary']['total_lives'], 2)
+
+        # 4. If a Dependent(relationship='Spouse') also exists, do not duplicate Spouse rows
+        Dependent.objects.create(
+            policy=self.policy,
+            relationship='Spouse',
+            first_name='John',
+            last_name='Doe',
+            id_number='8501015009087',
+            gender='Male',
+            date_of_birth=date(1985, 1, 1),
+        )
+        resp_dedup = self.client.get(reverse('reports:all_members_report'), {
+            'scheme': self.scheme.id,
+            'export': 'excel',
+        })
+        wb_dedup = load_workbook(io.BytesIO(resp_dedup.content))
+        ws_dedup = wb_dedup['All Members Report']
+        dedup_rels = [ws_dedup.cell(r, 7).value for r in range(6, ws_dedup.max_row + 1)]
+        self.assertEqual(dedup_rels.count('Spouse'), 1)
+
     def test_all_members_report_lists_policy_and_member_details(self):
         response = self.client.get(reverse('reports:all_members_report'), {
             'scheme': self.scheme.id,
