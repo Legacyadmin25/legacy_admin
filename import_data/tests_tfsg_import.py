@@ -356,3 +356,136 @@ class TFSGImportTests(TestCase):
         self.assertEqual(summary['totals']['dependents_created'], 1)
         self.assertEqual(summary['totals']['dependents_updated'], 0)
         self.assertEqual(Dependent.objects.filter(policy__membership_number='MSFC-DUP-1').count(), 1)
+
+    def test_fix_tfsg_maake_and_raise_command(self):
+        from datetime import date
+
+        # Seed Master Templates needed by Maake R15 000 plans
+        for name, code, prem in (
+            ('CNT SINGLE MEMBER - (18 - 64) - R15 000', 'CNTSM1864R15K', Decimal('49.00')),
+            ('CNT MEMBER + 6 PLAN - (18 - 64) - R15 000', 'CNTM61864R15K', Decimal('209.00')),
+            ('CNT MEMBER + 9 PLAN - (18 - 64) - R15 000', 'CNTM91864R15K', Decimal('260.00')),
+            ('CNT MEMBER + 13 PLAN - (18 - 64) - R15 000', 'CNTM131864R15K', Decimal('300.00')),
+        ):
+            Plan.objects.create(
+                scheme=self.master_scheme,
+                name=name,
+                template_code=code,
+                is_master_template=True,
+                catalog_scope='branch',
+                master_branch=self.branch,
+                underwriter='CLIENTELE',
+                extended_allowed=12 if '13' in code else (8 if '9' in code else (5 if '6' in code else 0)),
+                children_allowed=6 if 'SM' not in code else 0,
+                main_cover=Decimal('15000.00'),
+                main_uw_cover=Decimal('15000.00'),
+                premium=prem,
+                main_premium=prem,
+                main_uw_premium=prem,
+                wholesale_rate=prem,
+                binder_rate=prem,
+                is_active=True,
+            )
+
+        maake_scheme = self.schemes['Maake']
+        raise_scheme = self.schemes['Raise Up Cover']
+        om_plan = Plan.objects.create(
+            scheme=raise_scheme,
+            name='OM SINGLE MEMBER - (18 - 64) - R60 000',
+            main_cover=Decimal('60000.00'),
+            premium=Decimal('224.00'),
+            main_premium=Decimal('224.00'),
+            is_active=True,
+        )
+
+        # Create the 8 blank-plan Maake policies
+        for idx, pol_no in enumerate((
+            'MSFC-2025-115', 'MSFC-2025-121', 'MSFC-2025-126', 'MSFC-2025-127',
+            'MSFC-2025-128', 'MSFC-2025-129', 'MSFC-2025-130', 'MSFC-2025-131',
+        )):
+            m = Member.objects.create(
+                first_name=f'Test{idx}',
+                last_name='Maake',
+                id_number=f'800101500008{idx % 10}',
+                gender='Male',
+                date_of_birth=date(1980, 1, 1),
+                phone_number='0820000000',
+            )
+            p = Policy.objects.create(
+                member=m,
+                scheme=maake_scheme,
+                plan=None,
+                policy_number=pol_no,
+                membership_number=pol_no,
+                unique_policy_number=pol_no,
+                status='active',
+            )
+            if pol_no == 'MSFC-2025-115':
+                Dependent.objects.create(
+                    policy=p,
+                    relationship='Child',
+                    first_name='Kid',
+                    last_name='Maake',
+                    gender='Male',
+                    date_of_birth=date(2015, 1, 1),
+                )
+
+        # Create the 2 Raise OM R60 000 policies
+        for idx, (pol_no, fn) in enumerate((('2.PH00165', 'Hloniphile'), ('3.PH00108', 'Jeanett'))):
+            m = Member.objects.create(
+                first_name=fn,
+                last_name='Raise',
+                id_number=f'810101500008{idx}',
+                gender='Female',
+                date_of_birth=date(1981, 1, 1),
+                phone_number='0821111111',
+            )
+            Policy.objects.create(
+                member=m,
+                scheme=raise_scheme,
+                plan=om_plan,
+                policy_number=pol_no,
+                membership_number=pol_no,
+                unique_policy_number=pol_no,
+                cover_amount=Decimal('60000.00'),
+                premium_amount=Decimal('224.00'),
+                status='active',
+            )
+
+        # 1. Dry run leaves DB untouched
+        call_command('fix_tfsg_maake_and_raise')
+        self.assertEqual(Policy.objects.filter(scheme=maake_scheme, plan__isnull=True).count(), 8)
+        self.assertEqual(Policy.objects.filter(scheme=raise_scheme).count(), 2)
+        self.assertTrue(Plan.objects.filter(pk=om_plan.pk).exists())
+
+        # 2. Apply resolves all 8 Maake + splits 2 Raise -> 4 policies & cleans OM plan
+        call_command('fix_tfsg_maake_and_raise', apply=True)
+        self.assertEqual(Policy.objects.filter(scheme=maake_scheme, plan__isnull=True).count(), 0)
+        self.assertEqual(
+            Policy.objects.get(membership_number='MSFC-2025-115').plan.template_code,
+            'CNTM91864R15K',
+        )
+        self.assertEqual(
+            Policy.objects.get(membership_number='MSFC-2025-128').plan.template_code,
+            'CNTSM1864R15K',
+        )
+        self.assertEqual(
+            Policy.objects.get(membership_number='MSFC-2025-131').plan.template_code,
+            'CNTM131864R15K',
+        )
+
+        self.assertEqual(Policy.objects.filter(scheme=raise_scheme).count(), 4)
+        self.assertFalse(Plan.objects.filter(pk=om_plan.pk).exists())
+        for base_no in ('2.PH00165', '3.PH00108'):
+            base_p = Policy.objects.get(membership_number=base_no)
+            sub_p = Policy.objects.get(membership_number=f'{base_no}-1')
+            self.assertEqual(base_p.plan.template_code, 'CNTSM1864R30K')
+            self.assertEqual(sub_p.plan.template_code, 'CNTSM1864R30K')
+            self.assertEqual(sub_p.parent_policy_id, base_p.pk)
+            self.assertEqual(base_p.cover_amount, Decimal('30000.00'))
+            self.assertEqual(sub_p.cover_amount, Decimal('30000.00'))
+            self.assertNotEqual(base_p.member_id, sub_p.member_id)
+
+        # 3. Re-running --apply is idempotent
+        call_command('fix_tfsg_maake_and_raise', apply=True)
+        self.assertEqual(Policy.objects.filter(scheme=raise_scheme).count(), 4)
