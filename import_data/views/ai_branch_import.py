@@ -27,6 +27,7 @@ import uuid
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
+from django.core.paginator import Paginator
 from django.db import connection, transaction
 from django.db.models import Q, prefetch_related_objects
 from django.http import HttpResponse
@@ -342,13 +343,17 @@ def _classify_staging_relationship(raw_rel, dob_obj=None, id_number=''):
     return 'Extended Family'
 
 
-def _parse_decimal_opt(value):
+def _parse_decimal_opt(value, max_digits=10):
     raw = str(value or '').replace('R', '').replace(',', '').replace(' ', '').strip()
     if not raw:
         return None
     try:
-        return Decimal(raw)
-    except InvalidOperation:
+        val = Decimal(raw)
+        limit = Decimal(10) ** max(1, int(max_digits) - 2)
+        if not val.is_finite() or abs(val) >= limit:
+            return None
+        return val
+    except (InvalidOperation, ValueError):
         return None
 
 
@@ -419,7 +424,14 @@ def _fuzzy_match_plan(
     if clean_code:
         if clean_code in code_lookup:
             return _memo(code_lookup[clean_code])
-        central = resolve_plan_by_code(clean_code, branch=branch, prefer_master=False)
+        branch_id = getattr(branch, 'pk', None)
+        central_cache = match_cache.setdefault('__central_code_cache__', {}) if match_cache is not None else None
+        if central_cache is not None and (clean_code, branch_id) in central_cache:
+            central = central_cache[(clean_code, branch_id)]
+        else:
+            central = resolve_plan_by_code(clean_code, branch=branch, prefer_master=False)
+            if central_cache is not None:
+                central_cache[(clean_code, branch_id)] = central
         if central:
             return _memo(central)
 
@@ -434,22 +446,34 @@ def _fuzzy_match_plan(
         if raw_lower in plans_by_lower:
             return _memo(plans_by_lower[raw_lower])
 
-    plans_pool = list(candidate_plans) if candidate_plans is not None else list(plans_by_lower.values())
-    norm_map = {}
-    for p in plans_pool:
-        nkey = getattr(p, '_cached_norm_name', None)
-        if nkey is None:
-            nkey = _normalize_plan_text(p.name)
-            p._cached_norm_name = nkey
-        if nkey:
-            norm_map.setdefault(nkey, p)
+    norm_entry = match_cache.get('__norm_map__') if match_cache is not None else None
+    if norm_entry is not None:
+        norm_map, norm_keys, plans_pool = norm_entry
+    else:
+        plans_pool = list(candidate_plans) if candidate_plans is not None else list(plans_by_lower.values())
+        norm_map = {}
+        for p in plans_pool:
+            nkey = getattr(p, '_cached_norm_name', None)
+            if nkey is None:
+                nkey = _normalize_plan_text(p.name)
+                p._cached_norm_name = nkey
+            if getattr(p, '_cached_plan_hints', None) is None:
+                p._cached_plan_hints = _extract_plan_hints(f"{p.plan_type_group} {p.name} {p.underwriter}")
+            if getattr(p, '_cached_cover_int', None) is None:
+                p._cached_cover_int = Decimal(p.main_cover or 0).quantize(Decimal('1'))
+            if nkey:
+                norm_map.setdefault(nkey, p)
+        norm_keys = list(norm_map.keys())
+        if match_cache is not None:
+            match_cache['__norm_map__'] = (norm_map, norm_keys, plans_pool)
 
     raw_hints = _extract_plan_hints(raw)
     if raw_hints['norm'] and raw_hints['norm'] in norm_map:
         return _memo(norm_map[raw_hints['norm']])
 
     eff_cover = cover_amount if cover_amount is not None else raw_hints['cover']
-    if plans_pool and (eff_cover is not None or raw_hints['family_type'] or raw_hints['underwriter']):
+    eff_cover_int = Decimal(eff_cover).quantize(Decimal('1')) if eff_cover is not None else None
+    if plans_pool and (eff_cover_int is not None or raw_hints['family_type'] or raw_hints['underwriter']):
         best_plan = None
         best_score = 0
         for p in plans_pool:
@@ -457,10 +481,13 @@ def _fuzzy_match_plan(
             if p_hints is None:
                 p_hints = _extract_plan_hints(f"{p.plan_type_group} {p.name} {p.underwriter}")
                 p._cached_plan_hints = p_hints
+            p_cov = getattr(p, '_cached_cover_int', None)
+            if p_cov is None:
+                p_cov = Decimal(p.main_cover or 0).quantize(Decimal('1'))
+                p._cached_cover_int = p_cov
             score = 0
-            p_cov = Decimal(p.main_cover or 0).quantize(Decimal('1'))
-            if eff_cover is not None and p_cov > 0:
-                if Decimal(eff_cover).quantize(Decimal('1')) == p_cov:
+            if eff_cover_int is not None and p_cov > 0:
+                if eff_cover_int == p_cov:
                     score += 40
                 else:
                     continue  # Wrong cover amount should never match structured cover hint
@@ -487,28 +514,27 @@ def _fuzzy_match_plan(
     if not raw_hints['norm']:
         return _memo(None)
 
-    # Normalized fuzzy fallback (rapidfuzz or difflib)
-    norm_keys = list(norm_map.keys())
-    try:
-        from rapidfuzz import fuzz as rf_fuzz, process as rf_process
-        results = rf_process.extract(raw_hints['norm'], norm_keys, scorer=rf_fuzz.token_sort_ratio, limit=5)
-        viable = [(k, sc) for k, sc, _ in results if sc >= 76]
-        if viable:
-            if member_age is not None:
-                for k, sc in viable:
-                    cand = norm_map[k]
-                    if cand.main_age_from <= member_age <= cand.main_age_to:
-                        return _memo(cand)
-            return _memo(norm_map[viable[0][0]])
-    except ImportError:
-        matches = get_close_matches(raw_hints['norm'], norm_keys, n=3, cutoff=0.72)
-        if matches:
-            if member_age is not None:
-                for k in matches:
-                    cand = norm_map[k]
-                    if cand.main_age_from <= member_age <= cand.main_age_to:
-                        return _memo(cand)
-            return _memo(norm_map[matches[0]])
+    # Normalized fuzzy fallback (rapidfuzz or difflib), cached per normalized plan string
+    fuzzy_cache = match_cache.setdefault('__fuzzy_cache__', {}) if match_cache is not None else None
+    if fuzzy_cache is not None and raw_hints['norm'] in fuzzy_cache:
+        viable_keys = fuzzy_cache[raw_hints['norm']]
+    else:
+        try:
+            from rapidfuzz import fuzz as rf_fuzz, process as rf_process
+            results = rf_process.extract(raw_hints['norm'], norm_keys, scorer=rf_fuzz.token_sort_ratio, limit=5)
+            viable_keys = [k for k, sc, _ in results if sc >= 76]
+        except ImportError:
+            viable_keys = get_close_matches(raw_hints['norm'], norm_keys, n=3, cutoff=0.72)
+        if fuzzy_cache is not None:
+            fuzzy_cache[raw_hints['norm']] = viable_keys
+
+    if viable_keys:
+        if member_age is not None:
+            for k in viable_keys:
+                cand = norm_map[k]
+                if cand.main_age_from <= member_age <= cand.main_age_to:
+                    return _memo(cand)
+        return _memo(norm_map[viable_keys[0]])
     return _memo(None)
 
 
@@ -644,7 +670,7 @@ def _attach_extended_cover_options(rows):
         row.extended_cover_options = tier_info.get('available_tiers') or []
 
 
-def _read_excel_sheets(uploaded_file, max_rows_per_sheet=10000):
+def _read_excel_sheets(uploaded_file, max_rows_per_sheet=25000):
     """Read member-schedule tabs from an uploaded .xlsx workbook."""
     wb = load_workbook(uploaded_file, data_only=True, read_only=True)
     sheets_data = []
@@ -655,28 +681,34 @@ def _read_excel_sheets(uploaded_file, max_rows_per_sheet=10000):
         rows_iter = ws.iter_rows(values_only=True)
         header_row = None
         header_idx = 0
-        # Locate header row within first 10 rows
+        # Locate header row within first 10 rows and trim trailing empty columns
         for idx, row in enumerate(rows_iter, start=1):
             if idx > 10:
                 break
-            non_empty = [_clean_cell(c) for c in row if _clean_cell(c)]
+            cleaned_cells = [_clean_cell(c) for c in row]
+            non_empty = [c for c in cleaned_cells if c]
             joined = ' '.join(non_empty).lower()
             if len(non_empty) >= 3 and any(k in joined for k in ('policy', 'surname', 'name', 'id number', 'plan')):
-                header_row = [_clean_cell(c) or f'Col_{i+1}' for i, c in enumerate(row)]
+                last_col = max(i for i, c in enumerate(cleaned_cells) if c)
+                header_row = [cleaned_cells[i] or f'Col_{i+1}' for i in range(last_col + 1)]
                 header_idx = idx
                 break
         if not header_row:
             continue
 
+        num_cols = len(header_row)
         records = []
         for offset, row in enumerate(rows_iter, start=header_idx + 1):
             if len(records) >= max_rows_per_sheet:
                 break
-            if not row or not any(_clean_cell(c) for c in row):
+            if not row:
+                continue
+            row_slice = row[:num_cols]
+            if not any(_clean_cell(c) for c in row_slice):
                 continue
             rec = {}
             for i, col_name in enumerate(header_row):
-                rec[col_name] = _clean_cell(row[i]) if i < len(row) else ''
+                rec[col_name] = _clean_cell(row_slice[i]) if i < len(row_slice) else ''
             rec['__row_number__'] = offset
             records.append(rec)
 
@@ -690,7 +722,7 @@ def _read_excel_sheets(uploaded_file, max_rows_per_sheet=10000):
     return sheets_data
 
 
-def _read_csv_file(uploaded_file, max_rows=10000):
+def _read_csv_file(uploaded_file, max_rows=25000):
     text = uploaded_file.read().decode('utf-8-sig', errors='replace')
     reader = csv.DictReader(io.StringIO(text))
     headers = [_clean_cell(h) for h in (reader.fieldnames or []) if _clean_cell(h)]
@@ -758,9 +790,9 @@ def _stage_normalized_row(
         today = timezone.now().date()
         member_age = today.year - dob_obj.year - ((today.month, today.day) < (dob_obj.month, dob_obj.day))
 
-    uw_cover = _parse_decimal_opt(mapped_vals.get('underwriter_cover'))
-    uw_prem = _parse_decimal_opt(mapped_vals.get('underwriter_premium'))
-    retail_prem = _parse_decimal_opt(mapped_vals.get('retail_premium'))
+    uw_cover = _parse_decimal_opt(mapped_vals.get('underwriter_cover'), max_digits=12)
+    uw_prem = _parse_decimal_opt(mapped_vals.get('underwriter_premium'), max_digits=10)
+    retail_prem = _parse_decimal_opt(mapped_vals.get('retail_premium'), max_digits=10)
 
     plan_code = _clean_cell(mapped_vals.get('plan_code')).upper()
     raw_plan_name = _clean_cell(mapped_vals.get('plan_name'))
@@ -820,8 +852,11 @@ def _stage_normalized_row(
         val_status = 'ERROR'
         val_notes = (val_notes + '; ' if val_notes != 'OK' else '') + 'Missing Policy Number'
 
-    raw_payload = {k: v for k, v in mapped_vals.items() if k != '__row_number__'}
-    raw_payload['__raw_plan_name__'] = raw_plan_name
+    raw_payload = {}
+    if plan_code:
+        raw_payload['plan_code'] = plan_code
+    if raw_plan_name:
+        raw_payload['__raw_plan_name__'] = raw_plan_name
 
     return BranchAIImportRow(
         batch=batch,
@@ -948,7 +983,7 @@ def branch_ai_import_upload(request):
                     _deduplicate_main_member_rows(staged)
                     for item in staged:
                         _sync_dependent_row_pricing(item)
-                    BranchAIImportRow.objects.bulk_create(staged)
+                    BranchAIImportRow.objects.bulk_create(staged, batch_size=100)
                     _recompute_batch_counts(batch)
                     messages.success(request, f'Extracted {len(staged)} row(s) from PDF using {provider_used} ({model_used}).')
                     return redirect('import_data:branch_ai_import_preview', batch_id=batch.pk)
@@ -1021,7 +1056,7 @@ def branch_ai_import_upload(request):
                 _deduplicate_main_member_rows(staged_rows)
                 for item in staged_rows:
                     _sync_dependent_row_pricing(item)
-                BranchAIImportRow.objects.bulk_create(staged_rows, batch_size=500)
+                BranchAIImportRow.objects.bulk_create(staged_rows, batch_size=100)
                 _recompute_batch_counts(batch)
                 messages.success(
                     request,
@@ -1115,7 +1150,7 @@ def branch_ai_import_upload(request):
                 _deduplicate_main_member_rows(staged_rows)
                 for item in staged_rows:
                     _sync_dependent_row_pricing(item)
-                BranchAIImportRow.objects.bulk_create(staged_rows, batch_size=500)
+                BranchAIImportRow.objects.bulk_create(staged_rows, batch_size=100)
                 _recompute_batch_counts(batch)
                 messages.success(request, f'Staged {len(staged_rows)} row(s) for review.')
                 return redirect('import_data:branch_ai_import_preview', batch_id=batch.pk)
@@ -1143,21 +1178,45 @@ def branch_ai_import_preview(request, batch_id):
     branches = get_user_branches(request.user)
     batch = get_object_or_404(BranchAIImportBatch.objects.select_related('branch', 'default_scheme'), pk=batch_id, branch__in=branches)
     status_filter = request.GET.get('status', '').strip().upper()
-    rows_qs = batch.rows.select_related('matched_plan')
+    rows_qs = batch.rows.select_related('matched_plan__scheme')
     if status_filter in ('OK', 'WARNING', 'ERROR'):
         rows_qs = rows_qs.filter(validation_status=status_filter)
 
     target_scheme = _resolve_batch_target_scheme(batch)
     branch_plans, _, _ = _get_live_branch_plans(batch.branch, default_scheme=target_scheme)
 
-    preview_rows = list(rows_qs[:300])
+    paginator = Paginator(rows_qs, 100)
+    page_obj = paginator.get_page(request.GET.get('page'))
+    preview_rows = list(page_obj.object_list)
     attach_prefetched_plan_tiers(branch_plans + [r.matched_plan for r in preview_rows if r.matched_plan_id])
     _attach_extended_cover_options(preview_rows)
 
     unmatched_counts = {}
-    for pname in batch.rows.filter(matched_plan__isnull=True).values_list('plan_name', flat=True):
-        label = (pname or '').strip()
-        unmatched_counts[label] = unmatched_counts.get(label, 0) + 1
+    duplicate_main_count = 0
+    dirty_id_count = 0
+    excluded_rows_count = 0
+    issues_export_count = 0
+    for m_plan_id, pname, raw_id, v_status, v_notes, inc_flag in batch.rows.values_list(
+        'matched_plan_id',
+        'plan_name',
+        'id_number',
+        'validation_status',
+        'validation_notes',
+        'include_in_import',
+    ).iterator(chunk_size=1000):
+        if m_plan_id is None:
+            label = (pname or '').strip()
+            unmatched_counts[label] = unmatched_counts.get(label, 0) + 1
+        if (v_notes or '').startswith('Auto-excluded:'):
+            duplicate_main_count += 1
+        s = (raw_id or '').strip()
+        if s and _clean_sa_id(s) != s:
+            dirty_id_count += 1
+        if not inc_flag:
+            excluded_rows_count += 1
+        if v_status in ('ERROR', 'WARNING') or not inc_flag:
+            issues_export_count += 1
+
     unmatched_plan_groups = [
         {
             'raw_label': label,
@@ -1168,26 +1227,13 @@ def branch_ai_import_preview(request, batch_id):
         for label, cnt in sorted(unmatched_counts.items(), key=lambda kv: (-kv[1], kv[0].lower()))
     ]
     unmatched_rows_count = sum(unmatched_counts.values())
-    duplicate_main_count = batch.rows.filter(validation_notes__startswith='Auto-excluded:').count()
-
-    dirty_id_count = 0
-    for raw_id in batch.rows.values_list('id_number', flat=True):
-        s = (raw_id or '').strip()
-        if not s:
-            continue
-        if _clean_sa_id(s) != s:
-            dirty_id_count += 1
-
-    excluded_rows_count = batch.rows.filter(include_in_import=False).count()
-    issues_export_count = batch.rows.filter(
-        Q(validation_status__in=['ERROR', 'WARNING']) | Q(include_in_import=False)
-    ).count()
     scheme_count = len({p.scheme_id for p in branch_plans})
     branch_schemes = Scheme.objects.filter(branch=batch.branch, active=True).order_by('name')
     return render(request, 'import_data/branch_ai_import_preview.html', {
         'batch': batch,
         'rows': preview_rows,
-        'total_filtered': rows_qs.count(),
+        'page_obj': page_obj,
+        'total_filtered': paginator.count,
         'status_filter': status_filter,
         'branch_plans': branch_plans,
         'branch_schemes': branch_schemes,
@@ -1353,20 +1399,25 @@ def branch_ai_import_autoclean(request, batch_id):
 
     attach_prefetched_plan_tiers(branch_plans + [r.matched_plan for r in rows if r.matched_plan_id])
 
-    with transaction.atomic():
-        for row in rows:
-            _revalidate_staged_row(row)
-        BranchAIImportRow.objects.bulk_update(
-            rows,
-            [
-                'relationship_type', 'id_number', 'phone_number', 'policy_number',
-                'underwriter_policy_number', 'date_of_birth', 'gender',
-                'matched_plan', 'plan_name', 'underwriter_cover', 'underwriter_premium',
-                'retail_premium', 'validation_status', 'validation_notes', 'include_in_import',
-            ],
-            batch_size=500,
-        )
-        _recompute_batch_counts(batch)
+    try:
+        with transaction.atomic():
+            for row in rows:
+                _revalidate_staged_row(row)
+            BranchAIImportRow.objects.bulk_update(
+                rows,
+                [
+                    'relationship_type', 'id_number', 'phone_number', 'policy_number',
+                    'underwriter_policy_number', 'date_of_birth', 'gender',
+                    'matched_plan', 'plan_name', 'underwriter_cover', 'underwriter_premium',
+                    'retail_premium', 'validation_status', 'validation_notes', 'include_in_import',
+                ],
+                batch_size=100,
+            )
+            _recompute_batch_counts(batch)
+    except Exception as exc:
+        logger.exception('Auto-clean failed for batch %s', batch.pk)
+        messages.error(request, f'Could not auto-clean Batch #{batch.pk}: {exc}')
+        return redirect('import_data:branch_ai_import_preview', batch_id=batch.pk)
 
     dupe_note = f' Auto-excluded {excluded_dupes} duplicate Main Member row(s).' if excluded_dupes else ''
     messages.success(
@@ -1430,18 +1481,22 @@ def branch_ai_import_bulk_map_plans(request, batch_id):
         updated_rows.append(row)
 
     if updated_rows:
-        with transaction.atomic():
-            BranchAIImportRow.objects.bulk_update(
-                updated_rows,
-                [
-                    'matched_plan', 'plan_name', 'date_of_birth', 'gender',
-                    'underwriter_cover', 'underwriter_premium', 'retail_premium',
-                    'validation_status', 'validation_notes', 'include_in_import',
-                ],
-                batch_size=500,
-            )
-            _recompute_batch_counts(batch)
-        messages.success(request, f'Bulk-mapped {len(updated_rows)} row(s) to selected plan(s).')
+        try:
+            with transaction.atomic():
+                BranchAIImportRow.objects.bulk_update(
+                    updated_rows,
+                    [
+                        'matched_plan', 'plan_name', 'date_of_birth', 'gender',
+                        'underwriter_cover', 'underwriter_premium', 'retail_premium',
+                        'validation_status', 'validation_notes', 'include_in_import',
+                    ],
+                    batch_size=100,
+                )
+                _recompute_batch_counts(batch)
+            messages.success(request, f'Bulk-mapped {len(updated_rows)} row(s) to selected plan(s).')
+        except Exception as exc:
+            logger.exception('Bulk plan map failed for batch %s', batch.pk)
+            messages.error(request, f'Could not bulk-map plans for Batch #{batch.pk}: {exc}')
     else:
         messages.info(request, 'No unmatched rows matched your selected plan assignments.')
 
@@ -1457,7 +1512,7 @@ def branch_ai_import_row_update(request, row_id):
 
     branches = get_user_branches(request.user)
     row = get_object_or_404(
-        BranchAIImportRow.objects.select_related('batch__branch', 'batch__default_scheme', 'matched_plan'),
+        BranchAIImportRow.objects.select_related('batch__branch', 'batch__default_scheme', 'matched_plan__scheme'),
         pk=row_id,
         batch__branch__in=branches,
     )
@@ -1648,12 +1703,16 @@ def branch_ai_import_delete_excluded(request, batch_id):
         messages.info(request, f'Batch #{batch.pk} has already been committed.')
         return redirect('import_data:branch_ai_import_preview', batch_id=batch.pk)
 
-    deleted_count, _ = batch.rows.filter(include_in_import=False).delete()
-    _recompute_batch_counts(batch)
-    if deleted_count:
-        messages.success(request, f'Removed {deleted_count} excluded row(s) from Batch #{batch.pk}.')
-    else:
-        messages.info(request, 'No excluded rows to remove.')
+    try:
+        deleted_count, _ = batch.rows.filter(include_in_import=False).delete()
+        _recompute_batch_counts(batch)
+        if deleted_count:
+            messages.success(request, f'Removed {deleted_count} excluded row(s) from Batch #{batch.pk}.')
+        else:
+            messages.info(request, 'No excluded rows to remove.')
+    except Exception as exc:
+        logger.exception('Delete excluded rows failed for batch %s', batch.pk)
+        messages.error(request, f'Could not remove excluded rows from Batch #{batch.pk}: {exc}')
     return redirect('import_data:branch_ai_import_preview', batch_id=batch.pk)
 
 
@@ -1685,17 +1744,74 @@ def branch_ai_import_bypass_id_errors(request, batch_id):
             r.validation_notes = f"ID Bypassed: {r.validation_notes}"[:255]
         r.include_in_import = True
 
-    BranchAIImportRow.objects.bulk_update(
-        error_rows,
-        ['validation_status', 'validation_notes', 'include_in_import'],
-        batch_size=500,
-    )
-    _recompute_batch_counts(batch)
-    messages.success(
-        request,
-        f'Bypassed ID validation on {len(error_rows)} row(s) — marked Included and ready to commit (verify IDs later in Find Policy).',
-    )
+    try:
+        BranchAIImportRow.objects.bulk_update(
+            error_rows,
+            ['validation_status', 'validation_notes', 'include_in_import'],
+            batch_size=100,
+        )
+        _recompute_batch_counts(batch)
+        messages.success(
+            request,
+            f'Bypassed ID validation on {len(error_rows)} row(s) — marked Included and ready to commit (verify IDs later in Find Policy).',
+        )
+    except Exception as exc:
+        logger.exception('Bypass ID errors failed for batch %s', batch.pk)
+        messages.error(request, f'Could not bypass ID errors for Batch #{batch.pk}: {exc}')
     return redirect('import_data:branch_ai_import_preview', batch_id=batch.pk)
+
+
+def _safe_bulk_update(model_cls, objs, field_names, batch_size=100):
+    """
+    Batch-update model instances safely when fields include EncryptedCharField.
+    django-encrypted-model-fields' get_db_prep_save encrypts str(Case(...)) during
+    Django's ORM bulk_update(), so encrypted columns are updated via parameterized
+    CASE SQL with each value encrypted beforehand while plain columns use bulk_update().
+    """
+    obj_list = [obj for obj in objs if getattr(obj, 'pk', None) is not None]
+    if not obj_list or not field_names:
+        return
+
+    from encrypted_model_fields.fields import EncryptedMixin
+
+    plain_fields = []
+    enc_fields = []
+    for fname in field_names:
+        field = model_cls._meta.get_field(fname)
+        if isinstance(field, EncryptedMixin):
+            enc_fields.append(field)
+        else:
+            plain_fields.append(fname)
+
+    if plain_fields:
+        model_cls.objects.bulk_update(obj_list, plain_fields, batch_size=batch_size)
+
+    if enc_fields:
+        table = connection.ops.quote_name(model_cls._meta.db_table)
+        pk_col = connection.ops.quote_name(model_cls._meta.pk.column)
+        with connection.cursor() as cursor:
+            for start in range(0, len(obj_list), batch_size):
+                chunk = obj_list[start:start + batch_size]
+                set_clauses = []
+                params = []
+                for field in enc_fields:
+                    col = connection.ops.quote_name(field.column)
+                    when_parts = []
+                    for obj in chunk:
+                        raw_val = getattr(obj, field.attname)
+                        db_val = field.get_db_prep_save(raw_val, connection=connection)
+                        when_parts.append('WHEN %s THEN %s')
+                        params.extend([obj.pk, db_val])
+                    set_clauses.append(
+                        f"{col} = CASE {pk_col} {' '.join(when_parts)} ELSE {col} END"
+                    )
+                in_placeholders = ', '.join(['%s'] * len(chunk))
+                params.extend(obj.pk for obj in chunk)
+                sql = (
+                    f"UPDATE {table} SET {', '.join(set_clauses)} "
+                    f"WHERE {pk_col} IN ({in_placeholders})"
+                )
+                cursor.execute(sql, params)
 
 
 @login_required
@@ -1763,6 +1879,11 @@ def branch_ai_import_commit(request, batch_id):
             if gen not in used_numbers:
                 used_numbers.add(gen)
                 return gen
+
+    def _chunks(seq, size=500):
+        items = list(seq)
+        for idx in range(0, len(items), size):
+            yield items[idx:idx + size]
 
     policies_created = 0
     policies_updated = 0
@@ -1866,7 +1987,7 @@ def branch_ai_import_commit(request, batch_id):
                             sb_set.add(clean_sb.lower())
                             new_sub_branches.append(SchemeSubBranch(scheme=s, name=clean_sb))
                 if new_sub_branches:
-                    SchemeSubBranch.objects.bulk_create(new_sub_branches, batch_size=250)
+                    SchemeSubBranch.objects.bulk_create(new_sub_branches, batch_size=100)
 
                 existing_policies_by_key = {}
                 existing_policies_by_base = {}
@@ -2079,15 +2200,19 @@ def branch_ai_import_commit(request, batch_id):
                         pending_new_by_key[lookup_key] = (member, p_kwargs)
                     policies_created += 1
 
-            # Flush existing updates cleanly via .save() so EncryptedCharField encrypts properly
+            # Flush existing updates cleanly in chunks without Case() corruption on EncryptedCharField
             if members_to_update:
                 member_update_fields = [
                     'first_name', 'last_name', 'id_number', 'passport_number',
                     'gender', 'date_of_birth', 'phone_number', 'email',
                     'physical_address_line_1', 'physical_address_city', 'physical_address_postal_code',
                 ]
-                for m_obj in members_to_update.values():
-                    m_obj.save(update_fields=member_update_fields)
+                _safe_bulk_update(
+                    Member,
+                    list(members_to_update.values()),
+                    member_update_fields,
+                    batch_size=100,
+                )
             if policies_to_update:
                 Policy.objects.bulk_update(
                     list(policies_to_update.values()),
@@ -2097,21 +2222,21 @@ def branch_ai_import_commit(request, batch_id):
                         'servicing_notes', 'status', 'inception_date', 'start_date',
                         'cover_date', 'cover_amount', 'premium_amount', 'is_complete', 'updated_at',
                     ],
-                    batch_size=250,
+                    batch_size=100,
                 )
 
             # Flush new Members & Policies in bulk
             if pending_new_items:
                 new_members = [item[0] for item in pending_new_items]
                 if connection.features.can_return_rows_from_bulk_insert:
-                    Member.objects.bulk_create(new_members, batch_size=250)
+                    Member.objects.bulk_create(new_members, batch_size=100)
                 else:
                     # Tag whatsapp_number temporarily so MariaDB/MySQL (without INSERT RETURNING)
-                    # can bulk-insert Members in batches and resolve PKs in 1 query.
+                    # can bulk-insert Members in batches and resolve PKs cleanly.
                     tag_prefix = f'AI{uuid.uuid4().hex[:10]}'
                     for idx, m_obj in enumerate(new_members):
                         m_obj.whatsapp_number = f'{tag_prefix}{idx:06d}'
-                    Member.objects.bulk_create(new_members, batch_size=250)
+                    Member.objects.bulk_create(new_members, batch_size=100)
                     member_id_map = dict(
                         Member.objects.filter(
                             whatsapp_number__startswith=tag_prefix
@@ -2131,16 +2256,18 @@ def branch_ai_import_commit(request, batch_id):
                     )
                     for m_obj, p_kwargs, _ in pending_new_items
                 ]
-                Policy.objects.bulk_create(new_policies, batch_size=250)
+                Policy.objects.bulk_create(new_policies, batch_size=100)
 
                 if not connection.features.can_return_rows_from_bulk_insert:
-                    pol_id_map = dict(
-                        Policy.objects.filter(
-                            policy_number__in=[p.policy_number for p in new_policies]
-                        ).values_list('policy_number', 'id')
-                    )
+                    pol_id_map = {}
+                    for pol_no_chunk in _chunks([p.policy_number for p in new_policies], 500):
+                        for p_no, p_pk in Policy.objects.filter(
+                            policy_number__in=pol_no_chunk
+                        ).values_list('policy_number', 'id'):
+                            if p_no:
+                                pol_id_map[p_no.strip().upper()] = p_pk
                     for p in new_policies:
-                        p.pk = p.id = pol_id_map[p.policy_number]
+                        p.pk = p.id = pol_id_map[p.policy_number.strip().upper()]
 
                 for p in new_policies:
                     prefix = 'POL'
@@ -2153,7 +2280,7 @@ def branch_ai_import_commit(request, batch_id):
                 Policy.objects.bulk_update(
                     new_policies,
                     ['uw_membership_number', 'easypay_number'],
-                    batch_size=250,
+                    batch_size=100,
                 )
 
                 for p, (_, _, lookup_key) in zip(new_policies, pending_new_items):
@@ -2177,7 +2304,7 @@ def branch_ai_import_commit(request, batch_id):
                         policy.parent_policy = parent
                         sub_policies_to_link.append(policy)
             if sub_policies_to_link:
-                Policy.objects.bulk_update(sub_policies_to_link, ['parent_policy'], batch_size=250)
+                Policy.objects.bulk_update(sub_policies_to_link, ['parent_policy'], batch_size=100)
 
             # Pass 3: Dependents & Spouses attached to matching Policy (upsert in memory + bulk writes)
             dep_target_policies = {}
@@ -2197,17 +2324,18 @@ def branch_ai_import_commit(request, batch_id):
             deps_by_name = {}
             if dep_target_policies:
                 attach_prefetched_plan_tiers([p.plan for p in dep_target_policies.values() if p.plan_id])
-                for ed in Dependent.objects.filter(policy_id__in=list(dep_target_policies.keys())).order_by('id'):
-                    clean_eid = _clean_sa_id(ed.id_number)
-                    if clean_eid:
-                        deps_by_id.setdefault((ed.policy_id, clean_eid), ed)
-                    raw_eid = (ed.id_number or '').strip().lower()
-                    if raw_eid:
-                        deps_by_id.setdefault((ed.policy_id, raw_eid), ed)
-                    deps_by_name.setdefault(
-                        (ed.policy_id, (ed.first_name or '').strip().lower(), (ed.last_name or '').strip().lower()),
-                        [],
-                    ).append(ed)
+                for pol_id_chunk in _chunks(dep_target_policies.keys(), 500):
+                    for ed in Dependent.objects.filter(policy_id__in=pol_id_chunk).order_by('id'):
+                        clean_eid = _clean_sa_id(ed.id_number)
+                        if clean_eid:
+                            deps_by_id.setdefault((ed.policy_id, clean_eid), ed)
+                        raw_eid = (ed.id_number or '').strip().lower()
+                        if raw_eid:
+                            deps_by_id.setdefault((ed.policy_id, raw_eid), ed)
+                        deps_by_name.setdefault(
+                            (ed.policy_id, (ed.first_name or '').strip().lower(), (ed.last_name or '').strip().lower()),
+                            [],
+                        ).append(ed)
 
             spouse_members_to_update = {}
             new_dependents = []
@@ -2333,22 +2461,31 @@ def branch_ai_import_commit(request, batch_id):
                     'spouse_first_name', 'spouse_last_name', 'spouse_id_number',
                     'spouse_passport_number', 'spouse_date_of_birth', 'spouse_gender',
                 ]
-                for m_obj in spouse_members_to_update.values():
-                    m_obj.save(update_fields=spouse_update_fields)
+                _safe_bulk_update(
+                    Member,
+                    list(spouse_members_to_update.values()),
+                    spouse_update_fields,
+                    batch_size=100,
+                )
             if updated_dependents:
                 dep_update_fields = [
                     'relationship', 'first_name', 'last_name', 'id_number',
                     'gender', 'date_of_birth', 'cover_amount', 'premium_amount',
                 ]
-                for dep_obj in updated_dependents.values():
-                    dep_obj.save(update_fields=dep_update_fields)
+                _safe_bulk_update(
+                    Dependent,
+                    list(updated_dependents.values()),
+                    dep_update_fields,
+                    batch_size=100,
+                )
             if new_dependents:
-                Dependent.objects.bulk_create(new_dependents, batch_size=250)
+                Dependent.objects.bulk_create(new_dependents, batch_size=100)
 
             if policies_to_reprice:
                 reprice_list = list(policies_to_reprice.values())
                 attach_prefetched_plan_tiers([pol.plan for pol in reprice_list if pol.plan_id])
-                prefetch_related_objects(reprice_list, 'dependents')
+                for pol_chunk in _chunks(reprice_list, 500):
+                    prefetch_related_objects(pol_chunk, 'dependents')
                 repriced_policies = []
                 for pol_obj in reprice_list:
                     pricing = recalculate_policy_pricing(pol_obj, save=False)
@@ -2359,7 +2496,7 @@ def branch_ai_import_commit(request, batch_id):
                 Policy.objects.bulk_update(
                     repriced_policies,
                     ['premium_amount', 'cover_amount', 'updated_at'],
-                    batch_size=250,
+                    batch_size=100,
                 )
 
             total_policies_committed = policies_created + policies_updated

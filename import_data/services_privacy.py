@@ -41,7 +41,20 @@ def scrub_committed_batch_pii(
       clears raw_payload immediately while keeping structured fields so
       'Export Not Loaded & Errors' continues to help staff fix rejected rows.
     """
-    rows = list(BranchAIImportRow.objects.filter(batch=batch))
+    rows = list(
+        BranchAIImportRow.objects.filter(batch=batch).only(
+            'id',
+            'include_in_import',
+            'validation_status',
+            'id_number',
+            'passport_number',
+            'date_of_birth',
+            'phone_number',
+            'email',
+            'address',
+            'raw_payload',
+        )
+    )
     loaded_id_set = set(loaded_row_ids) if loaded_row_ids is not None else None
 
     rows_to_update = []
@@ -95,7 +108,7 @@ def scrub_committed_batch_pii(
                 'address',
                 'raw_payload',
             ],
-            batch_size=250,
+            batch_size=100,
         )
 
     return {

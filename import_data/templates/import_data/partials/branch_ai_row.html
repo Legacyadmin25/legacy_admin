@@ -33,11 +33,11 @@
     <input type="text" name="date_of_birth" form="row-form-{{ row.pk }}" value="{{ row.date_of_birth }}" placeholder="YYYY-MM-DD" class="!py-1 !px-2 !text-xs !rounded min-w-[92px]">
   </td>
   <td class="px-2 py-2">
-    <select name="matched_plan" form="row-form-{{ row.pk }}" class="!py-1 !px-2 !text-xs !rounded min-w-[140px]">
+    <select name="matched_plan" form="row-form-{{ row.pk }}" data-plan-lazy="plain" class="!py-1 !px-2 !text-xs !rounded min-w-[140px]">
       <option value="">{{ row.plan_name|default:'-- Unmatched --' }}</option>
-      {% for p in branch_plans %}
-        <option value="{{ p.pk }}" {% if row.matched_plan_id == p.pk %}selected{% endif %}>{% if show_scheme_in_plan_label %}{{ p.scheme.name }} — {% endif %}{{ p.name }}</option>
-      {% endfor %}
+      {% if row.matched_plan_id %}
+        <option value="{{ row.matched_plan_id }}" selected>{% if show_scheme_in_plan_label %}{{ row.matched_plan.scheme.name }} — {% endif %}{{ row.matched_plan.name }}</option>
+      {% endif %}
     </select>
   </td>
   <td class="px-2 py-2 whitespace-nowrap">

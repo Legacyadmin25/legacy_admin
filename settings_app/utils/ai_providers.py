@@ -15,6 +15,7 @@ import base64
 import json
 import logging
 import os
+import time
 from typing import Dict, List, Optional, Tuple
 
 import requests
@@ -238,6 +239,7 @@ def _call_gemini_structured(
     system_instruction,
     timeout_seconds=45.0,
     fast_mode=False,
+    max_total_seconds=None,
 ):
     """
     Call Google Gemini via the current google-genai SDK (>=3.8.0) Interactions API
@@ -280,16 +282,23 @@ def _call_gemini_structured(
         api_key=api_key,
         http_options={'timeout': int(timeout_float * 1000), 'retry_options': {'attempts': 1}},
     )
+    started = time.monotonic()
     last_exc = None
 
-    for model_name in models_to_try:
+    for idx, model_name in enumerate(models_to_try):
+        per_call_timeout = timeout_float
+        if max_total_seconds is not None:
+            elapsed = time.monotonic() - started
+            if idx > 0 and elapsed >= float(max_total_seconds):
+                break
+            per_call_timeout = min(timeout_float, max(3.0, float(max_total_seconds) - elapsed))
         try:
             interaction = client.interactions.create(
                 model=model_name,
                 system_instruction=system_instruction,
                 input=prompt_input,
                 store=False,
-                timeout=timeout_float,
+                timeout=per_call_timeout,
                 generation_config={'thinking_level': _thinking_level_for_model(model_name)},
                 response_format={
                     'type': 'text',
@@ -417,8 +426,9 @@ def ai_map_branch_columns(
                 BranchColumnMapping,
                 config,
                 system_instruction,
-                timeout_seconds=45.0,
+                timeout_seconds=12.0,
                 fast_mode=True,
+                max_total_seconds=18.0,
             )
             used_model = config.get('_resolved_gemini_model', config['gemini_model'])
             # Keep only headers that genuinely exist in the uploaded file

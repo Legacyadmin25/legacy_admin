@@ -190,6 +190,8 @@ else:
             'PASSWORD': env('DB_PASSWORD', 'your_db_password'),
             'HOST': env('DB_HOST', 'localhost'),
             'PORT': env('DB_PORT', '3306'),
+            'CONN_HEALTH_CHECKS': True,
+            'OPTIONS': {'connect_timeout': 15},
         }
     }
 # DB_USER=postgres
@@ -232,6 +234,9 @@ STATICFILES_STORAGE = (
 # ─── Media files ──────────────────────────────────────────────────────────────
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
+DATA_UPLOAD_MAX_MEMORY_SIZE = env_int('DATA_UPLOAD_MAX_MEMORY_SIZE', 52428800)   # 50 MB
+FILE_UPLOAD_MAX_MEMORY_SIZE = env_int('FILE_UPLOAD_MAX_MEMORY_SIZE', 52428800)   # 50 MB
+DATA_UPLOAD_MAX_NUMBER_FIELDS = env_int('DATA_UPLOAD_MAX_NUMBER_FIELDS', 25000)
 
 # ─── AI Providers (Google Gemini, OpenAI, Local Open-Source LLM) ──────────────
 OPENAI_API_KEY = env('OPENAI_API_KEY', '')

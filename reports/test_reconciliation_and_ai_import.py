@@ -2889,3 +2889,163 @@ class AIBranchImportTests(TestCase):
         self.assertEqual(b_row[b_headers.index('Plan Type')], 'CNT FAMILY PLAN - (18 - 64) - R30 000')
         self.assertEqual(b_row[b_headers.index('Plan Code')], 'CNTFAM1864R30K')
         self.assertEqual(float(b_row[b_headers.index('Underwriter Cover')]), 30000.0)
+
+    def test_large_2500_row_upload_preview_commit_and_reimport_encryption(self):
+        from import_data.views.ai_branch_import import _parse_decimal_opt
+
+        self.assertIsNone(_parse_decimal_opt('999999999999', max_digits=10))
+        self.assertIsNone(_parse_decimal_opt('NaN', max_digits=10))
+        self.assertEqual(_parse_decimal_opt('R 15,000.00', max_digits=12), Decimal('15000.00'))
+
+        self.client.force_login(self.user)
+        trailing_blanks = [''] * 30
+
+        def build_2500_row_xlsx(main_prefix='Member', spouse_prefix='Spouse', child_prefix='Child'):
+            wb = Workbook(write_only=True)
+            ws = wb.create_sheet('Members')
+            ws.append(
+                [
+                    'Policy Number',
+                    'Relationship Type',
+                    'Full Names',
+                    'Surname',
+                    'ID Number',
+                    'Date Of Birth',
+                    'Plan Name',
+                ]
+                + trailing_blanks
+            )
+            for p_idx in range(1, 501):
+                pol_no = f'BULK{p_idx:04d}'
+                ws.append(
+                    [pol_no, 'Main member', f'{main_prefix}{p_idx}', 'Nkosi', '8001015009087', '1980-01-01', self.plan.name]
+                    + trailing_blanks
+                )
+                ws.append(
+                    [pol_no, 'Spouse', f'{spouse_prefix}{p_idx}', 'Nkosi', '8202020009084', '1982-02-02', self.plan.name]
+                    + trailing_blanks
+                )
+                for c_idx in range(1, 4):
+                    child_id = '1605100009088' if c_idx == 1 else ''
+                    ws.append(
+                        [pol_no, 'Child', f'{child_prefix}{p_idx}C{c_idx}', 'Nkosi', child_id, '2016-05-10', self.plan.name]
+                        + trailing_blanks
+                    )
+            buf = io.BytesIO()
+            wb.save(buf)
+            return buf.getvalue()
+
+        upload_1 = SimpleUploadedFile(
+            'bulk_2500_rows.xlsx',
+            build_2500_row_xlsx(),
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+        up_resp = self.client.post(
+            reverse('import_data:branch_ai_import'),
+            {
+                'branch': str(self.branch.pk),
+                'default_scheme': str(self.scheme.pk),
+                'ai_provider': 'heuristic',
+                'import_file': upload_1,
+            },
+        )
+        self.assertEqual(up_resp.status_code, 302)
+        batch_1 = BranchAIImportBatch.objects.order_by('-id').first()
+        self.assertEqual(batch_1.total_rows, 2500)
+        self.assertEqual(batch_1.rows.count(), 2500)
+
+        sample_row = batch_1.rows.first()
+        self.assertNotIn('first_name', sample_row.raw_payload)
+        self.assertNotIn('id_number', sample_row.raw_payload)
+        self.assertEqual(sample_row.raw_payload.get('__raw_plan_name__'), self.plan.name)
+
+        # Preview paginates at 100 rows and uses shared lazy <template> for plan dropdowns
+        prev_p1 = self.client.get(reverse('import_data:branch_ai_import_preview', args=[batch_1.pk]))
+        self.assertEqual(prev_p1.status_code, 200)
+        html_p1 = prev_p1.content.decode('utf-8')
+        self.assertIn('Page 1 of 25', html_p1)
+        self.assertIn('data-plan-lazy="plain"', html_p1)
+        self.assertIn('<template id="branch-plan-options-tpl">', html_p1)
+        self.assertEqual(html_p1.count('name="matched_plan"'), 100)
+
+        prev_p2 = self.client.get(reverse('import_data:branch_ai_import_preview', args=[batch_1.pk]) + '?page=2')
+        self.assertEqual(prev_p2.status_code, 200)
+        self.assertIn('Page 2 of 25', prev_p2.content.decode('utf-8'))
+
+        # Commit 2,500 rows with MariaDB/MySQL bulk_insert RETURNING disabled
+        with patch.object(
+            type(connection.features),
+            'can_return_rows_from_bulk_insert',
+            new_callable=PropertyMock,
+            return_value=False,
+        ):
+            c1 = self.client.post(
+                reverse('import_data:branch_ai_import_commit', args=[batch_1.pk]),
+                {
+                    'commit_options_submitted': '1',
+                    'commit_scheme_id': str(self.scheme.pk),
+                    'skip_errors': 'on',
+                },
+                follow=True,
+            )
+        self.assertEqual(c1.status_code, 200)
+        batch_1.refresh_from_db()
+        self.assertEqual(batch_1.status, 'COMMITTED')
+        self.assertEqual(batch_1.committed_policies, 500)
+        self.assertEqual(batch_1.committed_dependents, 2000)
+        self.assertEqual(Policy.objects.filter(scheme=self.scheme, membership_number__startswith='BULK').count(), 500)
+        self.assertEqual(Dependent.objects.filter(policy__scheme=self.scheme, policy__membership_number__startswith='BULK').count(), 1500)
+
+        # Re-upload & re-commit updates to existing members, spouses, and dependents via bulk_update
+        upload_2 = SimpleUploadedFile(
+            'bulk_2500_update.xlsx',
+            build_2500_row_xlsx(main_prefix='UpdatedMain', spouse_prefix='UpdatedSpouse', child_prefix='UpdatedChild'),
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+        up_resp_2 = self.client.post(
+            reverse('import_data:branch_ai_import'),
+            {
+                'branch': str(self.branch.pk),
+                'default_scheme': str(self.scheme.pk),
+                'ai_provider': 'heuristic',
+                'import_file': upload_2,
+            },
+        )
+        self.assertEqual(up_resp_2.status_code, 302)
+        batch_2 = BranchAIImportBatch.objects.order_by('-id').first()
+        self.assertEqual(batch_2.total_rows, 2500)
+
+        c2 = self.client.post(
+            reverse('import_data:branch_ai_import_commit', args=[batch_2.pk]),
+            {
+                'commit_options_submitted': '1',
+                'commit_scheme_id': str(self.scheme.pk),
+                'skip_errors': 'on',
+            },
+            follow=True,
+        )
+        self.assertEqual(c2.status_code, 200)
+        self.assertIn('0 policy(s) created, 500 updated', c2.content.decode('utf-8'))
+
+        pol_sample = Policy.objects.select_related('member').get(scheme=self.scheme, membership_number='BULK0001')
+        self.assertEqual(pol_sample.member.first_name, 'Updatedmain1')
+        self.assertEqual(pol_sample.member.id_number, '8001015009087')
+        self.assertEqual(pol_sample.member.spouse_id_number, '8202020009084')
+
+        # Verify raw DB storage remains Fernet-encrypted after _safe_bulk_update on Member and Dependent
+        child1 = pol_sample.dependents.get(first_name='Updatedchild1C1')
+        self.assertEqual(child1.id_number, '1605100009088')
+        with connection.cursor() as cursor:
+            cursor.execute(
+                'SELECT id_number, spouse_id_number FROM members_member WHERE id = %s',
+                [pol_sample.member_id],
+            )
+            raw_id, raw_spouse_id = cursor.fetchone()
+            cursor.execute(
+                'SELECT id_number FROM members_dependent WHERE id = %s',
+                [child1.pk],
+            )
+            (raw_dep_id,) = cursor.fetchone()
+        self.assertTrue(str(raw_id).startswith('gAAAA'))
+        self.assertTrue(str(raw_spouse_id).startswith('gAAAA'))
+        self.assertTrue(str(raw_dep_id).startswith('gAAAA'))

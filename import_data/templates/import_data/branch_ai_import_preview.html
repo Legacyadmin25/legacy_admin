@@ -167,11 +167,8 @@
                 <span class="rounded-full bg-slate-800 px-2 py-0.5 font-semibold text-sky-300">{{ grp.count }}</span>
               </td>
               <td class="px-3 py-2">
-                <select name="target_plan_{{ forloop.counter0 }}" class="w-full rounded border border-slate-600 bg-slate-900 px-2.5 py-1.5 text-xs text-white">
+                <select name="target_plan_{{ forloop.counter0 }}" data-plan-lazy="priced" class="w-full rounded border border-slate-600 bg-slate-900 px-2.5 py-1.5 text-xs text-white">
                   <option value="">— Leave Unmatched —</option>
-                  {% for p in branch_plans %}
-                    <option value="{{ p.pk }}">{% if show_scheme_in_plan_label %}{{ p.scheme.name }} — {% endif %}{{ p.name }} (R{{ p.premium|default:0|floatformat:2 }})</option>
-                  {% endfor %}
                 </select>
               </td>
             </tr>
@@ -216,10 +213,26 @@
         </button>
       </form>
     {% endif %}
-    {% if total_filtered > 300 %}
-      <span class="ml-auto text-xs text-slate-400">Showing first 300 of {{ total_filtered }} filtered rows</span>
+    {% if page_obj and page_obj.paginator.num_pages > 1 %}
+      <span class="ml-auto text-xs text-slate-400">
+        Showing {{ page_obj.start_index }}–{{ page_obj.end_index }} of {{ total_filtered }} filtered rows (Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }})
+      </span>
+    {% elif total_filtered %}
+      <span class="ml-auto text-xs text-slate-400">Showing {{ total_filtered }} filtered row(s)</span>
     {% endif %}
   </div>
+
+  <!-- Shared lazy-loaded plan option templates (prevents rendering N_rows x N_plans <option> DOM nodes) -->
+  <template id="branch-plan-options-tpl">
+    {% for p in branch_plans %}
+      <option value="{{ p.pk }}">{% if show_scheme_in_plan_label %}{{ p.scheme.name }} — {% endif %}{{ p.name }}</option>
+    {% endfor %}
+  </template>
+  <template id="branch-plan-options-priced-tpl">
+    {% for p in branch_plans %}
+      <option value="{{ p.pk }}">{% if show_scheme_in_plan_label %}{{ p.scheme.name }} — {% endif %}{{ p.name }} (R{{ p.premium|default:0|floatformat:2 }})</option>
+    {% endfor %}
+  </template>
 
   <!-- Interactive HTMX Staging Table -->
   <div class="rounded-xl border border-gray-200 bg-white text-gray-900 shadow-sm overflow-x-auto">
@@ -252,5 +265,46 @@
       </tbody>
     </table>
   </div>
+
+  {% if page_obj and page_obj.paginator.num_pages > 1 %}
+  <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-700 bg-slate-900/80 px-4 py-3 text-xs text-slate-300">
+    <div>
+      Showing rows <strong>{{ page_obj.start_index }}–{{ page_obj.end_index }}</strong> of <strong>{{ total_filtered }}</strong>
+    </div>
+    <div class="flex items-center gap-2">
+      {% if page_obj.has_previous %}
+        <a href="?{% if status_filter %}status={{ status_filter }}&{% endif %}page={{ page_obj.previous_page_number }}" class="rounded-lg border border-slate-600 bg-slate-800 px-3 py-1.5 font-medium text-white hover:bg-slate-700">&larr; Previous</a>
+      {% endif %}
+      <span class="px-2">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+      {% if page_obj.has_next %}
+        <a href="?{% if status_filter %}status={{ status_filter }}&{% endif %}page={{ page_obj.next_page_number }}" class="rounded-lg border border-slate-600 bg-slate-800 px-3 py-1.5 font-medium text-white hover:bg-slate-700">Next &rarr;</a>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
 </div>
+
+<script>
+(function () {
+  function hydratePlanSelect(sel) {
+    if (!sel || sel.dataset.planHydrated === '1') return;
+    var kind = sel.getAttribute('data-plan-lazy');
+    var tpl = document.getElementById(kind === 'priced' ? 'branch-plan-options-priced-tpl' : 'branch-plan-options-tpl');
+    if (!tpl) return;
+    var currentVal = sel.value;
+    var firstOption = sel.options.length ? sel.options[0].cloneNode(true) : null;
+    sel.innerHTML = '';
+    if (firstOption) sel.appendChild(firstOption);
+    sel.appendChild(tpl.content.cloneNode(true));
+    if (currentVal) sel.value = currentVal;
+    sel.dataset.planHydrated = '1';
+  }
+  document.addEventListener('focusin', function (e) {
+    if (e.target && e.target.matches('select[data-plan-lazy]')) hydratePlanSelect(e.target);
+  });
+  document.addEventListener('mousedown', function (e) {
+    if (e.target && e.target.matches('select[data-plan-lazy]')) hydratePlanSelect(e.target);
+  });
+})();
+</script>
 {% endblock %}
