@@ -46,7 +46,7 @@ from schemes.models import Plan, Scheme, SchemeSubBranch
 from schemes.services_plan_catalog import pull_plan_from_code
 from utils.easypay import generate_easypay_number_for_policy
 
-# Exact mapping of the 39 existing TFSG scheme tabs to live DB Scheme names.
+# Exact mapping of the 41 existing TFSG scheme tabs to live DB Scheme names.
 TFSG_SHEET_TO_SCHEME: dict[str, str] = {
     'Amabinda_TFSG': 'Amabinda',
     'Apex_TFSG': 'Apex Memorial Solutions',
@@ -55,6 +55,7 @@ TFSG_SHEET_TO_SCHEME: dict[str, str] = {
     'Buhlebenkosi_TFSG': 'Buhlebenkosi',
     'C&M_TFSG': 'C & M Funerals Douglas',
     'CJ Rhoda_TFSG': 'CJ Rhoda Funeral Services',
+    'Dandelion_TFGS': 'Dandelion',
     'Debt Review_TFSG': 'Debt Removal',
     'Dignified_TFSG': 'Dignify Funeral Solutions',
     'Ecclesia_TFSG': 'Ecclesa Funeral Services',
@@ -85,13 +86,12 @@ TFSG_SHEET_TO_SCHEME: dict[str, str] = {
     'Sodinga_TFSG': 'Sodinga Funeral',
     'Songiwe_TFSG': 'Songiwe Group',
     'StuurmanFuneral_TFSG': 'Stuurman Funeral Services',
+    'TFIBrokers_TFSG': 'TFI Brokers',
     'Tumi_TFSG': 'Tumi Funeral Home',
     'UMndeni_TFSG': 'Umndeni Funeral Parlour',
 }
 
 TFSG_SKIPPED_SHEETS: dict[str, str] = {
-    'Dandelion_TFGS': 'Not yet created under TFSG (skipped per user)',
-    'TFIBrokers_TFSG': 'Not yet created under TFSG (skipped per user)',
     'Mont Blanc_TFSG': 'Empty duplicate tab',
     'TFI Umbrella_TFSG': 'Empty tab',
 }

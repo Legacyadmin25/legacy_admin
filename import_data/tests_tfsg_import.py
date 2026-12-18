@@ -125,14 +125,25 @@ def _make_test_workbook(path: str) -> None:
         'CNT SINGLE MEMBER - (18 - 64) - R30 000', 30000, 99, '',
     ])
 
-    # 6. Skipped sheet
-    ws_skip = wb.create_sheet('Dandelion_TFGS')
-    ws_skip.append(HEADERS)
-    ws_skip.append([
+    # 6. Dandelion + TFI Brokers + empty skipped tab
+    ws_dan = wb.create_sheet('Dandelion_TFGS')
+    ws_dan.append(HEADERS)
+    ws_dan.append([
         'Dandelion', 'Head Office', 'DAN001', '2027-01-01', '2027-01-01', '2027-01-01',
-        'Main Member', 'Skipped', 'Person', '1980-01-01', '8001015000080', '', 46, 'Male',
+        'Main Member', 'Moyo', 'Grace', '1980-01-01', '8001015000080', '', 46, 'Female',
         '', '', '', '', '', 'Active', '', 'CNT SINGLE MEMBER - (18 - 64) - R30 000', 30000, 99, '',
     ])
+
+    ws_tfi = wb.create_sheet('TFIBrokers_TFSG')
+    ws_tfi.append(HEADERS)
+    ws_tfi.append([
+        'TFBrokers', 'TFI Brokers Head Office', 'TFI001', '2027-01-01', '2027-01-01', '2027-01-01',
+        'Main Member', 'Dlamini', 'Bongani', '1982-02-02', '8202025000082', '', 44, 'Male',
+        '', '', '', '', '', 'Active', '', 'CNT SINGLE MEMBER - (18 - 64) - R30 000', 30000, 99, '',
+    ])
+
+    ws_skip = wb.create_sheet('TFI Umbrella_TFSG')
+    ws_skip.append(HEADERS)
 
     wb.save(path)
 
@@ -207,6 +218,8 @@ class TFSGImportTests(TestCase):
             'Raise Up Cover',
             'Maake',
             'Maxxi Funerals',
+            'Dandelion',
+            'TFI Brokers',
         ):
             self.schemes[sname] = Scheme.objects.create(
                 branch=self.branch,
@@ -231,7 +244,7 @@ class TFSGImportTests(TestCase):
     def test_parse_cleaning_and_collisions(self):
         parsed = parse_tfsg_workbook(self.xlsx_path)
         self.assertEqual(len(parsed.skipped_tabs), 1)
-        self.assertEqual(parsed.skipped_tabs[0]['sheet_name'], 'Dandelion_TFGS')
+        self.assertEqual(parsed.skipped_tabs[0]['sheet_name'], 'TFI Umbrella_TFSG')
 
         bmn_pols = [b.policy_number for b in parsed.policies_by_scheme['BMN Funerals']]
         ler_pols = [b.policy_number for b in parsed.policies_by_scheme['Lerato Funeral Services']]
@@ -262,7 +275,7 @@ class TFSGImportTests(TestCase):
         dry_summary = execute_tfsg_import(parsed, branch_name='TFSG', apply=False)
         self.assertEqual(dry_summary['mode'], 'DRY_RUN')
         self.assertEqual(Policy.objects.count(), 0)
-        self.assertEqual(dry_summary['totals']['policies_created'], 7)
+        self.assertEqual(dry_summary['totals']['policies_created'], 9)
 
         # Write audit report smoke check
         out = write_tfsg_audit_workbook(parsed, dry_summary, self.audit_path)
@@ -271,8 +284,8 @@ class TFSGImportTests(TestCase):
         # Apply
         apply_summary = execute_tfsg_import(parsed, branch_name='TFSG', apply=True)
         self.assertEqual(apply_summary['mode'], 'APPLIED')
-        self.assertEqual(apply_summary['totals']['policies_created'], 7)
-        self.assertEqual(Policy.objects.count(), 7)
+        self.assertEqual(apply_summary['totals']['policies_created'], 9)
+        self.assertEqual(Policy.objects.count(), 9)
         self.assertEqual(Dependent.objects.count(), 3)  # Lethabo Sitetyana + 2 Vezi on Maake
         self.assertEqual(
             Policy.objects.get(membership_number='SG0000152').member.spouse_first_name,
@@ -285,10 +298,17 @@ class TFSGImportTests(TestCase):
         # Re-run apply to verify 100% idempotency
         reapply = execute_tfsg_import(parsed, branch_name='TFSG', apply=True)
         self.assertEqual(reapply['totals']['policies_created'], 0)
-        self.assertEqual(reapply['totals']['policies_updated'], 7)
+        self.assertEqual(reapply['totals']['policies_updated'], 9)
         self.assertEqual(reapply['totals']['dependents_created'], 0)
-        self.assertEqual(Policy.objects.count(), 7)
+        self.assertEqual(Policy.objects.count(), 9)
         self.assertEqual(Dependent.objects.count(), 3)
+
+    def test_filter_dandelion_and_tfibrokers_only(self):
+        parsed = parse_tfsg_workbook(self.xlsx_path, allowed_schemes={'Dandelion', 'TFI Brokers'})
+        self.assertEqual(parsed.schemes, ['Dandelion', 'TFI Brokers'])
+        summary = execute_tfsg_import(parsed, branch_name='TFSG', apply=True)
+        self.assertEqual(summary['totals']['policies_created'], 2)
+        self.assertEqual(Policy.objects.count(), 2)
 
     def test_missing_scheme_fails_fast(self):
         self.schemes['Maxxi Funerals'].delete()
