@@ -310,3 +310,29 @@ class TFSGImportTests(TestCase):
         # Missing file raises CommandError
         with self.assertRaises(CommandError):
             call_command('import_tfsg_master', file=self.xlsx_path + '.missing')
+
+    def test_same_policy_duplicate_blank_id_dependent_does_not_fail_bulk_create(self):
+        dup_path = os.path.join(self.tmpdir.name, 'tfsg_blank_id_dup.xlsx')
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = 'Maake_TFSG'
+        ws.append(HEADERS)
+        ws.append([
+            'Maake', 'Head office', 'MSFC-DUP-1', '2027-01-01', '2027-01-01', '2027-01-01',
+            'Main Member', 'Mokoena', 'Thabo', '1980-01-01', '8001015000080', '', 46, 'Male',
+            '', '', '', '', '', 'Active', '', 'CNT SINGLE MEMBER - (18 - 64) - R30 000', 30000, 99, '',
+        ])
+        for _ in range(2):
+            ws.append([
+                'Maake', 'Head office', 'MSFC-DUP-1', '2027-01-01', '2027-01-01', '2027-01-01',
+                'Child', 'Mokoena', 'Junior', '2015-05-05', '', '', 11, 'Male',
+                '', '', '', '', '', 'Active', '', '', None, None, '',
+            ])
+        wb.save(dup_path)
+
+        parsed = parse_tfsg_workbook(dup_path)
+        summary = execute_tfsg_import(parsed, branch_name='TFSG', apply=True)
+        self.assertEqual(summary['totals']['policies_created'], 1)
+        self.assertEqual(summary['totals']['dependents_created'], 1)
+        self.assertEqual(summary['totals']['dependents_updated'], 0)
+        self.assertEqual(Dependent.objects.filter(policy__membership_number='MSFC-DUP-1').count(), 1)

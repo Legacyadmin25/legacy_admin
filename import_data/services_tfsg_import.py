@@ -1276,8 +1276,9 @@ def execute_tfsg_import(
                             existing_dep.date_of_birth = dep.date_of_birth
                             existing_dep.cover_amount = dep_cover
                             existing_dep.premium_amount = dep_prem
-                            existing_dep.save()
-                            st['dependents_updated'] += 1
+                            if existing_dep.pk is not None:
+                                existing_dep.save()
+                                st['dependents_updated'] += 1
                         else:
                             nd = Dependent(
                                 policy=policy,
