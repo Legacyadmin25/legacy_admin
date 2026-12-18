@@ -119,10 +119,20 @@ def _clean_sa_id(value):
             cleaned = f'{Decimal(cleaned):.0f}'
         except (InvalidOperation, ValueError):
             pass
-    if len(cleaned) == 12 and cleaned.isdigit():
-        candidate = '0' + cleaned
-        if extract_dob_from_id(candidate) and luhn_sa_id_valid(candidate):
-            return candidate
+    if cleaned.isdigit():
+        if len(cleaned) == 12:
+            candidate = '0' + cleaned
+            if extract_dob_from_id(candidate) and luhn_sa_id_valid(candidate):
+                return candidate
+        elif 10 <= len(cleaned) <= 11:
+            candidate = cleaned.zfill(13)
+            if (
+                extract_dob_from_id(candidate)
+                and luhn_sa_id_valid(candidate)
+                and candidate[10] in ('0', '1')
+                and candidate[11] in ('8', '9')
+            ):
+                return candidate
     return cleaned
 
 

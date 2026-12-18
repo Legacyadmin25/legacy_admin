@@ -3049,3 +3049,98 @@ class AIBranchImportTests(TestCase):
         self.assertTrue(str(raw_id).startswith('gAAAA'))
         self.assertTrue(str(raw_spouse_id).startswith('gAAAA'))
         self.assertTrue(str(raw_dep_id).startswith('gAAAA'))
+
+    def test_clean_sa_id_leading_zero_recovery_and_in_place_reimport(self):
+        from import_data.views.ai_branch_import import _clean_sa_id
+
+        # 12-digit, 11-digit, and 10-digit Luhn-valid SA IDs restore 1, 2, or 3 leading zeros
+        self.assertEqual(_clean_sa_id('806061029088'), '0806061029088')
+        self.assertEqual(_clean_sa_id('12175562086'), '0012175562086')
+        self.assertEqual(_clean_sa_id('3250306085'), '0003250306085')
+
+        # 11-digit Lesotho National IDs must remain unaltered
+        self.assertEqual(_clean_sa_id('55266134626'), '55266134626')
+        self.assertEqual(_clean_sa_id('38255218721'), '38255218721')
+        self.assertEqual(_clean_sa_id('12259249925'), '12259249925')
+
+        # Existing dependent saved with 10-digit stripped SA ID updates IN PLACE when re-imported cleanly
+        member = Member.objects.create(
+            first_name='Sipho',
+            last_name='Dlamini',
+            id_number='9001015009087',
+            gender='Male',
+            date_of_birth=date(1990, 1, 1),
+            phone_number='0821234567',
+        )
+        policy = Policy.objects.create(
+            member=member,
+            scheme=self.scheme,
+            plan=self.plan,
+            policy_number='ABS902',
+            membership_number='ABS902',
+            start_date=date(2026, 4, 1),
+            cover_date=date(2026, 12, 1),
+            payment_method='EFT',
+            cover_amount=Decimal('15000.00'),
+            premium_amount=Decimal('65.00'),
+        )
+        dep_stripped = Dependent.objects.create(
+            policy=policy,
+            relationship='Child',
+            first_name='Karabo',
+            last_name='Dlamini',
+            id_number='3250306085',
+            gender='Female',
+            date_of_birth=date(2000, 3, 25),
+            cover_amount=Decimal('15000.00'),
+            premium_amount=Decimal('0.00'),
+        )
+        initial_dep_count = policy.dependents.count()
+
+        wb = Workbook()
+        ws = wb.active
+        ws.title = 'Agape_LGGS'
+        ws.append([
+            'Scheme Name', 'Policy Number', 'Relationship Type', 'Full Names',
+            'Surname', 'ID Number', 'Date Of Birth', 'Gender', 'Plan Name',
+        ])
+        ws.append([
+            self.scheme.name, 'ABS902', 'Main member', member.first_name,
+            member.last_name, member.id_number, '1990-01-01', 'Male', self.plan.name,
+        ])
+        ws.append([
+            self.scheme.name, 'ABS902', 'Child', 'Karabo',
+            'Dlamini', '0003250306085', '2000-03-25', 'Female', self.plan.name,
+        ])
+        buf = io.BytesIO()
+        wb.save(buf)
+
+        upload = SimpleUploadedFile(
+            'reimport_leading_zero.xlsx',
+            buf.getvalue(),
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+        resp = self.client.post(
+            reverse('import_data:branch_ai_import'),
+            {
+                'branch': str(self.branch.pk),
+                'default_scheme': str(self.scheme.pk),
+                'ai_provider': 'heuristic',
+                'import_file': upload,
+            },
+        )
+        self.assertEqual(resp.status_code, 302)
+        batch = BranchAIImportBatch.objects.order_by('-id').first()
+        commit_resp = self.client.post(
+            reverse('import_data:branch_ai_import_commit', args=[batch.pk]),
+            {
+                'commit_options_submitted': '1',
+                'commit_scheme_id': str(self.scheme.pk),
+                'skip_errors': 'on',
+            },
+            follow=True,
+        )
+        self.assertEqual(commit_resp.status_code, 200)
+        dep_stripped.refresh_from_db()
+        self.assertEqual(dep_stripped.id_number, '0003250306085')
+        self.assertEqual(policy.dependents.count(), initial_dep_count)
