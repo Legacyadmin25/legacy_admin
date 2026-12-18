@@ -205,9 +205,18 @@ def plan_catalog_view(request):
         key=lambda g: (g['underwriter'].lower(), g['plan_group'].lower()),
     )
 
+    all_visible_plan_ids = [plan.pk for plan in catalog_plans]
+    all_missing_plan_ids = (
+        [plan.pk for plan in catalog_plans if not plan.already_in_target]
+        if selected_target_scheme
+        else []
+    )
+
     return render(request, 'schemes/plan_catalog.html', {
         'catalog_plans': catalog_plans,
         'grouped_catalog': grouped_catalog,
+        'all_visible_plan_ids': all_visible_plan_ids,
+        'all_missing_plan_ids': all_missing_plan_ids,
         'total_matching_count': len(catalog_plans),
         'master_count': master_count,
         'all_count': all_count,

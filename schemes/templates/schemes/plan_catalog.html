@@ -21,12 +21,14 @@
   retailRate: '',
   binderRate: '',
   selectedIds: [],
+  allPlanIds: {{ all_visible_plan_ids|safe }},
+  allMissingPlanIds: {{ all_missing_plan_ids|safe }},
   bulkGroupLabel: '',
   bulkGroupIds: [],
   bulkTargetScheme: '{{ target_scheme_id|default:'' }}',
   openGroups: {
     {% for grp in grouped_catalog %}
-      'g{{ forloop.counter0 }}': {% if search or plan_group_filter or grouped_catalog|length <= 3 %}true{% else %}{% if forloop.first %}true{% else %}false{% endif %}{% endif %}{% if not forloop.last %},{% endif %}
+      'g{{ forloop.counter0 }}': {% if search or plan_group_filter or grouped_catalog|length == 1 %}true{% else %}false{% endif %}{% if not forloop.last %},{% endif %}
     {% endfor %}
   },
   toggleGroup(key) {
@@ -37,6 +39,15 @@
   },
   collapseAll() {
     Object.keys(this.openGroups).forEach(k => { this.openGroups[k] = false; });
+  },
+  isAllSelected() {
+    return this.allPlanIds.length > 0 && this.allPlanIds.every(id => this.selectedIds.includes(id));
+  },
+  toggleSelectAll() {
+    this.selectedIds = this.isAllSelected() ? [] : [...this.allPlanIds];
+  },
+  selectAllMissing() {
+    this.selectedIds = [...this.allMissingPlanIds];
   },
   isGroupSelected(ids) {
     return ids.length > 0 && ids.every(id => this.selectedIds.includes(id));
@@ -86,8 +97,8 @@
 
     <div class="flex flex-wrap items-center gap-2">
       {% if is_exec_admin %}
-      <div class="relative" @click.away="importMenuOpen = false">
-        <button type="button" @click="importMenuOpen = !importMenuOpen"
+      <div class="relative" @click.away="importMenuOpen = false" @keydown.escape.window="importMenuOpen = false">
+        <button type="button" @click="importMenuOpen = !importMenuOpen; ratesMenuOpen = false"
                 class="inline-flex items-center rounded-lg border border-indigo-400/50 bg-indigo-950/70 px-3.5 py-2 text-xs font-semibold text-indigo-100 hover:bg-indigo-900/80">
           <i class="fa-solid fa-cloud-arrow-up mr-1.5 text-indigo-300"></i> Import &amp; Templates
           <i class="fa-solid fa-chevron-down ml-1.5 text-[10px]"></i>
@@ -110,8 +121,8 @@
       </div>
       {% endif %}
 
-      <div class="relative" @click.away="ratesMenuOpen = false">
-        <button type="button" @click="ratesMenuOpen = !ratesMenuOpen"
+      <div class="relative" @click.away="ratesMenuOpen = false" @keydown.escape.window="ratesMenuOpen = false">
+        <button type="button" @click="ratesMenuOpen = !ratesMenuOpen; importMenuOpen = false"
                 class="inline-flex items-center rounded-lg border border-slate-600 bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-100 hover:bg-slate-700">
           <i class="fa-solid fa-tags mr-1.5 text-emerald-400"></i> Rate Sheets &amp; Pricing
           <i class="fa-solid fa-chevron-down ml-1.5 text-[10px]"></i>
@@ -258,17 +269,38 @@
     {% endif %}
   </div>
 
-  <!-- Summary Status Line -->
+  <!-- Summary Status Line & One-Click Select All -->
   <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-    <span>
-      Showing <strong class="text-white">{{ total_matching_count }}</strong> plan(s) across
-      <strong class="text-white">{{ grouped_catalog|length }}</strong> product group(s)
-      {% if selected_target_scheme %}
-        &middot; Checking availability against <strong class="text-indigo-300">{{ selected_target_scheme.name }}</strong>
+    <div class="flex flex-wrap items-center gap-3">
+      {% if can_pull and total_matching_count > 0 %}
+      <label class="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-200 cursor-pointer hover:border-indigo-500/60 mb-0">
+        <input type="checkbox"
+               :checked="isAllSelected()"
+               @change="toggleSelectAll()"
+               class="!w-3.5 !h-3.5 rounded text-indigo-500">
+        <span x-text="isAllSelected() ? 'Deselect All ({{ total_matching_count }})' : 'Select All ({{ total_matching_count }})'"></span>
+      </label>
+      {% if selected_target_scheme and all_missing_plan_ids %}
+      <button type="button" @click="selectAllMissing()"
+              class="rounded-lg border border-emerald-500/40 bg-emerald-950/60 px-2.5 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-900/60">
+        Select Missing ({{ all_missing_plan_ids|length }})
+      </button>
       {% endif %}
-    </span>
+      <span x-cloak x-show="selectedIds.length > 0" class="inline-flex items-center gap-1.5 text-indigo-300 font-semibold">
+        <span x-text="selectedIds.length"></span> selected
+        <button type="button" @click="selectedIds = []" class="text-slate-400 hover:text-white underline ml-1">Clear</button>
+      </span>
+      {% endif %}
+      <span>
+        Showing <strong class="text-white">{{ total_matching_count }}</strong> plan(s) across
+        <strong class="text-white">{{ grouped_catalog|length }}</strong> product group(s)
+        {% if selected_target_scheme %}
+          &middot; Checking availability against <strong class="text-indigo-300">{{ selected_target_scheme.name }}</strong>
+        {% endif %}
+      </span>
+    </div>
     {% if can_pull %}
-    <span class="text-slate-400">Tip: Tick checkboxes or click <strong class="text-indigo-300">Pull Group</strong> to copy plans into a scheme in bulk.</span>
+    <span class="text-slate-400">Tip: Use <strong class="text-indigo-300">Select All</strong>, tick a group checkbox, or click <strong class="text-indigo-300">Pull Group</strong>.</span>
     {% endif %}
   </div>
 
@@ -289,7 +321,7 @@
           <button type="button" @click="toggleGroup('g{{ forloop.counter0 }}')" class="flex items-center gap-2.5 text-left">
             <i class="fa-solid fa-chevron-right text-xs text-gray-500 transition-transform"
                :class="openGroups['g{{ forloop.counter0 }}'] ? 'rotate-90 text-indigo-600' : ''"></i>
-            <span class="rounded bg-slate-200 px-2 py-0.5 text-[11px] font-bold text-slate-800">{{ grp.underwriter }}</span>
+            <span class="rounded border border-slate-600 bg-slate-800 px-2 py-0.5 text-[11px] font-bold text-slate-200">{{ grp.underwriter }}</span>
             <span class="text-sm font-bold text-gray-900">{{ grp.plan_group }}</span>
             <span class="rounded-full bg-indigo-100 px-2.5 py-0.5 text-xs font-semibold text-indigo-800">{{ grp.count }} plan{{ grp.count|pluralize }}</span>
             {% if selected_target_scheme and grp.already_count > 0 %}

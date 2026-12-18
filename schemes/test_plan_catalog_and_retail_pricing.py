@@ -1073,6 +1073,9 @@ class PlanCatalogAndParlourRetailPricingTests(TestCase):
         html = resp.content.decode('utf-8')
         self.assertIn('Bulk Pull', html)
         self.assertIn('Show Cost Breakdown', html)
+        self.assertIn('toggleSelectAll()', html)
+        self.assertIn('allPlanIds:', html)
+        self.assertNotIn('bg-slate-200 px-2 py-0.5 text-[11px] font-bold text-slate-800', html)
         self.assertNotIn('Net Risk', html)
 
         # 2. Bulk pull clones multiple plans into Ubuntu Parlour Scheme in one POST
