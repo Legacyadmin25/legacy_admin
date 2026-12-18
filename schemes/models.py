@@ -323,6 +323,51 @@ class Plan(models.Model):
             return self.scheme.branch
         return None
 
+    @property
+    def insurer_plan_name(self):
+        """Original Master Plan name reported to the insurer when linked to a central master plan."""
+        if self.master_plan_id:
+            return self.master_plan.name or self.name or ''
+        return self.name or ''
+
+    @property
+    def insurer_plan_code(self):
+        """Original Master Product Code reported to the insurer when linked."""
+        if self.master_plan_id:
+            return self.master_plan.template_code or self.template_code or ''
+        return self.template_code or ''
+
+    @property
+    def insurer_underwriter(self):
+        """Underwriter reported to the insurer (Master Plan fallback)."""
+        if self.master_plan_id:
+            return self.master_plan.underwriter or self.underwriter or ''
+        return self.underwriter or ''
+
+    @property
+    def insurer_uw_cover(self):
+        """Full underwriting cover reported to the insurer (even if client cover is lower)."""
+        uw = Decimal(self.main_uw_cover or 0)
+        if uw > Decimal('0'):
+            return uw
+        if self.master_plan_id:
+            master_uw = Decimal(self.master_plan.main_uw_cover or self.master_plan.main_cover or 0)
+            if master_uw > Decimal('0'):
+                return master_uw
+        return Decimal(self.main_cover or 0)
+
+    @property
+    def is_bespoke_linked(self):
+        """True when a scheme plan customizes name, service/cash type, or lesser client cover over its master plan."""
+        if not self.master_plan_id:
+            return False
+        master = self.master_plan
+        return bool(
+            (self.name or '').strip().lower() != (master.name or '').strip().lower()
+            or self.policy_type != master.policy_type
+            or Decimal(self.main_cover or 0) != Decimal(self.main_uw_cover or 0)
+        )
+
     def __str__(self):
         return self.name
 

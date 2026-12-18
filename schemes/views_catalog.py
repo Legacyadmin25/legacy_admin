@@ -29,8 +29,10 @@ from schemes.services_plan_catalog import (
     sync_plan_rules_from_master,
 )
 from schemes.services_plan_excel import (
+    build_bespoke_scheme_products_template_workbook,
     build_branch_safe_rate_sheet_workbook,
     build_executive_master_template_workbook,
+    import_bespoke_scheme_products_workbook,
     import_branch_safe_rate_sheet_workbook,
     import_executive_master_workbook,
     workbook_to_bytes,
@@ -418,6 +420,89 @@ def import_branch_rate_sheet_view(request):
         messages.error(request, f'Branch Rate Sheet import failed: {err}')
     except Exception as exc:
         messages.error(request, f'Branch Rate Sheet import failed: {exc}')
+
+    return redirect('schemes:plan_catalog')
+
+
+@login_required
+def download_bespoke_products_template_view(request):
+    """
+    Branch Owner & Admin: Download a 3-tab Bespoke Scheme Products template (.xlsx)
+    to link scheme-specific Service/Cash products and custom client cover amounts
+    to central Clientele / RMA Master Codes.
+    """
+    user = request.user
+    if not _can_pull_catalog_plans(user):
+        raise PermissionDenied('Only Branch Owners and Administrators can download Bespoke Products templates.')
+
+    underwriter = (request.GET.get('underwriter') or '').strip()
+    branch_filter = (request.GET.get('branch') or '').strip()
+    plan_group = (request.GET.get('plan_group') or '').strip()
+    scheme_id = (request.GET.get('scheme') or '').strip()
+
+    target_scheme = None
+    if scheme_id.isdigit():
+        target_scheme = get_user_schemes(user).filter(pk=int(scheme_id)).first()
+
+    plans_qs = get_central_catalog_plans(
+        user=user,
+        underwriter=underwriter,
+        branch_id=branch_filter or None,
+        plan_type_group=plan_group,
+        master_only=True,
+    )
+
+    wb = build_bespoke_scheme_products_template_workbook(plans_qs, target_scheme=target_scheme)
+    data = workbook_to_bytes(wb)
+    resp = HttpResponse(
+        data,
+        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    )
+    resp['Content-Disposition'] = 'attachment; filename="bespoke_scheme_products_template.xlsx"'
+    return resp
+
+
+@login_required
+@require_POST
+def import_bespoke_products_view(request):
+    """Branch Owner & Admin: Upload a completed Bespoke Scheme Products (.xlsx) workbook."""
+    user = request.user
+    if not _can_pull_catalog_plans(user):
+        raise PermissionDenied('Only Branch Owners and Administrators can upload Bespoke Products.')
+
+    sheet_file = request.FILES.get('bespoke_sheet_file')
+    scheme_id = (request.POST.get('target_scheme') or '').strip()
+    update_existing = request.POST.get('update_existing') == 'on'
+
+    if not sheet_file:
+        messages.error(request, 'Please select a completed Bespoke Products Excel (.xlsx) file to upload.')
+        return redirect('schemes:plan_catalog')
+
+    accessible_schemes = get_user_schemes(user)
+    target_scheme = get_object_or_404(accessible_schemes, pk=scheme_id)
+
+    try:
+        result = import_bespoke_scheme_products_workbook(
+            sheet_file,
+            target_scheme=target_scheme,
+            update_existing=update_existing,
+            user=user,
+            request=request,
+        )
+        messages.success(
+            request,
+            f'Bespoke Products applied to "{target_scheme.name}": {result["created"]} plan(s) created, '
+            f'{result["updated"]} updated, {result["skipped"]} skipped.',
+        )
+        for err in result['errors'][:8]:
+            messages.warning(request, err)
+        if len(result['errors']) > 8:
+            messages.warning(request, f'... and {len(result["errors"]) - 8} more row error(s).')
+    except (ValidationError, ValueError, PermissionDenied) as exc:
+        err = '; '.join(exc.messages) if isinstance(exc, ValidationError) else str(exc)
+        messages.error(request, f'Bespoke Products import failed: {err}')
+    except Exception as exc:
+        messages.error(request, f'Bespoke Products import failed: {exc}')
 
     return redirect('schemes:plan_catalog')
 

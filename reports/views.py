@@ -440,12 +440,12 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
         policy_num = policy.policy_number or policy.unique_policy_number or ''
         uw_membership_num = policy.uw_membership_number or ''
         plan_name = plan.name if plan else ''
-        plan_code = plan.template_code if plan else ''
+        plan_code = plan.insurer_plan_code if plan else ''
         product_type = plan.get_policy_type_display() if plan else ''
         retail_rate = float(plan.premium if plan else (policy.premium_amount or 0))
         cover_amount = float(plan.main_cover if plan else (policy.cover_amount or 0))
         gross_uw_premium = float(plan.main_uw_premium if plan else 0)
-        uw_cover = float(plan.main_uw_cover if plan else 0)
+        uw_cover = float(plan.insurer_uw_cover if plan else 0)
         payment_method = policy.get_payment_method_display() if policy.payment_method else ''
         agent_name = agent.full_name if agent else ''
         agent_code = agent.code if agent else ''
@@ -750,6 +750,7 @@ def build_lggs_schedule_workbook(policies):
         plan = policy.plan
         scheme = policy.scheme
         rates = get_plan_rate_breakdown(plan, policy)
+        insurer_plan_name = plan.insurer_plan_name if plan else ''
         main_age = calculate_age(member.date_of_birth) if member else ''
         _, dq_notes = validate_insured_life(
             relationship='Main member',
@@ -758,7 +759,7 @@ def build_lggs_schedule_workbook(policies):
             id_number=member.id_number if member else '',
             passport_number=member.passport_number if member else '',
             dob=member.date_of_birth if member else None,
-            plan_name=plan.name if plan else '',
+            plan_name=insurer_plan_name,
         )
         province_val = ''
         if scheme and scheme.province:
@@ -788,7 +789,7 @@ def build_lggs_schedule_workbook(policies):
             (member.physical_address_postal_code or '') if member else '',
             policy.get_status_display(),
             (member.phone_number or '') if member else '',
-            plan.name if plan else '',
+            insurer_plan_name,
             float(rates['underwriter_cover']),
             float(rates['underwriter_premium']),
             dq_notes,
@@ -825,8 +826,8 @@ def build_lggs_schedule_workbook(policies):
                 '', '', '', '', '',
                 policy.get_status_display(),
                 member.spouse_phone_number or '',
-                plan.name if plan else '',
-                float(sp_tier['uw_cover']) if sp_tier else float(rates['underwriter_cover']),
+                insurer_plan_name,
+                float(sp_tier['uw_cover']) if (sp_tier and sp_tier.get('uw_cover')) else float(rates['underwriter_cover']),
                 float(sp_tier['uw_premium']) if sp_tier else 0.0,
                 sp_notes,
             ])
@@ -860,8 +861,8 @@ def build_lggs_schedule_workbook(policies):
                 '', '', '', '', '',
                 policy.get_status_display(),
                 '',
-                plan.name if plan else '',
-                float(dep_tier['uw_cover']) if dep_tier else float(rates['underwriter_cover']),
+                insurer_plan_name,
+                float(dep_tier['uw_cover']) if (dep_tier and dep_tier.get('uw_cover')) else float(rates['underwriter_cover']),
                 float(dep_tier['uw_premium']) if dep_tier else 0.0,
                 dep_notes,
             ])
@@ -1387,7 +1388,7 @@ def all_members_report(request):
 
     policies = filter_by_user_scope(
         Policy.objects.select_related(
-            'member', 'scheme', 'scheme__branch', 'plan', 'underwritten_by'
+            'member', 'scheme', 'scheme__branch', 'plan', 'plan__master_plan', 'underwritten_by'
         ).prefetch_related('dependents', 'beneficiaries', 'plan__tiers', 'plan__plan_tiers').annotate(
             dependents_count=Count('dependents', distinct=True),
             beneficiaries_count=Count('beneficiaries', distinct=True),
@@ -1550,7 +1551,7 @@ def payment_allocation_report(request):
     payment_allocation = payment_allocation_model()
 
     allocations = payment_allocation.objects.select_related(
-        'payment', 'member', 'policy', 'scheme', 'branch', 'plan', 'agent'
+        'payment', 'member', 'policy', 'scheme', 'branch', 'plan', 'plan__master_plan', 'agent'
     ).filter(
         payment__status='COMPLETED',
         allocation_status='ALLOCATED',
@@ -1696,7 +1697,7 @@ def insurer_bordereau_report(request):
     payment_allocation = payment_allocation_model()
 
     allocations = payment_allocation.objects.select_related(
-        'payment', 'member', 'policy', 'scheme', 'branch', 'plan', 'agent'
+        'payment', 'member', 'policy', 'scheme', 'branch', 'plan', 'plan__master_plan', 'agent'
     ).filter(
         payment__status='COMPLETED',
         allocation_status='ALLOCATED',
@@ -1725,7 +1726,7 @@ def insurer_bordereau_report(request):
     allocations = allocations.order_by('scheme__name', 'policy__policy_number', 'payment__date')
 
     candidate_policies = filter_by_user_scope(
-        Policy.objects.select_related('member', 'scheme', 'scheme__branch', 'plan', 'underwritten_by'),
+        Policy.objects.select_related('member', 'scheme', 'scheme__branch', 'plan', 'plan__master_plan', 'underwritten_by'),
         request.user,
         Policy,
     )
@@ -1741,7 +1742,7 @@ def insurer_bordereau_report(request):
         title = f"Insurer Bordereau - {month_label}"
         headers = [
             'Policy Number', 'UW Policy Number', 'Base Policy', 'Sub-Policy', 'Scheme', 'Sub-Branch', 'Underwriter',
-            'Main Member', 'Plan Type', 'Plan Code', 'Wholesale Premium',
+            'Main Member', 'Plan Type', 'Plan Code', 'Underwriter Cover', 'Wholesale Premium',
             'Underwriter Payable', 'Legacy Guard Portion', 'Net Margin %', 'Agent Commission',
         ]
         export_rows = [
@@ -1756,6 +1757,7 @@ def insurer_bordereau_report(request):
                 r['main_member'],
                 r['plan_name'],
                 r['plan_code'],
+                float(r.get('underwriter_cover', 0) or 0),
                 float(r['wholesale_premium']),
                 float(r['underwriter_payable']),
                 float(r['legacy_guard_portion']),

@@ -1175,3 +1175,164 @@ class PlanCatalogAndParlourRetailPricingTests(TestCase):
         self.assertIn('Show on DIY', ws_html)
         self.assertNotIn('Net Risk', ws_html)
         self.assertNotIn('Binder Rate', ws_html)
+
+    def test_bespoke_scheme_products_template_download_and_import_and_sync(self):
+        from schemes.services_plan_catalog import sync_plan_rules_from_master
+
+        cnt_master = Plan.objects.create(
+            name='CNT FAMILY PLAN - (18 - 64) - R30 000',
+            plan_type_group='CLIENTELE FAMILY',
+            template_code='CNTFAM1864R30K',
+            is_master_template=True,
+            catalog_scope='branch',
+            master_branch=self.branch,
+            scheme=self.hq_scheme,
+            underwriter='Clientele',
+            policy_type='cash',
+            premium=Decimal('180.00'),
+            main_premium=Decimal('180.00'),
+            main_cover=Decimal('30000.00'),
+            main_uw_cover=Decimal('30000.00'),
+            main_uw_premium=Decimal('95.00'),
+            binder_rate=Decimal('110.00'),
+            waiting_period=6,
+            lapse_period=2,
+            spouses_allowed=1,
+            children_allowed=6,
+            extended_allowed=0,
+        )
+        PlanMemberTier.objects.create(
+            plan=cnt_master,
+            user_type='Spouse',
+            age_from=18,
+            age_to=64,
+            cover=Decimal('30000.00'),
+            premium=Decimal('0.00'),
+            underwriter_cover=Decimal('30000.00'),
+            underwriter_premium=Decimal('0.00'),
+            binder_rate=Decimal('0.00'),
+        )
+        rma_master = Plan.objects.create(
+            name='RMA SINGLE MEMBER - (18 - 64) - R20 000',
+            plan_type_group='RMA SINGLE',
+            template_code='RMASM1864R20K',
+            is_master_template=True,
+            catalog_scope='branch',
+            master_branch=self.branch,
+            scheme=self.hq_scheme,
+            underwriter='RMA',
+            policy_type='cash',
+            premium=Decimal('120.00'),
+            main_premium=Decimal('120.00'),
+            main_cover=Decimal('20000.00'),
+            main_uw_cover=Decimal('20000.00'),
+            main_uw_premium=Decimal('60.00'),
+            binder_rate=Decimal('75.00'),
+            waiting_period=6,
+            lapse_period=2,
+        )
+
+        # 1. Branch Owner downloads 3-tab Bespoke Products Template with ZERO Net Risk leakage
+        self.client.force_login(self.branch_user)
+        dl_resp = self.client.get(reverse('schemes:download_bespoke_products_template'))
+        self.assertEqual(dl_resp.status_code, 200)
+        wb_dl = openpyxl.load_workbook(io.BytesIO(dl_resp.content))
+        self.assertEqual(wb_dl.sheetnames, ['Bespoke Products', 'Master Code Reference', 'Instructions'])
+
+        ws_ref = wb_dl['Master Code Reference']
+        ref_headers = [ws_ref.cell(row=1, column=c).value for c in range(1, ws_ref.max_column + 1)]
+        self.assertNotIn('Underwriter Premium', ref_headers)
+        self.assertNotIn('Net Risk Rate', ref_headers)
+        ref_codes = [ws_ref.cell(row=r, column=2).value for r in range(2, ws_ref.max_row + 1)]
+        self.assertIn('CNTFAM1864R30K', ref_codes)
+        self.assertIn('RMASM1864R20K', ref_codes)
+
+        # 2. Upload 2 bespoke Service products sharing the SAME Clientele code + 1 RMA product + 1 invalid ClientCover > UW Cover row
+        wb_up = openpyxl.Workbook()
+        ws_up = wb_up.active
+        ws_up.title = 'Bespoke Products'
+        ws_up.append([
+            'Master Product Code*', 'Underwriter', 'Bespoke Product Name*', 'Policy Type (Service/Cash)*',
+            'Client Cover Amount*', 'Cash Payout (Optional)', 'Wholesale Rate (Scheme Cost)',
+            'Retail Selling Price*', 'Joining Fee', 'Admin Fee', 'Scheme Fee', 'Agent Commission',
+            'Service Benefits / Description', 'Include (YES/NO)',
+        ])
+        ws_up.append([
+            'CNTFAM1864R30K', 'Clientele', 'Ubuntu Silver Service Plan', 'Service',
+            15000, 2000, 125, 195, 50, 10, 5, 15, 'Silver coffin + hearse + family car', 'YES',
+        ])
+        ws_up.append([
+            'CNTFAM1864R30K', 'Clientele', 'Ubuntu Bronze Service Plan', 'Service',
+            10000, 1000, 115, 165, 50, 10, 5, 10, 'Standard coffin + hearse service', 'YES',
+        ])
+        ws_up.append([
+            'RMASM1864R20K', 'RMA', 'Ubuntu Dignity Service', 'Service',
+            12000, 0, 85, 130, 0, 0, 0, 0, 'RMA-backed bespoke funeral service', 'YES',
+        ])
+        ws_up.append([
+            'CNTFAM1864R30K', 'Clientele', 'Invalid Overcover Service', 'Service',
+            45000, 0, 125, 195, 0, 0, 0, 0, 'Should fail validation', 'YES',
+        ])
+        buf = io.BytesIO()
+        wb_up.save(buf)
+        buf.seek(0)
+
+        upload = SimpleUploadedFile(
+            'bespoke_products.xlsx',
+            buf.getvalue(),
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+        up_resp = self.client.post(
+            reverse('schemes:import_bespoke_products'),
+            {
+                'target_scheme': self.parlour_scheme.pk,
+                'bespoke_sheet_file': upload,
+                'update_existing': 'on',
+            },
+            follow=True,
+        )
+        self.assertEqual(up_resp.status_code, 200)
+        page_text = up_resp.content.decode('utf-8')
+        self.assertIn('3 plan(s) created', page_text)
+        self.assertIn('cannot exceed Master Underwriting Cover', page_text)
+
+        self.assertFalse(Plan.objects.filter(scheme=self.parlour_scheme, name='Invalid Overcover Service').exists())
+
+        silver = Plan.objects.get(scheme=self.parlour_scheme, name='Ubuntu Silver Service Plan')
+        bronze = Plan.objects.get(scheme=self.parlour_scheme, name='Ubuntu Bronze Service Plan')
+        dignity = Plan.objects.get(scheme=self.parlour_scheme, name='Ubuntu Dignity Service')
+
+        self.assertEqual(silver.master_plan_id, cnt_master.pk)
+        self.assertEqual(bronze.master_plan_id, cnt_master.pk)
+        self.assertEqual(dignity.master_plan_id, rma_master.pk)
+
+        self.assertEqual(silver.policy_type, 'service')
+        self.assertEqual(silver.main_cover, Decimal('15000.00'))
+        self.assertEqual(silver.main_uw_cover, Decimal('30000.00'))
+        self.assertEqual(silver.main_uw_premium, Decimal('95.00'))
+        self.assertEqual(silver.binder_rate, Decimal('110.00'))
+        self.assertEqual(silver.wholesale_rate, Decimal('125.00'))
+        self.assertEqual(silver.premium, Decimal('195.00'))
+        self.assertEqual(silver.insurer_plan_name, 'CNT FAMILY PLAN - (18 - 64) - R30 000')
+        self.assertEqual(silver.insurer_plan_code, 'CNTFAM1864R30K')
+        self.assertEqual(silver.insurer_uw_cover, Decimal('30000.00'))
+        self.assertTrue(silver.is_bespoke_linked)
+
+        # Cloned Spouse tier caps client cover to R15k while keeping R30k UW cover
+        sp_tier = PlanMemberTier.objects.get(plan=silver, user_type='Spouse')
+        self.assertEqual(sp_tier.cover, Decimal('15000.00'))
+        self.assertEqual(sp_tier.underwriter_cover, Decimal('30000.00'))
+
+        # 3. Syncing rules from Master updates waiting_period without overwriting bespoke name/service/client cover
+        cnt_master.waiting_period = 3
+        cnt_master.save()
+        sync_plan_rules_from_master(silver, sync_tiers=True, user=self.branch_user)
+        silver.refresh_from_db()
+        sp_tier.refresh_from_db()
+        self.assertEqual(silver.waiting_period, 3)
+        self.assertEqual(silver.name, 'Ubuntu Silver Service Plan')
+        self.assertEqual(silver.policy_type, 'service')
+        self.assertEqual(silver.main_cover, Decimal('15000.00'))
+        self.assertEqual(silver.main_uw_cover, Decimal('30000.00'))
+        self.assertEqual(sp_tier.cover, Decimal('15000.00'))
+        self.assertEqual(sp_tier.underwriter_cover, Decimal('30000.00'))

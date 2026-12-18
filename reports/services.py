@@ -130,6 +130,9 @@ def get_plan_rate_breakdown(plan, policy=None):
         retail_cover = Decimal(getattr(policy, 'cover_amount', 0) or 0)
         return {
             'underwriter': '',
+            'insurer_plan_name': '',
+            'insurer_plan_code': '',
+            'client_plan_name': '',
             'retail_premium': retail_prem,
             'retail_cover': retail_cover,
             'net_risk_rate': zero,
@@ -161,7 +164,7 @@ def get_plan_rate_breakdown(plan, policy=None):
     retail_premium = Decimal(plan.premium or plan.main_premium or (policy.premium_amount if policy else 0) or 0)
     retail_cover = Decimal(plan.main_cover or (policy.cover_amount if policy else 0) or 0)
     net_risk_rate = Decimal(plan.main_uw_premium or 0)
-    uw_cover = Decimal(plan.main_uw_cover or 0)
+    uw_cover = plan.insurer_uw_cover
     raw_binder = Decimal(getattr(plan, 'binder_rate', 0) or 0)
     binder_rate = raw_binder if raw_binder > zero else net_risk_rate
     admin_fee = Decimal(plan.admin_fee or 0)
@@ -216,7 +219,10 @@ def get_plan_rate_breakdown(plan, policy=None):
     )
 
     return {
-        'underwriter': plan.underwriter or '',
+        'underwriter': plan.insurer_underwriter,
+        'insurer_plan_name': plan.insurer_plan_name,
+        'insurer_plan_code': plan.insurer_plan_code,
+        'client_plan_name': plan.name or '',
         'retail_premium': retail_premium,
         'retail_cover': retail_cover,
         'net_risk_rate': net_risk_rate,
@@ -300,7 +306,7 @@ def find_related_sub_policies(policy, candidate_queryset=None):
     from members.models import Policy
 
     qs = candidate_queryset if candidate_queryset is not None else Policy.objects.select_related(
-        'member', 'scheme', 'scheme__branch', 'plan', 'underwritten_by'
+        'member', 'scheme', 'scheme__branch', 'plan', 'plan__master_plan', 'underwritten_by'
     )
     base_no = policy.base_policy_number or Policy.extract_base_policy_number(
         policy.membership_number or policy.policy_number or ''
@@ -330,6 +336,7 @@ def build_insurer_bordereau_rows(allocations_qs, expand_sub_policies=True, candi
         # Primary paid policy row from allocation snapshot
         if policy.pk not in seen_policy_ids:
             seen_policy_ids.add(policy.pk)
+            primary_plan = allocation.plan or policy.plan
             wholesale = allocation.wholesale_amount
             uw_payable = Decimal(allocation.underwriter_premium or 0)
             lg_portion = allocation.legacy_guard_portion
@@ -343,10 +350,12 @@ def build_insurer_bordereau_rows(allocations_qs, expand_sub_policies=True, candi
                 'scheme_name': allocation.scheme.name if allocation.scheme else '',
                 'sub_branch': policy.member_branch or '',
                 'branch_name': allocation.branch.name if allocation.branch else '',
-                'underwriter': allocation.underwriter_name or (allocation.plan.underwriter if allocation.plan else ''),
+                'underwriter': allocation.underwriter_name or (primary_plan.insurer_underwriter if primary_plan else ''),
                 'main_member': f"{allocation.member.first_name} {allocation.member.last_name}".strip(),
-                'plan_name': allocation.product_name or (allocation.plan.name if allocation.plan else ''),
-                'plan_code': allocation.plan.template_code if allocation.plan else '',
+                'plan_name': primary_plan.insurer_plan_name if primary_plan else (allocation.product_name or ''),
+                'client_plan_name': allocation.product_name or (primary_plan.name if primary_plan else ''),
+                'plan_code': primary_plan.insurer_plan_code if primary_plan else '',
+                'underwriter_cover': primary_plan.insurer_uw_cover if primary_plan else Decimal('0.00'),
                 'payment_date': allocation.payment.date,
                 'payment_method': allocation.payment.get_payment_method_display(),
                 'allocated_amount': Decimal(allocation.allocated_amount or 0),
@@ -378,8 +387,10 @@ def build_insurer_bordereau_rows(allocations_qs, expand_sub_policies=True, candi
                     'branch_name': sub.scheme.branch.name if sub.scheme and sub.scheme.branch_id else '',
                     'underwriter': rates['underwriter'],
                     'main_member': f"{sub.member.first_name} {sub.member.last_name}".strip(),
-                    'plan_name': sub.plan.name if sub.plan else '',
-                    'plan_code': sub.plan.template_code if sub.plan else '',
+                    'plan_name': sub.plan.insurer_plan_name if sub.plan else '',
+                    'client_plan_name': sub.plan.name if sub.plan else '',
+                    'plan_code': sub.plan.insurer_plan_code if sub.plan else '',
+                    'underwriter_cover': sub.plan.insurer_uw_cover if sub.plan else Decimal('0.00'),
                     'payment_date': allocation.payment.date,
                     'payment_method': f"{allocation.payment.get_payment_method_display()} (Sub-policy)",
                     'allocated_amount': Decimal('0.00'),

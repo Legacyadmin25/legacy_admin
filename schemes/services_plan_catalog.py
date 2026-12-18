@@ -482,7 +482,7 @@ def sync_plan_rules_from_master(plan, *, sync_tiers=False, user=None, request=No
     (or matching central `template_code` within branch/global scope) onto `plan`,
     strictly preserving the scheme's retail selling price (`premium` / `main_premium`).
     """
-    master = plan.master_plan
+    master = Plan.objects.filter(pk=plan.master_plan_id).first() if plan.master_plan_id else None
     if not master and plan.template_code:
         candidate = resolve_plan_by_code(
             plan.template_code,
@@ -499,6 +499,9 @@ def sync_plan_rules_from_master(plan, *, sync_tiers=False, user=None, request=No
 
     if user is not None and not can_user_access_catalog_plan(user, master):
         raise PermissionDenied('You do not have access to sync from this master plan.')
+
+    preserve_bespoke = plan.is_bespoke_linked
+    master_uw_cov = Decimal(master.main_uw_cover or master.main_cover or 0)
 
     rule_fields = [
         'plan_type_group',
@@ -524,6 +527,11 @@ def sync_plan_rules_from_master(plan, *, sync_tiers=False, user=None, request=No
         'joining_fee',
         'terms_text',
     ]
+    if preserve_bespoke:
+        omitted = {'description', 'policy_type'}
+        if Decimal(plan.main_cover or 0) <= master_uw_cov or master_uw_cov <= Decimal('0'):
+            omitted.add('main_cover')
+        rule_fields = [f for f in rule_fields if f not in omitted]
 
     changes = {}
     for field in rule_fields:
@@ -542,7 +550,11 @@ def sync_plan_rules_from_master(plan, *, sync_tiers=False, user=None, request=No
 
     tiers_synced = 0
     if sync_tiers:
+        client_cover_cap = Decimal(plan.main_cover or 0)
         for mt in PlanMemberTier.objects.filter(plan=master):
+            target_client_cover = Decimal(mt.cover or 0)
+            if preserve_bespoke and client_cover_cap > Decimal('0'):
+                target_client_cover = min(target_client_cover, client_cover_cap)
             existing = PlanMemberTier.objects.filter(
                 plan=plan,
                 user_type=mt.user_type,
@@ -550,8 +562,8 @@ def sync_plan_rules_from_master(plan, *, sync_tiers=False, user=None, request=No
                 age_to=mt.age_to,
             ).first()
             if existing:
-                # Update cover/UW rules, preserve scheme retail premium
-                existing.cover = mt.cover
+                # Update cover/UW rules, preserve scheme retail premium & bespoke cap
+                existing.cover = target_client_cover
                 existing.underwriter_cover = mt.underwriter_cover
                 existing.underwriter_premium = mt.underwriter_premium
                 existing.binder_rate = mt.binder_rate
@@ -564,7 +576,7 @@ def sync_plan_rules_from_master(plan, *, sync_tiers=False, user=None, request=No
                     user_type=mt.user_type,
                     age_from=mt.age_from,
                     age_to=mt.age_to,
-                    cover=mt.cover,
+                    cover=target_client_cover,
                     premium=mt.premium,
                     underwriter_cover=mt.underwriter_cover,
                     underwriter_premium=mt.underwriter_premium,

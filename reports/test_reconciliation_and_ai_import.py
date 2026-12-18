@@ -2739,3 +2739,153 @@ class AIBranchImportTests(TestCase):
         self.assertEqual(r_error.phone_number, '')
         self.assertEqual(r_error.email, '')
         self.assertEqual(r_error.address, '')
+
+    def test_bespoke_plan_exports_original_master_name_code_and_uw_cover_to_insurer(self):
+        self.client.force_login(self.user)
+        hq_scheme = Scheme.objects.create(
+            branch=self.branch,
+            name='HQ Master Registry',
+            prefix='HQM',
+            registration_no='REG-HQM',
+            fsp_number='FSP-HQM',
+            email='hqm@example.com',
+            phone='0390009999',
+            debit_order_no='DO-HQM',
+            account_no='620009999',
+        )
+        master_plan = Plan.objects.create(
+            name='CNT FAMILY PLAN - (18 - 64) - R30 000',
+            template_code='CNTFAM1864R30K',
+            is_master_template=True,
+            master_branch=self.branch,
+            scheme=hq_scheme,
+            underwriter='Clientele',
+            policy_type='cash',
+            premium=Decimal('180.00'),
+            main_premium=Decimal('180.00'),
+            main_cover=Decimal('30000.00'),
+            main_uw_cover=Decimal('30000.00'),
+            main_uw_premium=Decimal('95.00'),
+            binder_rate=Decimal('110.00'),
+        )
+        bespoke_plan = Plan.objects.create(
+            name='Thusho Gold Service Plan',
+            template_code='CNTFAM1864R30K',
+            master_plan=master_plan,
+            master_branch=self.branch,
+            scheme=self.scheme,
+            underwriter='Clientele',
+            policy_type='service',
+            premium=Decimal('220.00'),
+            main_premium=Decimal('220.00'),
+            main_cover=Decimal('15000.00'),
+            main_uw_cover=Decimal('30000.00'),
+            main_uw_premium=Decimal('95.00'),
+            binder_rate=Decimal('110.00'),
+            wholesale_rate=Decimal('140.00'),
+        )
+        member = Member.objects.create(
+            first_name='Bongani',
+            last_name='Mkhize',
+            id_number='8501015009087',
+            gender='Male',
+            date_of_birth=date(1985, 1, 1),
+            phone_number='0821234567',
+        )
+        policy = Policy.objects.create(
+            member=member,
+            scheme=self.scheme,
+            plan=bespoke_plan,
+            policy_number='BSP001',
+            membership_number='BSP001',
+            start_date=date(2026, 5, 1),
+            cover_date=date(2026, 11, 1),
+            payment_method='BANK_TRANSFER',
+            cover_amount=Decimal('15000.00'),
+            premium_amount=Decimal('220.00'),
+        )
+        payment = Payment.objects.create(
+            member=member,
+            policy=policy,
+            amount=Decimal('220.00'),
+            date=date(2026, 5, 5),
+            payment_method='BANK_TRANSFER',
+            status='COMPLETED',
+            created_by=self.user,
+        )
+        PaymentAllocation.objects.create(
+            payment=payment,
+            policy=policy,
+            member=member,
+            scheme=self.scheme,
+            branch=self.branch,
+            plan=bespoke_plan,
+            coverage_month=date(2026, 5, 1),
+            allocated_amount=Decimal('220.00'),
+            retail_premium=Decimal('220.00'),
+            retail_cover=Decimal('15000.00'),
+            wholesale_rate_snapshot=Decimal('140.00'),
+            binder_rate=Decimal('110.00'),
+            underwriter_premium=Decimal('95.00'),
+            underwriter_cover=Decimal('30000.00'),
+            underwriter_name='Clientele',
+            product_name='Thusho Gold Service Plan',
+            allocation_status='ALLOCATED',
+        )
+
+        # 1. LGGS Master Policy Schedule exports ORIGINAL Master Plan Name + full UW Cover
+        lggs_resp = self.client.get(reverse('reports:all_members_report'), {
+            'scheme': self.scheme.pk,
+            'search': 'BSP001',
+            'export': 'lggs_excel',
+        })
+        self.assertEqual(lggs_resp.status_code, 200)
+        wb_lggs = load_workbook(io.BytesIO(lggs_resp.content))
+        ws_lggs = wb_lggs.active
+        lggs_headers = [ws_lggs.cell(row=3, column=c).value for c in range(1, ws_lggs.max_column + 1)]
+        lggs_row = [ws_lggs.cell(row=4, column=c).value for c in range(1, ws_lggs.max_column + 1)]
+        self.assertEqual(lggs_row[lggs_headers.index('Plan Name')], 'CNT FAMILY PLAN - (18 - 64) - R30 000')
+        self.assertEqual(float(lggs_row[lggs_headers.index('Underwriter Cover')]), 30000.0)
+
+        # 2. All Members Report keeps client-facing bespoke name & lesser cover, plus Plan Code & full UW Cover
+        all_resp = self.client.get(reverse('reports:all_members_report'), {
+            'scheme': self.scheme.pk,
+            'search': 'BSP001',
+            'export': 'excel',
+        })
+        self.assertEqual(all_resp.status_code, 200)
+        wb_all = load_workbook(io.BytesIO(all_resp.content))
+        ws_all = wb_all['All Members Report']
+        all_headers = [ws_all.cell(row=5, column=c).value for c in range(1, ws_all.max_column + 1)]
+        all_row = [ws_all.cell(row=6, column=c).value for c in range(1, ws_all.max_column + 1)]
+        self.assertEqual(all_row[all_headers.index('Plan')], 'Thusho Gold Service Plan')
+        self.assertEqual(all_row[all_headers.index('Plan Code')], 'CNTFAM1864R30K')
+        self.assertEqual(float(all_row[all_headers.index('Cover Amount')]), 15000.0)
+        self.assertEqual(float(all_row[all_headers.index('Underwriter Cover')]), 30000.0)
+
+        # 3. Insurer Bordereau (HTML & Excel) exports Original Master Plan Name, Code, and UW Cover
+        bord_html = self.client.get(reverse('reports:insurer_bordereau_report'), {
+            'scheme': self.scheme.pk,
+            'cover_month': '2026-05',
+            'search': 'BSP001',
+        })
+        self.assertEqual(bord_html.status_code, 200)
+        html_text = bord_html.content.decode('utf-8')
+        self.assertIn('CNT FAMILY PLAN - (18 - 64) - R30 000', html_text)
+        self.assertIn('CNTFAM1864R30K', html_text)
+        self.assertIn('Client: Thusho Gold Service Plan', html_text)
+
+        bord_xl = self.client.get(reverse('reports:insurer_bordereau_report'), {
+            'scheme': self.scheme.pk,
+            'cover_month': '2026-05',
+            'search': 'BSP001',
+            'export': 'excel',
+        })
+        self.assertEqual(bord_xl.status_code, 200)
+        wb_b = load_workbook(io.BytesIO(bord_xl.content))
+        ws_b = wb_b.active
+        b_headers = [ws_b.cell(row=3, column=c).value for c in range(1, ws_b.max_column + 1)]
+        b_row = [ws_b.cell(row=4, column=c).value for c in range(1, ws_b.max_column + 1)]
+        self.assertEqual(b_row[b_headers.index('Plan Type')], 'CNT FAMILY PLAN - (18 - 64) - R30 000')
+        self.assertEqual(b_row[b_headers.index('Plan Code')], 'CNTFAM1864R30K')
+        self.assertEqual(float(b_row[b_headers.index('Underwriter Cover')]), 30000.0)

@@ -1545,6 +1545,507 @@ def import_branch_safe_rate_sheet_workbook(
     }
 
 
+_BESPOKE_SHEET_ALIASES = {
+    'plan_code': ['master product code', 'policy type code', 'plan code', 'template code', 'master code'],
+    'underwriter': ['underwriter'],
+    'bespoke_name': ['bespoke product name', 'client plan name', 'policy type name', 'plan name', 'bespoke name'],
+    'policy_type': ['policy type service cash', 'policy type', 'service or cash'],
+    'client_cover': ['client cover amount', 'client cover', 'cover amount'],
+    'cash_payout': ['cash payout optional', 'cash payout'],
+    'wholesale_rate': ['wholesale rate scheme cost', 'wholesale rate', 'wholesale cost'],
+    'retail_premium': ['retail selling price', 'monthly premium', 'retail rate', 'retail premium'],
+    'joining_fee': ['joining fee'],
+    'admin_fee': ['admin fee'],
+    'scheme_fee': ['scheme fee'],
+    'agent_commission': ['agent commission'],
+    'description': ['service benefits description', 'service benefits', 'description', 'benefits'],
+    'include': ['include yes no', 'include'],
+}
+
+
+def _parse_policy_type_label(raw_val, default='service'):
+    text = str(raw_val or '').strip().lower()
+    if not text:
+        return default
+    if text.startswith('serv'):
+        return 'service'
+    if text.startswith('cash'):
+        return 'cash'
+    return default
+
+
+def build_bespoke_scheme_products_template_workbook(plans_qs, *, target_scheme=None):
+    """
+    Generate the 3-tab Bespoke Scheme Products Excel template (.xlsx):
+      1. "Bespoke Products": editable sheet mapping Scheme-specific bespoke product names,
+         Service/Cash type, and lesser Client Cover Amount to a Master Clientele/RMA code.
+      2. "Master Code Reference": read-only list of accessible Master Codes & Branch Rates
+         (NEVER exposes Net Risk Rate or Executive Spread).
+      3. "Instructions": step-by-step guide explaining insurer reporting behavior.
+    """
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = 'Bespoke Products'
+
+    headers = [
+        'Master Product Code*',
+        'Underwriter',
+        'Bespoke Product Name*',
+        'Policy Type (Service/Cash)*',
+        'Client Cover Amount*',
+        'Cash Payout (Optional)',
+        'Wholesale Rate (Scheme Cost)',
+        'Retail Selling Price*',
+        'Joining Fee',
+        'Admin Fee',
+        'Scheme Fee',
+        'Agent Commission',
+        'Service Benefits / Description',
+        'Include (YES/NO)',
+    ]
+    ws.append(headers)
+    _style_header_row(ws, fill_hex='0F172A')
+    for col_idx in range(1, len(headers) + 1):
+        ws.cell(row=1, column=col_idx).fill = PatternFill(start_color='B45309', end_color='B45309', fill_type='solid')
+
+    yellow_fill = PatternFill(start_color='FEF3C7', end_color='FEF3C7', fill_type='solid')
+    plans_list = list(plans_qs)
+
+    existing_bespoke = []
+    if target_scheme is not None:
+        linked = (
+            Plan.objects.filter(scheme=target_scheme, master_plan__isnull=False)
+            .select_related('master_plan')
+            .order_by('id')
+        )
+        existing_bespoke = [sp for sp in linked if sp.is_bespoke_linked]
+
+    if existing_bespoke:
+        for sp in existing_bespoke:
+            ws.append([
+                sp.insurer_plan_code,
+                sp.insurer_underwriter,
+                sp.name,
+                'Service' if sp.policy_type == 'service' else 'Cash',
+                float(sp.main_cover or 0),
+                float(sp.cash_payout or 0) if sp.cash_payout else '',
+                float(sp.effective_wholesale_rate),
+                float(sp.effective_retail_rate),
+                float(sp.joining_fee or 0),
+                float(sp.admin_fee or 0),
+                float(sp.scheme_fee or 0),
+                float(sp.agent_commission or 0),
+                sp.description or '',
+                'YES',
+            ])
+            r = ws.max_row
+            for col_idx in range(1, len(headers) + 1):
+                ws.cell(row=r, column=col_idx).fill = yellow_fill
+    else:
+        cnt_sample = next(
+            (p for p in plans_list if 'clientele' in (p.underwriter or '').lower() and p.template_code),
+            None,
+        )
+        rma_sample = next(
+            (p for p in plans_list if 'rma' in (p.underwriter or '').lower() and p.template_code),
+            None,
+        )
+        sample_rows = []
+        if cnt_sample:
+            uw_cov = float(cnt_sample.main_uw_cover or cnt_sample.main_cover or 30000)
+            client_cov = round(uw_cov / 2, 2) if uw_cov >= 10000 else uw_cov
+            binder = float(cnt_sample.effective_binder_rate or 100)
+            sample_rows.append([
+                cnt_sample.template_code,
+                cnt_sample.underwriter,
+                f'{target_scheme.name if target_scheme else "Scheme"} Gold Service Plan',
+                'Service',
+                client_cov,
+                2500,
+                round(binder + 10, 2),
+                round(binder + 45, 2),
+                float(cnt_sample.joining_fee or 0),
+                float(cnt_sample.admin_fee or 0),
+                float(cnt_sample.scheme_fee or 0),
+                float(cnt_sample.agent_commission or 0),
+                'Full coffin, hearse, family cars & grocery benefit (example — set Include=YES to import)',
+                'NO',
+            ])
+        else:
+            sample_rows.append([
+                'CNTFAM1864R30K',
+                'Clientele',
+                'Scheme Gold Service Plan (Example)',
+                'Service',
+                15000,
+                2500,
+                195,
+                245,
+                0,
+                0,
+                0,
+                0,
+                'Full funeral service + cash grocery benefit (example — set Include=YES to import)',
+                'NO',
+            ])
+        if rma_sample:
+            uw_cov = float(rma_sample.main_uw_cover or rma_sample.main_cover or 20000)
+            client_cov = round(uw_cov * 0.75, 2) if uw_cov >= 10000 else uw_cov
+            binder = float(rma_sample.effective_binder_rate or 90)
+            sample_rows.append([
+                rma_sample.template_code,
+                rma_sample.underwriter,
+                f'{target_scheme.name if target_scheme else "Scheme"} Dignity Service Plan',
+                'Service',
+                client_cov,
+                0,
+                round(binder + 10, 2),
+                round(binder + 35, 2),
+                float(rma_sample.joining_fee or 0),
+                float(rma_sample.admin_fee or 0),
+                float(rma_sample.scheme_fee or 0),
+                float(rma_sample.agent_commission or 0),
+                'RMA-underwritten bespoke service package (example — set Include=YES to import)',
+                'NO',
+            ])
+        else:
+            sample_rows.append([
+                'RMASINGLE1864R20K',
+                'RMA',
+                'Scheme Dignity Service Plan (Example)',
+                'Service',
+                12000,
+                0,
+                95,
+                130,
+                0,
+                0,
+                0,
+                0,
+                'RMA-underwritten bespoke service package (example — set Include=YES to import)',
+                'NO',
+            ])
+
+        for row_vals in sample_rows:
+            ws.append(row_vals)
+            r = ws.max_row
+            for col_idx in range(1, len(headers) + 1):
+                ws.cell(row=r, column=col_idx).fill = yellow_fill
+
+    ws.auto_filter.ref = f'A1:{get_column_letter(len(headers))}{ws.max_row}'
+    _autosize_columns(ws)
+
+    # Tab 2: Master Code Reference (strictly Branch-safe — ZERO Net Risk Rate or Executive Spread)
+    ws_ref = wb.create_sheet('Master Code Reference')
+    ref_headers = [
+        'Master Plan ID',
+        'Master Product Code',
+        'Underwriter',
+        'Original Insurer Plan Name',
+        'Plan Type Group',
+        'Underwriting Cover',
+        'Age Band',
+        'Plan Rules Summary',
+        'Your Branch Rate (Binder)',
+    ]
+    ws_ref.append(ref_headers)
+    _style_header_row(ws_ref, fill_hex='1E293B')
+    blue_fill = PatternFill(start_color='EFF6FF', end_color='EFF6FF', fill_type='solid')
+
+    for master in plans_list:
+        ws_ref.append([
+            master.pk,
+            master.template_code,
+            master.underwriter or '',
+            master.name,
+            master.plan_type_group or '',
+            float(master.main_uw_cover or master.main_cover or 0),
+            f'{master.main_age_from}+ (No max)' if (master.main_age_to or 0) >= 99 else f'{master.main_age_from} - {master.main_age_to}',
+            _format_rules_summary(master),
+            float(master.effective_binder_rate),
+        ])
+        r = ws_ref.max_row
+        ws_ref.cell(row=r, column=9).fill = blue_fill
+        ws_ref.cell(row=r, column=9).font = Font(bold=True, color='1E3A8A')
+
+    ws_ref.auto_filter.ref = f'A1:{get_column_letter(len(ref_headers))}{ws_ref.max_row}'
+    _autosize_columns(ws_ref)
+
+    # Tab 3: Instructions
+    ws_inst = wb.create_sheet('Instructions')
+    ws_inst.append(['Topic', 'Guidance'])
+    _style_header_row(ws_inst, fill_hex='0A2540')
+    instructions = [
+        ('Purpose', 'Create bespoke scheme-specific Service or Cash products (with custom product names and optional lower client payout amounts) linked to approved Clientele or RMA Master Product Codes.'),
+        ('Master Product Code*', 'Copy the exact Master Product Code from Tab 2 ("Master Code Reference"). All age bands, waiting/lapse periods, member caps, Net Risk Rates, and Binder Rates are inherited automatically and locked.'),
+        ('Bespoke Product Name*', 'Name shown to your Funeral Parlour / client on schedules, DIY links, certificates, and retail pricing (e.g. "Thusho Gold Service Plan").'),
+        ('Multiple Products per Code', 'You can link multiple differently named bespoke products inside the same scheme to the exact same Clientele or RMA Master Product Code.'),
+        ('Policy Type (Service/Cash)*', 'Enter "Service" if the client receives a funeral service package, or "Cash" for cash benefit.'),
+        ('Client Cover Amount*', 'Benefit amount shown to clients (can be equal to or LESS than the Master Underwriting Cover on Tab 2; cannot exceed Underwriting Cover).'),
+        ('Insurer Exports (LGGS & Bordereau)', 'When exporting LGGS Master Policy Schedule or Insurer Bordereau to Clientele/RMA, Legacy Core automatically outputs the Original Insurer Plan Name, Master Product Code, and full Underwriting Cover.'),
+        ('Wholesale & Retail Pricing', 'Wholesale Rate must be >= Your Branch Rate (Binder) on Tab 2, and Retail Selling Price must be >= Wholesale Rate.'),
+        ('Include (YES/NO)', 'Only rows with Include = "YES" are imported. Sample rows start with "NO" so they are safely skipped until you edit them.'),
+    ]
+    for topic, detail in instructions:
+        ws_inst.append([topic, detail])
+    ws_inst.column_dimensions['A'].width = 30
+    ws_inst.column_dimensions['B'].width = 105
+    for row_cells in ws_inst.iter_rows(min_row=2, max_col=2):
+        row_cells[0].font = Font(bold=True)
+        row_cells[1].alignment = Alignment(wrap_text=True, vertical='top')
+
+    return wb
+
+
+@transaction.atomic
+def import_bespoke_scheme_products_workbook(
+    file_obj,
+    *,
+    target_scheme,
+    update_existing=True,
+    user=None,
+    request=None,
+):
+    """
+    Branch Owner / Admin: Upload a Bespoke Scheme Products workbook (.xlsx)
+    to create/update scheme-specific products linked to central Clientele / RMA
+    master plans, preserving master rules, Net Risk Rate, Binder Rate, and full
+    Underwriting Cover while displaying bespoke names, Service/Cash type, and
+    client cover amounts to clients.
+    """
+    if user is not None and not (user.is_superuser or user_has_role(user, 'Administrator')):
+        if not user_has_role(user, 'Branch Owner') or not getattr(user, 'branch_id', None) or target_scheme.branch_id != user.branch_id:
+            raise PermissionDenied('You can only upload Bespoke Products for schemes in your own branch.')
+
+    wb = openpyxl.load_workbook(file_obj, data_only=True)
+    ws = wb['Bespoke Products'] if 'Bespoke Products' in wb.sheetnames else wb.active
+    rows_iter = ws.iter_rows(values_only=True)
+    header = next(rows_iter, None)
+    if not header:
+        raise ValidationError('Uploaded Bespoke Products workbook is empty.')
+
+    col = _map_headers(header, _BESPOKE_SHEET_ALIASES)
+    if 'plan_code' not in col or 'bespoke_name' not in col:
+        raise ValidationError(
+            'Bespoke Products sheet must contain "Master Product Code*" and "Bespoke Product Name*".'
+        )
+
+    created_count = 0
+    updated_count = 0
+    skipped_count = 0
+    errors = []
+
+    for row_idx, row in enumerate(rows_iter, start=2):
+        def _val(key):
+            idx = col.get(key)
+            return row[idx] if idx is not None and idx < len(row) else None
+
+        include_flag = _parse_bool(_val('include'), default=True)
+        if not include_flag:
+            skipped_count += 1
+            continue
+
+        code = normalize_plan_code(_val('plan_code'))
+        uw = str(_val('underwriter') or '').strip()
+        bespoke_name = str(_val('bespoke_name') or '').strip()[:100]
+
+        if not code and not bespoke_name:
+            continue
+        if not code or not bespoke_name:
+            errors.append(f'Row {row_idx}: Both Master Product Code and Bespoke Product Name are required.')
+            continue
+
+        try:
+            source = resolve_plan_by_code(
+                plan_code=code,
+                branch=target_scheme.branch,
+                underwriter=uw,
+                prefer_master=True,
+                user=user,
+            )
+            if not source:
+                errors.append(f'Row {row_idx}: Master plan not found for code "{code}".')
+                continue
+
+            if user is not None and not can_user_access_catalog_plan(user, source):
+                errors.append(f'Row {row_idx}: Access denied to master plan #{source.pk}.')
+                continue
+
+            source_uw_cover = Decimal(source.main_uw_cover or source.main_cover or 0)
+            raw_client_cover = _parse_opt_dec(_val('client_cover'))
+            client_cover = raw_client_cover if raw_client_cover is not None else source_uw_cover
+            if client_cover <= Decimal('0.00'):
+                errors.append(f'Row {row_idx} ({bespoke_name}): Client Cover Amount must be greater than R0.00.')
+                continue
+            if source_uw_cover > Decimal('0.00') and client_cover > source_uw_cover:
+                errors.append(
+                    f'Row {row_idx} ({bespoke_name}): Client Cover Amount (R{client_cover:.2f}) '
+                    f'cannot exceed Master Underwriting Cover (R{source_uw_cover:.2f}).'
+                )
+                continue
+
+            locked_binder = source.effective_binder_rate
+            raw_ws = _parse_opt_dec(_val('wholesale_rate'))
+            raw_ret = _parse_opt_dec(_val('retail_premium'))
+            wholesale = raw_ws if raw_ws is not None else locked_binder
+            retail = raw_ret if raw_ret is not None else wholesale
+
+            if wholesale < locked_binder:
+                errors.append(
+                    f'Row {row_idx} ({bespoke_name}): Wholesale rate (R{wholesale:.2f}) '
+                    f'cannot be lower than your Branch Rate (R{locked_binder:.2f}).'
+                )
+                continue
+            if retail < wholesale:
+                errors.append(
+                    f'Row {row_idx} ({bespoke_name}): Retail selling price (R{retail:.2f}) '
+                    f'cannot be lower than Wholesale cost (R{wholesale:.2f}).'
+                )
+                continue
+
+            policy_type = _parse_policy_type_label(_val('policy_type'), default='service')
+            cash_payout = _parse_opt_dec(_val('cash_payout'))
+            joining_fee = _parse_opt_dec(_val('joining_fee'))
+            admin_fee = _parse_opt_dec(_val('admin_fee'))
+            scheme_fee = _parse_opt_dec(_val('scheme_fee'))
+            agent_comm = _parse_opt_dec(_val('agent_commission'))
+            description = str(_val('description') or '').strip() or source.description
+
+            existing = Plan.objects.filter(scheme=target_scheme, name__iexact=bespoke_name).first()
+
+            fields_data = {
+                'name': bespoke_name,
+                'plan_type_group': source.plan_type_group,
+                'template_code': source.template_code,
+                'is_master_template': False,
+                'is_wholesale': False,
+                'catalog_scope': 'branch',
+                'master_branch': target_scheme.branch,
+                'master_plan': source,
+                'description': description,
+                'policy_type': policy_type,
+                'scheme': target_scheme,
+                'underwriter': source.underwriter,
+                # Bespoke client-facing cover vs locked Master underwriting cover
+                'main_cover': client_cover,
+                'main_uw_cover': source_uw_cover,
+                # Strictly locked to Master Plan upstream rates
+                'main_uw_premium': source.main_uw_premium,
+                'binder_rate': locked_binder,
+                # Branch-set Wholesale & Retail
+                'wholesale_rate': wholesale,
+                'main_premium': retail,
+                'premium': retail,
+                # Eligibility & underwriting rules inherited strictly from Master
+                'main_age_from': source.main_age_from,
+                'main_age_to': source.main_age_to,
+                'min_age': source.min_age,
+                'max_age': source.max_age,
+                'dependent_min_age': source.dependent_min_age,
+                'dependent_max_age': source.dependent_max_age,
+                'waiting_period': source.waiting_period,
+                'lapse_period': source.lapse_period,
+                'max_members': source.max_members,
+                'spouses_allowed': source.spouses_allowed,
+                'children_allowed': source.children_allowed,
+                'extended_allowed': source.extended_allowed,
+                'spouse_counts_as_extended': source.spouse_counts_as_extended,
+                'total_extended_and_spouse_allowed': source.total_extended_and_spouse_allowed,
+                'joining_fee': joining_fee if joining_fee is not None else source.joining_fee,
+                'admin_fee': admin_fee if admin_fee is not None else source.admin_fee,
+                'scheme_fee': scheme_fee if scheme_fee is not None else source.scheme_fee,
+                'agent_commission': agent_comm if agent_comm is not None else source.agent_commission,
+                'cash_payout': cash_payout if cash_payout is not None else source.cash_payout,
+                'office_fee': source.office_fee,
+                'manager_fee': source.manager_fee,
+                'loyalty_programme': source.loyalty_programme,
+                'other_fees': source.other_fees,
+                'service_fee': source.service_fee,
+                'penalty_fee': source.penalty_fee,
+                'terms_text': source.terms_text,
+                'is_active': True,
+                'is_diy_visible': source.is_diy_visible,
+            }
+
+            target_plan = None
+            if existing:
+                if update_existing:
+                    for k, v in fields_data.items():
+                        setattr(existing, k, v)
+                    existing.save()
+                    target_plan = existing
+                    updated_count += 1
+                else:
+                    skipped_count += 1
+            else:
+                target_plan = Plan.objects.create(**fields_data)
+                created_count += 1
+
+            if target_plan is not None:
+                if not PlanMemberTier.objects.filter(plan=target_plan).exists():
+                    for tier in PlanMemberTier.objects.filter(plan=source):
+                        capped_cover = min(Decimal(tier.cover or 0), client_cover)
+                        PlanMemberTier.objects.create(
+                            plan=target_plan,
+                            user_type=tier.user_type,
+                            age_from=tier.age_from,
+                            age_to=tier.age_to,
+                            cover=capped_cover,
+                            premium=tier.premium,
+                            underwriter_cover=tier.underwriter_cover,
+                            underwriter_premium=tier.underwriter_premium,
+                            binder_rate=tier.binder_rate,
+                            wholesale_rate=tier.wholesale_rate,
+                            extended_commission=tier.extended_commission,
+                        )
+                if not PlanTier.objects.filter(plan=target_plan).exists():
+                    for pt in PlanTier.objects.filter(plan=source):
+                        capped_pt_cover = min(Decimal(pt.cover_amount or 0), client_cover)
+                        PlanTier.objects.create(
+                            plan=target_plan,
+                            user_type=pt.user_type,
+                            age_from=pt.age_from,
+                            age_to=pt.age_to,
+                            cover_amount=capped_pt_cover,
+                            premium_amount=pt.premium_amount,
+                            uw_cover=pt.uw_cover,
+                            uw_premium=pt.uw_premium,
+                            tier_admin_fee=pt.tier_admin_fee,
+                            description=pt.description,
+                        )
+
+        except PermissionDenied as exc:
+            errors.append(f'Row {row_idx}: {exc}')
+        except Exception as exc:
+            errors.append(f'Row {row_idx} ({code}): {exc}')
+
+    wb.close()
+
+    try:
+        from audit.models import AuditLog
+        AuditLog.log_update(
+            target_scheme,
+            user=user,
+            request=request,
+            changes={
+                'action': 'bespoke_scheme_products_import',
+                'created': created_count,
+                'updated': updated_count,
+                'skipped': skipped_count,
+                'errors_count': len(errors),
+            },
+        )
+    except Exception:
+        pass
+
+    return {
+        'created': created_count,
+        'updated': updated_count,
+        'skipped': skipped_count,
+        'errors': errors,
+    }
+
+
 def workbook_to_bytes(wb):
     buf = io.BytesIO()
     wb.save(buf)
