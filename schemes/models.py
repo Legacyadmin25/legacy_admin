@@ -176,10 +176,10 @@ class Plan(models.Model):
     )
     description = models.TextField(blank=True)
     POLICY_TYPE_CHOICES = [
-        ('service', 'Service Based'),
         ('cash', 'Cash Based'),
+        ('service', 'Service Based'),
     ]
-    policy_type = models.CharField(max_length=20, choices=POLICY_TYPE_CHOICES, default='service')
+    policy_type = models.CharField(max_length=20, choices=POLICY_TYPE_CHOICES, default='cash')
     premium = models.DecimalField(max_digits=10, decimal_places=2)
     underwriter = models.CharField(max_length=100, blank=True, default='')
     scheme = models.ForeignKey(Scheme, on_delete=models.CASCADE, related_name="plans")

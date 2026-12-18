@@ -113,7 +113,7 @@ def simple_create_plan(request):
                 premium=Decimal('0.00'),        # Required field
                 min_age=0,                      # Required field
                 max_age=100,                    # Required field
-                policy_type='service',          # Default policy type
+                policy_type='cash',             # Default policy type
                 underwriter='',                 # Empty underwriter
                 main_cover=Decimal('0.00'),     # Default value
                 main_premium=Decimal('0.00'),   # Default value

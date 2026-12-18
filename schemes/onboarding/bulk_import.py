@@ -122,8 +122,12 @@ def parse_bulk_import_file(file_obj, branch):
             result.errors.append(BulkImportError(row_num, 'client_cover_amount', 'Must be a valid decimal number'))
             continue
         
-        # 7. Parse policy_type (optional, default 'service')
-        policy_type = (row.get('policy_type', 'service') or 'service').strip().lower()
+        # 7. Parse policy_type (optional, default 'cash')
+        raw_pt = row.get('policy_type')
+        if raw_pt is None or pd.isna(raw_pt) or not str(raw_pt).strip():
+            policy_type = 'cash'
+        else:
+            policy_type = str(raw_pt).strip().lower()
         if policy_type not in ('service', 'cash'):
             result.errors.append(BulkImportError(row_num, 'policy_type', 'Must be "service" or "cash"'))
             continue

@@ -364,14 +364,14 @@ def build_executive_master_template_workbook(mode='clientele'):
                 'EXAMPLE FAMILY PLAN',
                 'UNDERWRITER FAMILY - (18 - 64) - R10 000',
                 'UWFAM1864R10K',
-                68, 80, 95, 145, 0, 6, 8, 'STANDARD', 10000, 10000, 18, 64, 0, 99, 'GUARDRISK',
+                68, 80, 95, 145, 0, 6, 8, 'CASH', 10000, 10000, 18, 64, 0, 99, 'GUARDRISK',
                 'Allowed', 'Allowed', 'Allowed', 'Not Allowed', 0, 6, 1, 'NO', 0,
             ),
             (
                 'EXAMPLE MEMBER + 6',
                 'UNDERWRITER MEMBER + 6 - (75 - 89) - R10 000',
                 'UWM67584R10K',
-                184, 200, 225, 295, 0, 6, 13, 'STANDARD', 10000, 10000, 75, 99, 0, 99, 'GUARDRISK',
+                184, 200, 225, 295, 0, 6, 13, 'CASH', 10000, 10000, 75, 99, 0, 99, 'GUARDRISK',
                 'Allowed', 'Allowed', 'Allowed', 'Allowed', 6, 6, 1, 'YES', 6,
             ),
         ]
@@ -407,7 +407,7 @@ def build_executive_master_template_workbook(mode='clientele'):
                         0,
                         6,
                         grp['max_members'],
-                        'STANDARD',
+                        'CASH',
                         cover_val,
                         cover_val,
                         min_age,
@@ -858,7 +858,7 @@ def import_executive_master_workbook(
             cover_amt = _parse_dec(_val('cover'), Decimal('0.00'))
             uw_cover_amt = _parse_dec(_val('uw_cover'), cover_amt)
             payout_raw = str(_val('payout_type') or '').strip().lower()
-            policy_type = 'cash' if 'cash' in payout_raw else 'service'
+            policy_type = 'service' if 'serv' in payout_raw else 'cash'
             underwriter = (underwriter_override or str(_val('underwriter') or '')).strip()
             plan_type_group = str(_val('plan_type') or '').strip()
             enable_ext_flag = _parse_bool(_val('enable_extended'), default=False)

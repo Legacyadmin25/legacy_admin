@@ -571,7 +571,7 @@ def plan_template_download(request):
         'is_active',
     ])
     writer.writerow([
-        'Sample Plan', 'This is a sample plan', 'service', 'Sample Underwriter',
+        'Sample Plan', 'This is a sample plan', 'cash', 'Sample Underwriter',
         '30000', '30000', '65', '85', '120', '180', '18', '65', '6', '2',
         '1', '4', '0', '10', '0', '20', '25', '0', '0', '0', '0', 'Yes',
     ])
@@ -604,8 +604,8 @@ def plan_import(request):
             
             for i, row in enumerate(reader, start=1):
                 try:
-                    raw_policy_type = (row.get('policy_type') or 'service').strip().lower()
-                    policy_type = raw_policy_type if raw_policy_type in valid_policy_types else 'service'
+                    raw_policy_type = (row.get('policy_type') or 'cash').strip().lower()
+                    policy_type = raw_policy_type if raw_policy_type in valid_policy_types else 'cash'
                     main_premium = Decimal(row.get('main_premium', 0) or 0)
                     main_age_from = int(row.get('main_age_from', 0) or 0)
                     main_age_to = int(row.get('main_age_to', 99) or 99)

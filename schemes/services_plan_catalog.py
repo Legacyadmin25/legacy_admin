@@ -233,7 +233,7 @@ def get_plan_rules_payload(plan, user=None):
         'name': plan.name,
         'plan_type_group': plan.plan_type_group or '',
         'description': plan.description or '',
-        'policy_type': plan.policy_type or 'service',
+        'policy_type': plan.policy_type or 'cash',
         'scheme_id': plan.scheme_id,
         'scheme_name': plan.scheme.name if plan.scheme_id else '',
         'catalog_scope': plan.catalog_scope,

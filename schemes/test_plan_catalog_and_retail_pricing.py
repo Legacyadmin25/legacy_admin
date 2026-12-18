@@ -963,6 +963,7 @@ class PlanCatalogAndParlourRetailPricingTests(TestCase):
         self.assertFalse(Plan.objects.filter(scheme=self.parlour_scheme, template_code__startswith='RMA3EXT').exists())
 
         fam50 = Plan.objects.get(scheme=self.parlour_scheme, template_code='RMA3FAM1864R50K')
+        self.assertEqual(fam50.policy_type, 'cash')
         self.assertEqual(fam50.spouses_allowed, 1)
         self.assertEqual(fam50.children_allowed, 6)
         self.assertEqual(fam50.extended_allowed, 8)
@@ -1339,3 +1340,83 @@ class PlanCatalogAndParlourRetailPricingTests(TestCase):
         self.assertEqual(silver.main_uw_cover, Decimal('30000.00'))
         self.assertEqual(sp_tier.cover, Decimal('15000.00'))
         self.assertEqual(sp_tier.underwriter_cover, Decimal('30000.00'))
+
+    def test_default_policy_type_is_cash_and_explicit_service_supported(self):
+        from importlib import import_module
+        from django.apps import apps
+        from schemes.services_plan_excel import (
+            build_executive_master_template_workbook,
+            import_executive_master_workbook,
+        )
+
+        # 1. Creating a Plan without specifying policy_type defaults to 'cash'
+        default_plan = Plan.objects.create(
+            name='Default Payout Cash Plan',
+            scheme=self.parlour_scheme,
+            premium=Decimal('120.00'),
+            main_premium=Decimal('120.00'),
+            main_cover=Decimal('15000.00'),
+        )
+        self.assertEqual(default_plan.policy_type, 'cash')
+
+        # 2. Executive Master templates emit 'CASH' in Payout Type column
+        for mode in ('clientele', 'blank'):
+            wb = build_executive_master_template_workbook(mode=mode)
+            ws = wb['Policy Fields']
+            headers = [ws.cell(row=1, column=c).value for c in range(1, ws.max_column + 1)]
+            payout_idx = headers.index('Payout Type') + 1
+            self.assertEqual(ws.cell(row=2, column=payout_idx).value, 'CASH')
+
+        # 3. Executive Master import maps blank/'STANDARD'/'CASH' to 'cash' and explicit 'SERVICE' to 'service'
+        wb_in = openpyxl.Workbook()
+        ws_in = wb_in.active
+        ws_in.title = 'Policy Fields'
+        ws_in.append([
+            'Plan Type', 'Policy Type Name', 'Policy Type Code',
+            'Underwriter Premium', 'Monthly Premium', 'Joining Fee',
+            'Waiting Period (months)', 'Maximum Members', 'Payout Type',
+            'Underwriter Cover Amount', 'Cover Amount',
+            'Policy Holder Minimum Age', 'Policy Holder Maximum Age',
+            'Dependent Minimum Age', 'Dependent Holder Maximum Age',
+            'Underwriter', 'Enable for Online Applications', 'Lapse Period',
+        ])
+        ws_in.append([
+            'SINGLE MEMBERS', 'Standard Cash Plan', 'STD_CASH_01',
+            50, 90, 0, 6, 1, 'STANDARD', 10000, 10000, 18, 64, 0, 0, 'CLIENTELE', 'YES', 2,
+        ])
+        ws_in.append([
+            'SINGLE MEMBERS', 'Blank Cash Plan', 'BLK_CASH_02',
+            50, 90, 0, 6, 1, '', 10000, 10000, 18, 64, 0, 0, 'CLIENTELE', 'YES', 2,
+        ])
+        ws_in.append([
+            'SINGLE MEMBERS', 'Explicit Cash Plan', 'EXP_CASH_03',
+            50, 90, 0, 6, 1, 'CASH', 10000, 10000, 18, 64, 0, 0, 'CLIENTELE', 'YES', 2,
+        ])
+        ws_in.append([
+            'SINGLE MEMBERS', 'Explicit Service Plan', 'EXP_SERV_04',
+            50, 90, 0, 6, 1, 'SERVICE', 10000, 10000, 18, 64, 0, 0, 'CLIENTELE', 'YES', 2,
+        ])
+        buf = io.BytesIO()
+        wb_in.save(buf)
+        buf.seek(0)
+
+        res = import_executive_master_workbook(
+            buf,
+            target_scheme=self.parlour_scheme,
+            direct_to_scheme=True,
+            update_existing=True,
+            user=self.admin_user,
+        )
+        self.assertEqual(res['errors'], [])
+        self.assertEqual(Plan.objects.get(scheme=self.parlour_scheme, template_code='STD_CASH_01').policy_type, 'cash')
+        self.assertEqual(Plan.objects.get(scheme=self.parlour_scheme, template_code='BLK_CASH_02').policy_type, 'cash')
+        self.assertEqual(Plan.objects.get(scheme=self.parlour_scheme, template_code='EXP_CASH_03').policy_type, 'cash')
+        self.assertEqual(Plan.objects.get(scheme=self.parlour_scheme, template_code='EXP_SERV_04').policy_type, 'service')
+
+        # 4. Migration 0024 data helper converts existing 'service' plans to 'cash'
+        mig_mod = import_module('schemes.migrations.0024_plan_policy_type_cash_default')
+        mig_mod.convert_existing_plans_to_cash(apps, None)
+        self.assertEqual(
+            Plan.objects.get(scheme=self.parlour_scheme, template_code='EXP_SERV_04').policy_type,
+            'cash',
+        )

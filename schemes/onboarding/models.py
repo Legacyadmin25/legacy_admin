@@ -110,8 +110,8 @@ class BranchSchemeOnboarding(models.Model):
 
 class SchemeProduct(models.Model):
     POLICY_TYPE_CHOICES = [
-        ('service', 'Service Based'),
         ('cash', 'Cash Based'),
+        ('service', 'Service Based'),
     ]
 
     onboarding = models.ForeignKey(
@@ -131,7 +131,7 @@ class SchemeProduct(models.Model):
     product_description = models.TextField(blank=True)
     retail_premium = models.DecimalField(max_digits=10, decimal_places=2)
     client_cover_amount = models.DecimalField(max_digits=10, decimal_places=2)
-    policy_type = models.CharField(max_length=20, choices=POLICY_TYPE_CHOICES, default='service')
+    policy_type = models.CharField(max_length=20, choices=POLICY_TYPE_CHOICES, default='cash')
 
     # Auto-set: True when retail_premium < wholesale_plan.premium
     retail_below_wholesale = models.BooleanField(default=False)

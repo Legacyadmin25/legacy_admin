@@ -23,7 +23,7 @@ def suggest_tiers(request):
         data = json.loads(request.body)
         plan_name = data.get('plan_name', '')
         description = data.get('description', '')
-        policy_type = data.get('policy_type', 'service')
+        policy_type = data.get('policy_type', 'cash')
         premium = data.get('premium', '0')
         
         # Validate required fields
