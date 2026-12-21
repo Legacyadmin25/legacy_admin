@@ -481,7 +481,7 @@ def _fuzzy_match_plan(
     if raw_hints['norm'] and raw_hints['norm'] in norm_map:
         return _memo(norm_map[raw_hints['norm']])
 
-    eff_cover = cover_amount if cover_amount is not None else raw_hints['cover']
+    eff_cover = raw_hints['cover'] if raw_hints['cover'] is not None else cover_amount
     eff_cover_int = Decimal(eff_cover).quantize(Decimal('1')) if eff_cover is not None else None
     if plans_pool and (eff_cover_int is not None or raw_hints['family_type'] or raw_hints['underwriter']):
         best_plan = None
@@ -537,6 +537,18 @@ def _fuzzy_match_plan(
             viable_keys = get_close_matches(raw_hints['norm'], norm_keys, n=3, cutoff=0.72)
         if fuzzy_cache is not None:
             fuzzy_cache[raw_hints['norm']] = viable_keys
+
+    if viable_keys and eff_cover_int is not None:
+        filtered_keys = []
+        for k in viable_keys:
+            cand = norm_map[k]
+            cand_cov = getattr(cand, '_cached_cover_int', None)
+            if cand_cov is None:
+                cand_cov = Decimal(cand.main_cover or 0).quantize(Decimal('1'))
+                cand._cached_cover_int = cand_cov
+            if cand_cov <= 0 or cand_cov == eff_cover_int:
+                filtered_keys.append(k)
+        viable_keys = filtered_keys
 
     if viable_keys:
         if member_age is not None:
