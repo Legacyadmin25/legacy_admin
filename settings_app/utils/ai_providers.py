@@ -264,7 +264,6 @@ def _call_gemini_structured(
             'gemini-4-hydrogen',
             'gemini-3.8-flash',
             'gemini-3.6-flash',
-            'gemini-2.5-flash',
         ]
     else:
         fallback_order = [
@@ -273,11 +272,15 @@ def _call_gemini_structured(
             'gemini-4-hydrogen',
             'gemini-3.8-flash',
             'gemini-3.6-flash',
-            'gemini-2.5-flash',
         ]
     models_to_try = list(dict.fromkeys(fallback_order))
 
     timeout_float = float(timeout_seconds or 45.0)
+    effective_max_total = (
+        float(max_total_seconds)
+        if max_total_seconds is not None
+        else min(max(timeout_float * 2.0, 30.0), 55.0)
+    )
     client = genai.Client(
         api_key=api_key,
         http_options={'timeout': int(timeout_float * 1000), 'retry_options': {'attempts': 1}},
@@ -286,12 +289,10 @@ def _call_gemini_structured(
     last_exc = None
 
     for idx, model_name in enumerate(models_to_try):
-        per_call_timeout = timeout_float
-        if max_total_seconds is not None:
-            elapsed = time.monotonic() - started
-            if idx > 0 and elapsed >= float(max_total_seconds):
-                break
-            per_call_timeout = min(timeout_float, max(3.0, float(max_total_seconds) - elapsed))
+        elapsed = time.monotonic() - started
+        if idx > 0 and elapsed >= effective_max_total:
+            break
+        per_call_timeout = min(timeout_float, max(3.0, effective_max_total - elapsed))
         try:
             interaction = client.interactions.create(
                 model=model_name,
@@ -544,7 +545,8 @@ def ai_extract_schedule_from_unstructured(
             ExtractedBranchSchedule,
             config,
             system_instruction,
-            timeout_seconds=60.0,
+            timeout_seconds=25.0,
+            max_total_seconds=50.0,
         )
         used_model = config.get('_resolved_gemini_model', config['gemini_model'])
         _log_ai_call(user, 'other', f'Gemini multimodal branch extract ({mime_type})', used_model, True)
