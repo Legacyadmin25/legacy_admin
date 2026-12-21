@@ -16,7 +16,8 @@
     flex-direction: column;
     position: relative;
     overflow: hidden;
-    background-color: white;
+    background-color: #ffffff !important;
+    color: #1f2937 !important;
     box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.06);
   }
   
@@ -28,7 +29,7 @@
   
   .plan-card.selected {
     border-color: #3b82f6;
-    background-color: #f8fafc;
+    background-color: #f8fafc !important;
     border-width: 2px;
   }
   
@@ -57,9 +58,22 @@
     opacity: 1;
   }
   
-  .plan-name {
-    color: #1e40af;
-    font-weight: 600;
+  .plan-card .plan-name {
+    color: #0f172a !important;
+    font-weight: 700;
+  }
+
+  .plan-card .plan-description {
+    color: #475569 !important;
+  }
+
+  .plan-card .plan-lives-label {
+    color: #475569 !important;
+  }
+
+  .plan-card .plan-lives-list,
+  .plan-card .plan-lives-list li {
+    color: #1f2937 !important;
   }
   
   .plan-features {
@@ -72,7 +86,7 @@
     align-items: center;
     margin-bottom: 0.5rem;
     font-size: 0.875rem;
-    color: #4b5563;
+    color: #374151 !important;
   }
   
   .feature-icon {
@@ -251,7 +265,7 @@
                   
                   <!-- Plan Description -->
                   {% if plan.description %}
-                  <p class="text-sm text-gray-600 mb-3">{{ plan.description }}</p>
+                  <p class="text-sm text-gray-600 mb-3 plan-description">{{ plan.description }}</p>
                   {% endif %}
                   
                   <!-- Premium Amount -->
@@ -271,8 +285,8 @@
                     {% endif %}
                     
                     <!-- Lives Covered -->
-                    <p class="mt-2 text-xs text-gray-500 font-medium">Lives Covered:</p>
-                    <ul class="text-xs ml-4 list-disc">
+                    <p class="mt-2 text-xs text-gray-500 font-medium plan-lives-label">Lives Covered:</p>
+                    <ul class="text-xs ml-4 list-disc plan-lives-list">
                       <li>Spouse: {{ plan.spouses_allowed }}</li>
                       <li>Children: {{ plan.children_allowed }}</li>
                       <li>Extended: {{ plan.extended_allowed }}</li>
