@@ -46,8 +46,8 @@ def _find_policy(scheme: Scheme, pol_no: str) -> Policy | None:
     )
 
 
-def _clone_full_member(src: Member) -> Member:
-    return Member.objects.create(
+def _clone_full_member(src: Member, include_spouse: bool = True) -> Member:
+    kwargs = dict(
         title=src.title,
         first_name=src.first_name,
         last_name=src.last_name,
@@ -66,18 +66,36 @@ def _clone_full_member(src: Member) -> Member:
         physical_address_line_2=src.physical_address_line_2,
         physical_address_city=src.physical_address_city,
         physical_address_postal_code=src.physical_address_postal_code,
-        spouse_first_name=src.spouse_first_name,
-        spouse_last_name=src.spouse_last_name,
-        spouse_id_number=src.spouse_id_number,
-        spouse_date_of_birth=src.spouse_date_of_birth,
-        spouse_gender=src.spouse_gender,
-        spouse_phone_number=src.spouse_phone_number,
-        spouse_email=src.spouse_email,
-        spouse_passport_number=src.spouse_passport_number,
-        spouse_nationality=src.spouse_nationality,
-        spouse_country_of_birth=src.spouse_country_of_birth,
-        spouse_country_of_residence=src.spouse_country_of_residence,
     )
+    if include_spouse:
+        kwargs.update(
+            spouse_first_name=src.spouse_first_name,
+            spouse_last_name=src.spouse_last_name,
+            spouse_id_number=src.spouse_id_number,
+            spouse_date_of_birth=src.spouse_date_of_birth,
+            spouse_gender=src.spouse_gender,
+            spouse_phone_number=src.spouse_phone_number,
+            spouse_email=src.spouse_email,
+            spouse_passport_number=src.spouse_passport_number,
+            spouse_nationality=src.spouse_nationality,
+            spouse_country_of_birth=src.spouse_country_of_birth,
+            spouse_country_of_residence=src.spouse_country_of_residence,
+        )
+    else:
+        kwargs.update(
+            spouse_first_name='',
+            spouse_last_name='',
+            spouse_id_number=None,
+            spouse_date_of_birth=None,
+            spouse_gender='',
+            spouse_phone_number='',
+            spouse_email='',
+            spouse_passport_number=None,
+            spouse_nationality=None,
+            spouse_country_of_birth=None,
+            spouse_country_of_residence=None,
+        )
+    return Member.objects.create(**kwargs)
 
 
 class Command(BaseCommand):
@@ -112,6 +130,11 @@ class Command(BaseCommand):
             help='Target cover amount in Rands (default: 20000).',
         )
         parser.add_argument(
+            '--main-only',
+            action='store_true',
+            help='Clone only the main member and beneficiaries (omit spouse and dependents). Automatically enabled for SINGLE MEMBER.',
+        )
+        parser.add_argument(
             '--apply',
             action='store_true',
             help='Persist all changes to the database (default is dry-run with zero DB writes).',
@@ -123,6 +146,7 @@ class Command(BaseCommand):
         suffix = (options['suffix'] or '-1').strip()
         plan_group = (options['plan_group'] or 'FAMILY').strip().upper()
         cover_int = int(options['cover'])
+        main_only = bool(options['main_only']) or plan_group == 'SINGLE MEMBER'
         apply = bool(options['apply'])
 
         if plan_group not in CLIENTELE_GROUP_SPECS:
@@ -182,9 +206,10 @@ class Command(BaseCommand):
             if existing_sub is not None
             else ''
         )
+        scope_info = ' | scope=MAIN_ONLY' if main_only else ''
         self.stdout.write(
             f'  Target clone: {sub_pol_no} -> {target_name} ({target_code}) [{plan_status}] '
-            f'| action={"UPDATE_EXISTING" if existing_sub else "CREATE_CLONE"}{existing_info}'
+            f'| action={"UPDATE_EXISTING" if existing_sub else "CREATE_CLONE"}{scope_info}{existing_info}'
         )
 
         def _execute():
@@ -211,7 +236,7 @@ class Command(BaseCommand):
                 return
 
             if existing_sub is None:
-                cloned_member = _clone_full_member(base_policy.member)
+                cloned_member = _clone_full_member(base_policy.member, include_spouse=not main_only)
                 sub_policy = Policy.objects.create(
                     member=cloned_member,
                     scheme=scheme,
@@ -250,18 +275,19 @@ class Command(BaseCommand):
                     upd_fields.append('easypay_number')
                 sub_policy.save(update_fields=upd_fields)
 
-                for dep in base_deps:
-                    Dependent.objects.create(
-                        policy=sub_policy,
-                        relationship=dep.relationship,
-                        id_number=dep.id_number,
-                        first_name=dep.first_name,
-                        last_name=dep.last_name,
-                        gender=dep.gender,
-                        date_of_birth=dep.date_of_birth,
-                        cover_amount=Decimal('0.00'),
-                        premium_amount=Decimal('0.00'),
-                    )
+                if not main_only:
+                    for dep in base_deps:
+                        Dependent.objects.create(
+                            policy=sub_policy,
+                            relationship=dep.relationship,
+                            id_number=dep.id_number,
+                            first_name=dep.first_name,
+                            last_name=dep.last_name,
+                            gender=dep.gender,
+                            date_of_birth=dep.date_of_birth,
+                            cover_amount=Decimal('0.00'),
+                            premium_amount=Decimal('0.00'),
+                        )
                 for ben in base_bens:
                     Beneficiary.objects.create(
                         policy=sub_policy,
@@ -288,60 +314,61 @@ class Command(BaseCommand):
                         'cover_amount', 'premium_amount', 'updated_at',
                     ]
                 )
-                # Copy spouse details if missing on the existing sub-policy member
-                src_m = base_policy.member
-                dst_m = existing_sub.member
-                if (
-                    (src_m.spouse_first_name or src_m.spouse_last_name)
-                    and not (dst_m.spouse_first_name or dst_m.spouse_last_name)
-                ):
-                    spouse_fields = [
-                        'spouse_first_name', 'spouse_last_name', 'spouse_id_number',
-                        'spouse_date_of_birth', 'spouse_gender', 'spouse_phone_number',
-                        'spouse_email', 'spouse_passport_number', 'spouse_nationality',
-                        'spouse_country_of_birth', 'spouse_country_of_residence',
-                    ]
-                    for sf in spouse_fields:
-                        setattr(dst_m, sf, getattr(src_m, sf))
-                    dst_m.save(update_fields=spouse_fields)
-                    self.stdout.write(
-                        f'  [Spouse Sync] Copied spouse {src_m.spouse_first_name} {src_m.spouse_last_name} '
-                        f'onto {existing_sub.policy_number}'
-                    )
-
-                # Copy missing dependents from base policy
-                existing_dep_keys = {
-                    (
-                        (d.id_number or '').strip(),
-                        (d.first_name or '').strip().lower(),
-                        (d.last_name or '').strip().lower(),
-                        d.date_of_birth,
-                    )
-                    for d in existing_sub.dependents.all()
-                }
+                # Copy spouse details and missing dependents unless cloning main-only
                 deps_added = 0
-                for dep in base_deps:
-                    dkey = (
-                        (dep.id_number or '').strip(),
-                        (dep.first_name or '').strip().lower(),
-                        (dep.last_name or '').strip().lower(),
-                        dep.date_of_birth,
-                    )
-                    if dkey in existing_dep_keys:
-                        continue
-                    Dependent.objects.create(
-                        policy=existing_sub,
-                        relationship=dep.relationship,
-                        id_number=dep.id_number,
-                        first_name=dep.first_name,
-                        last_name=dep.last_name,
-                        gender=dep.gender,
-                        date_of_birth=dep.date_of_birth,
-                        cover_amount=Decimal('0.00'),
-                        premium_amount=Decimal('0.00'),
-                    )
-                    existing_dep_keys.add(dkey)
-                    deps_added += 1
+                if not main_only:
+                    src_m = base_policy.member
+                    dst_m = existing_sub.member
+                    if (
+                        (src_m.spouse_first_name or src_m.spouse_last_name)
+                        and not (dst_m.spouse_first_name or dst_m.spouse_last_name)
+                    ):
+                        spouse_fields = [
+                            'spouse_first_name', 'spouse_last_name', 'spouse_id_number',
+                            'spouse_date_of_birth', 'spouse_gender', 'spouse_phone_number',
+                            'spouse_email', 'spouse_passport_number', 'spouse_nationality',
+                            'spouse_country_of_birth', 'spouse_country_of_residence',
+                        ]
+                        for sf in spouse_fields:
+                            setattr(dst_m, sf, getattr(src_m, sf))
+                        dst_m.save(update_fields=spouse_fields)
+                        self.stdout.write(
+                            f'  [Spouse Sync] Copied spouse {src_m.spouse_first_name} {src_m.spouse_last_name} '
+                            f'onto {existing_sub.policy_number}'
+                        )
+
+                    # Copy missing dependents from base policy
+                    existing_dep_keys = {
+                        (
+                            (d.id_number or '').strip(),
+                            (d.first_name or '').strip().lower(),
+                            (d.last_name or '').strip().lower(),
+                            d.date_of_birth,
+                        )
+                        for d in existing_sub.dependents.all()
+                    }
+                    for dep in base_deps:
+                        dkey = (
+                            (dep.id_number or '').strip(),
+                            (dep.first_name or '').strip().lower(),
+                            (dep.last_name or '').strip().lower(),
+                            dep.date_of_birth,
+                        )
+                        if dkey in existing_dep_keys:
+                            continue
+                        Dependent.objects.create(
+                            policy=existing_sub,
+                            relationship=dep.relationship,
+                            id_number=dep.id_number,
+                            first_name=dep.first_name,
+                            last_name=dep.last_name,
+                            gender=dep.gender,
+                            date_of_birth=dep.date_of_birth,
+                            cover_amount=Decimal('0.00'),
+                            premium_amount=Decimal('0.00'),
+                        )
+                        existing_dep_keys.add(dkey)
+                        deps_added += 1
 
                 # Copy missing beneficiaries from base policy
                 existing_ben_keys = {

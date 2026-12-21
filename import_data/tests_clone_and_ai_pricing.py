@@ -406,6 +406,136 @@ class AIAuthoritativePricingAndCloneTests(TestCase):
         self.assertEqual(sub_pol.dependents.count(), 2)
         self.assertEqual(sub_pol.beneficiaries.count(), 1)
 
+    def test_clone_policy_sub_single_member_omits_spouse_and_dependents_and_keeps_beneficiaries(self):
+        cj_scheme = Scheme.objects.create(
+            branch=self.branch,
+            name='CJ Funeral Undertakers',
+            prefix='CJFU',
+            registration_no='PENDING',
+            fsp_number='PENDING',
+            email='cj@lggs.test',
+            phone='0810000000',
+            debit_order_no='PENDING',
+            account_no='PENDING',
+        )
+        sm5_master = Plan.objects.create(
+            scheme=self.master_scheme,
+            master_branch=self.branch,
+            is_master_template=True,
+            catalog_scope='branch',
+            name='CNT SINGLE MEMBER - (18 - 64) - R5 000',
+            template_code='CNTSM1864R5K',
+            underwriter='CLIENTELE',
+            main_cover=Decimal('5000.00'),
+            main_uw_cover=Decimal('5000.00'),
+            main_uw_premium=Decimal('8.00'),
+            wholesale_rate=Decimal('16.00'),
+            premium=Decimal('16.00'),
+            main_premium=Decimal('16.00'),
+            main_age_from=18,
+            main_age_to=64,
+            spouses_allowed=0,
+            children_allowed=0,
+            is_active=True,
+        )
+        sm5_plan = Plan.objects.create(
+            scheme=cj_scheme,
+            master_plan=sm5_master,
+            name='CNT SINGLE MEMBER - (18 - 64) - R5 000',
+            template_code='CNTSM1864R5K',
+            underwriter='CLIENTELE',
+            main_cover=Decimal('5000.00'),
+            main_uw_cover=Decimal('5000.00'),
+            main_uw_premium=Decimal('8.00'),
+            wholesale_rate=Decimal('16.00'),
+            premium=Decimal('16.00'),
+            main_premium=Decimal('16.00'),
+            main_age_from=18,
+            main_age_to=64,
+            spouses_allowed=0,
+            children_allowed=0,
+            is_active=True,
+        )
+        base_member = Member.objects.create(
+            first_name='Sipho',
+            last_name='Mokoena',
+            id_number='8501015009086',
+            gender='Male',
+            date_of_birth=date(1985, 1, 1),
+            phone_number='0823334444',
+            spouse_first_name='Thandi',
+            spouse_last_name='Mokoena',
+            spouse_id_number='8703120009081',
+            spouse_date_of_birth=date(1987, 3, 12),
+            spouse_gender='Female',
+        )
+        base_pol = Policy.objects.create(
+            member=base_member,
+            scheme=cj_scheme,
+            plan=self.plan_fam20,
+            policy_number='CJFU101',
+            membership_number='CJFU101',
+            unique_policy_number='CJFU101',
+            status='active',
+            inception_date=date(2026, 5, 1),
+            start_date=date(2026, 5, 1),
+            cover_amount=Decimal('20000.00'),
+            premium_amount=Decimal('125.00'),
+        )
+        Dependent.objects.create(
+            policy=base_pol,
+            relationship='Child',
+            first_name='Kabelo',
+            last_name='Mokoena',
+            gender='Male',
+            date_of_birth=date(2015, 2, 10),
+        )
+        Dependent.objects.create(
+            policy=base_pol,
+            relationship='Child',
+            first_name='Lerato',
+            last_name='Mokoena',
+            gender='Female',
+            date_of_birth=date(2018, 6, 4),
+        )
+        Beneficiary.objects.create(
+            policy=base_pol,
+            relationship_to_main_member='Spouse',
+            first_name='Thandi',
+            last_name='Mokoena',
+            share=100,
+        )
+
+        call_command(
+            'clone_policy_sub',
+            scheme='CJ Funeral Undertakers',
+            policy='CJFU101',
+            plan_group='SINGLE MEMBER',
+            cover=5000,
+            apply=True,
+        )
+
+        # New sub-policy is main-member only (no spouse, no dependents), beneficiaries preserved
+        sub = Policy.objects.get(scheme=cj_scheme, policy_number='CJFU101-1')
+        self.assertEqual(sub.parent_policy, base_pol)
+        self.assertEqual(sub.base_policy_number, 'CJFU101')
+        self.assertEqual(sub.plan, sm5_plan)
+        self.assertEqual(sub.cover_amount, Decimal('5000.00'))
+        self.assertEqual(sub.premium_amount, Decimal('16.00'))
+        self.assertEqual(sub.member.first_name, 'Sipho')
+        self.assertEqual(sub.member.spouse_first_name, '')
+        self.assertEqual(sub.member.spouse_last_name, '')
+        self.assertIsNone(sub.member.spouse_id_number)
+        self.assertEqual(sub.dependents.count(), 0)
+        self.assertEqual(sub.beneficiaries.count(), 1)
+
+        # Base policy remains active with spouse and dependents intact
+        base_pol.refresh_from_db()
+        base_pol.member.refresh_from_db()
+        self.assertEqual(base_pol.status, 'active')
+        self.assertEqual(base_pol.member.spouse_first_name, 'Thandi')
+        self.assertEqual(base_pol.dependents.count(), 2)
+
 
 class FuzzyMatchCoverGuardAndR50kFixTests(TestCase):
     def setUp(self):
