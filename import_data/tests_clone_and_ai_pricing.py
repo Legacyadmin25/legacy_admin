@@ -656,3 +656,112 @@ class FuzzyMatchCoverGuardAndR50kFixTests(TestCase):
         self.assertEqual(Policy.objects.filter(scheme=self.shepstone, policy_number='SFSF0000237361-1').count(), 1)
         self.assertEqual(Policy.objects.filter(scheme=self.koena, policy_number='KKL00013-1').count(), 1)
         self.assertEqual(Policy.objects.filter(scheme=self.koena, policy_number='KSG00014-1').count(), 1)
+
+
+class FixDoubledPolicyNumbersTests(TestCase):
+    def setUp(self):
+        self.bank = Bank.objects.create(name='FNB', branch_code='250655')
+        self.branch = Branch.objects.create(name='LGGS', code='LGGS', bank=self.bank)
+        self.scheme = Scheme.objects.create(
+            branch=self.branch,
+            name='PELO YO KGOMO FUNERALS',
+            prefix='PKGF',
+            registration_no='PENDING',
+            fsp_number='PENDING',
+            email='pelo@lggs.test',
+            phone='0810000000',
+            debit_order_no='PENDING',
+            account_no='PENDING',
+        )
+        self.plan = Plan.objects.create(
+            scheme=self.scheme,
+            name='CNT SINGLE MEMBER - (18 - 64) - R5 000',
+            template_code='CNTSM1864R5K',
+            underwriter='CLIENTELE',
+            main_cover=Decimal('5000.00'),
+            main_uw_cover=Decimal('5000.00'),
+            main_uw_premium=Decimal('8.00'),
+            wholesale_rate=Decimal('16.00'),
+            premium=Decimal('16.00'),
+            main_premium=Decimal('16.00'),
+            main_age_from=18,
+            main_age_to=64,
+            is_active=True,
+        )
+
+    def _make_pol(self, pno, mem=None, uniq=None, base=None, first='Test', last='Member'):
+        m = Member.objects.create(
+            first_name=first,
+            last_name=last,
+            gender='Female',
+            date_of_birth=date(1990, 1, 1),
+            phone_number='0820001111',
+        )
+        return Policy.objects.create(
+            member=m,
+            scheme=self.scheme,
+            plan=self.plan,
+            policy_number=pno,
+            membership_number=mem if mem is not None else pno,
+            unique_policy_number=uniq if uniq is not None else pno,
+            base_policy_number=base if base is not None else pno,
+            status='active',
+            cover_amount=Decimal('5000.00'),
+            premium_amount=Decimal('16.00'),
+        )
+
+    def test_deduplicate_doubled_token_helper(self):
+        from members.management.commands.fix_doubled_policy_numbers import _deduplicate_doubled_token
+
+        self.assertEqual(_deduplicate_doubled_token('PKGF00010PKGF00010'), 'PKGF00010')
+        self.assertEqual(_deduplicate_doubled_token('PkGF00013PkGF00013'), 'PKGF00013')
+        self.assertEqual(_deduplicate_doubled_token('PKGF0001PKGF0001-1'), 'PKGF0001-1')
+        self.assertIsNone(_deduplicate_doubled_token('PKGF00010'))
+        self.assertIsNone(_deduplicate_doubled_token('121212'))
+        self.assertIsNone(_deduplicate_doubled_token('ABCDEF'))
+        self.assertIsNone(_deduplicate_doubled_token(''))
+        self.assertIsNone(_deduplicate_doubled_token(None))
+
+    def test_fix_doubled_policy_numbers_dry_run_apply_collision_and_idempotency(self):
+        p_norm = self._make_pol('PKGF00010PKGF00010', first='Bettie', last='Booysen')
+        p_case = self._make_pol('PkGF00013PkGF00013', first='Wilfred', last='Kortman')
+        p_clean = self._make_pol('PKGF00099', first='Clean', last='Policy')
+        # Collision: PKGF00001 already exists, so PKGF00001PKGF00001 must be skipped safely
+        p_existing = self._make_pol('PKGF00001', first='Existing', last='Owner')
+        p_collide = self._make_pol('PKGF00001PKGF00001', first='Collide', last='Owner')
+
+        # Dry-run makes zero DB writes
+        call_command('fix_doubled_policy_numbers')
+        p_norm.refresh_from_db()
+        p_case.refresh_from_db()
+        self.assertEqual(p_norm.policy_number, 'PKGF00010PKGF00010')
+        self.assertEqual(p_case.policy_number, 'PkGF00013PkGF00013')
+
+        # Apply cleans non-colliding doubled numbers and skips collisions safely
+        call_command('fix_doubled_policy_numbers', apply=True)
+        p_norm.refresh_from_db()
+        p_case.refresh_from_db()
+        p_clean.refresh_from_db()
+        p_existing.refresh_from_db()
+        p_collide.refresh_from_db()
+
+        self.assertEqual(p_norm.policy_number, 'PKGF00010')
+        self.assertEqual(p_norm.membership_number, 'PKGF00010')
+        self.assertEqual(p_norm.unique_policy_number, 'PKGF00010')
+        self.assertEqual(p_norm.base_policy_number, 'PKGF00010')
+
+        self.assertEqual(p_case.policy_number, 'PKGF00013')
+        self.assertEqual(p_case.membership_number, 'PKGF00013')
+        self.assertEqual(p_case.unique_policy_number, 'PKGF00013')
+        self.assertEqual(p_case.base_policy_number, 'PKGF00013')
+
+        self.assertEqual(p_clean.policy_number, 'PKGF00099')
+        self.assertEqual(p_existing.policy_number, 'PKGF00001')
+        self.assertEqual(p_collide.policy_number, 'PKGF00001PKGF00001')
+
+        # Second --apply run is idempotent
+        call_command('fix_doubled_policy_numbers', apply=True)
+        p_norm.refresh_from_db()
+        p_case.refresh_from_db()
+        self.assertEqual(p_norm.policy_number, 'PKGF00010')
+        self.assertEqual(p_case.policy_number, 'PKGF00013')
