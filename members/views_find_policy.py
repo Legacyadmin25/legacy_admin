@@ -41,7 +41,7 @@ def find_policy(request):
 
     # Multi-tenant base queryset scoped by central permissions
     base_qs = filter_by_user_scope(
-        Policy.objects.select_related('member', 'plan', 'scheme', 'scheme__branch', 'underwritten_by')
+        Policy.objects.select_related('member', 'plan', 'plan__master_plan', 'scheme', 'scheme__branch', 'underwritten_by')
         .prefetch_related('dependents', 'beneficiaries'),
         user,
         Policy,
@@ -133,7 +133,7 @@ def find_policy(request):
     agents = Agent.objects.filter(scheme__in=accessible_schemes).order_by('full_name', 'surname')
     underwriters = sorted({
         u.strip()
-        for u in base_qs.exclude(plan__underwriter__isnull=True).exclude(plan__underwriter='').values_list('plan__underwriter', flat=True)
+        for u in base_qs.exclude(plan__underwriter__isnull=True).exclude(plan__underwriter='').values_list('plan__underwriter', flat=True).distinct()
         if u and u.strip()
     })
     can_use_ai_search = user.is_superuser or user_has_role(

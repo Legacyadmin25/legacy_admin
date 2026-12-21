@@ -5,6 +5,7 @@ import csv
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import urlencode
 
 from django.apps import apps
@@ -38,7 +39,7 @@ from config.permissions import (
     user_has_role,
 )
 from branches.models import Branch
-from members.models import Policy
+from members.models import Dependent, Policy
 from schemes.models import Plan, Scheme, SchemeSubBranch
 from import_data.models import PolicyAmendmentRowLog
 from audit.models import AuditLog
@@ -1389,7 +1390,7 @@ def all_members_report(request):
     policies = filter_by_user_scope(
         Policy.objects.select_related(
             'member', 'scheme', 'scheme__branch', 'plan', 'plan__master_plan', 'underwritten_by'
-        ).prefetch_related('dependents', 'beneficiaries', 'plan__tiers', 'plan__plan_tiers').annotate(
+        ).annotate(
             dependents_count=Count('dependents', distinct=True),
             beneficiaries_count=Count('beneficiaries', distinct=True),
         ),
@@ -1428,9 +1429,12 @@ def all_members_report(request):
 
     export_format = request.GET.get('export')
     if export_format:
+        export_policies = policies.prefetch_related(
+            'dependents', 'beneficiaries', 'plan__tiers', 'plan__plan_tiers'
+        )
         if export_format == 'excel':
             workbook = build_all_members_workbook(
-                policies,
+                export_policies,
                 selected_scheme=selected_scheme,
                 selected_branch=selected_branch,
                 selected_sub_branch=filter_sub_branch or None,
@@ -1439,16 +1443,16 @@ def all_members_report(request):
             )
             return workbook_response(workbook, 'all-members-report.xlsx')
         if export_format == 'lggs_excel':
-            workbook = build_lggs_schedule_workbook(policies)
+            workbook = build_lggs_schedule_workbook(export_policies)
             return workbook_response(workbook, 'lggs-master-policy-schedule.xlsx')
-        title, headers, rows = build_all_members_dataset(policies)
+        title, headers, rows = build_all_members_dataset(export_policies)
         if export_format == 'csv':
             return csv_response(headers, rows, 'all-members-report.csv')
         if export_format == 'pdf':
             return pdf_response(title, headers, rows, 'all-members-report.pdf')
 
-    # Attach Plan Creator rate breakdowns and Col-Y data-quality status to each policy
-    policy_list = list(policies)
+    show_policies = request.GET.get('show_policies', '').strip() == '1'
+    total_policies_count = policies.count()
     zero = Decimal('0.00')
     book_summary = {
         'total_policies': 0,
@@ -1459,43 +1463,98 @@ def all_members_report(request):
         'potential_lg_portion': zero,
         'dq_ok': 0,
         'dq_issues': 0,
+        'dq_deferred': False,
     }
+    policies_deferred = False
+    policies_truncated = False
     filtered_policies = []
-    for p in policy_list:
-        p.rate_info = get_plan_rate_breakdown(p.plan, p)
-        p.member_age = calculate_age(p.member.date_of_birth) if p.member_id else None
-        dq_status, dq_notes = validate_insured_life(
-            relationship='Main member',
-            first_name=p.member.first_name if p.member_id else '',
-            last_name=p.member.last_name if p.member_id else '',
-            id_number=p.member.id_number if p.member_id else '',
-            passport_number=p.member.passport_number if p.member_id else '',
-            dob=p.member.date_of_birth if p.member_id else None,
-            plan_name=p.plan.name if p.plan_id else '',
-        )
-        p.dq_status = dq_status
-        p.dq_notes = dq_notes
 
-        if filter_dq == 'ok' and dq_status != 'OK':
-            continue
-        if filter_dq == 'issues' and dq_status == 'OK':
-            continue
-
-        filtered_policies.append(p)
-        book_summary['total_policies'] += 1
-        book_summary['total_lives'] += (
-            1
-            + int(getattr(p, 'dependents_count', 0) or 0)
-            + (1 if _has_member_spouse(p.member, list(p.dependents.all())) else 0)
+    if not show_policies and not filter_dq and total_policies_count > 200:
+        # Fast scalar summary avoids decrypting thousands of PII rows when rendering the HTML overview.
+        policies_deferred = True
+        book_summary['dq_deferred'] = True
+        policy_rows = list(
+            policies.values(
+                'id', 'plan_id', 'premium_amount', 'cover_amount', 'member__spouse_first_name'
+            )
         )
-        book_summary['potential_retail'] += p.rate_info['retail_premium']
-        book_summary['potential_wholesale'] += p.rate_info['wholesale_amount']
-        book_summary['potential_uw'] += p.rate_info['underwriter_premium']
-        book_summary['potential_lg_portion'] += p.rate_info['legacy_guard_portion']
-        if dq_status == 'OK':
-            book_summary['dq_ok'] += 1
-        else:
-            book_summary['dq_issues'] += 1
+        plan_ids = {r['plan_id'] for r in policy_rows if r['plan_id']}
+        plans_by_id = (
+            {pl.pk: pl for pl in Plan.objects.select_related('master_plan').filter(pk__in=plan_ids)}
+            if plan_ids
+            else {}
+        )
+        plan_rates_cache = {}
+        for pid, pl in plans_by_id.items():
+            if (pl.premium or pl.main_premium) and pl.main_cover:
+                plan_rates_cache[pid] = get_plan_rate_breakdown(pl)
+
+        dep_total = Dependent.objects.filter(policy__in=policies.values('pk')).count() if policy_rows else 0
+        spouse_total = sum(1 for r in policy_rows if (r['member__spouse_first_name'] or '').strip())
+        book_summary['total_policies'] = len(policy_rows)
+        book_summary['total_lives'] = len(policy_rows) + dep_total + spouse_total
+        for r in policy_rows:
+            pid = r['plan_id']
+            if pid in plan_rates_cache:
+                rate_info = plan_rates_cache[pid]
+            else:
+                rate_info = get_plan_rate_breakdown(
+                    plans_by_id.get(pid),
+                    SimpleNamespace(premium_amount=r['premium_amount'], cover_amount=r['cover_amount']),
+                )
+            book_summary['potential_retail'] += rate_info['retail_premium']
+            book_summary['potential_wholesale'] += rate_info['wholesale_amount']
+            book_summary['potential_uw'] += rate_info['underwriter_premium']
+            book_summary['potential_lg_portion'] += rate_info['legacy_guard_portion']
+    else:
+        # Attach Plan Creator rate breakdowns and Col-Y data-quality status to each policy
+        policy_list = list(policies.prefetch_related('dependents'))
+        plan_rates_cache = {}
+        for p in policy_list:
+            pl = p.plan
+            if pl and (pl.premium or pl.main_premium) and pl.main_cover:
+                if pl.pk not in plan_rates_cache:
+                    plan_rates_cache[pl.pk] = get_plan_rate_breakdown(pl)
+                p.rate_info = plan_rates_cache[pl.pk]
+            else:
+                p.rate_info = get_plan_rate_breakdown(pl, p)
+            p.member_age = calculate_age(p.member.date_of_birth) if p.member_id else None
+            dq_status, dq_notes = validate_insured_life(
+                relationship='Main member',
+                first_name=p.member.first_name if p.member_id else '',
+                last_name=p.member.last_name if p.member_id else '',
+                id_number=p.member.id_number if p.member_id else '',
+                passport_number=p.member.passport_number if p.member_id else '',
+                dob=p.member.date_of_birth if p.member_id else None,
+                plan_name=p.plan.name if p.plan_id else '',
+            )
+            p.dq_status = dq_status
+            p.dq_notes = dq_notes
+
+            if filter_dq == 'ok' and dq_status != 'OK':
+                continue
+            if filter_dq == 'issues' and dq_status == 'OK':
+                continue
+
+            filtered_policies.append(p)
+            book_summary['total_policies'] += 1
+            book_summary['total_lives'] += (
+                1
+                + int(getattr(p, 'dependents_count', 0) or 0)
+                + (1 if _has_member_spouse(p.member, list(p.dependents.all())) else 0)
+            )
+            book_summary['potential_retail'] += p.rate_info['retail_premium']
+            book_summary['potential_wholesale'] += p.rate_info['wholesale_amount']
+            book_summary['potential_uw'] += p.rate_info['underwriter_premium']
+            book_summary['potential_lg_portion'] += p.rate_info['legacy_guard_portion']
+            if dq_status == 'OK':
+                book_summary['dq_ok'] += 1
+            else:
+                book_summary['dq_issues'] += 1
+
+        if show_policies and not filter_dq and len(filtered_policies) > 200:
+            filtered_policies = filtered_policies[:200]
+            policies_truncated = True
 
     return render(request, 'reports/all_members_report.html', {
         'branches': branches,
@@ -1504,6 +1563,8 @@ def all_members_report(request):
         'underwriters': underwriters,
         'schemes': schemes,
         'policies': filtered_policies,
+        'policies_deferred': policies_deferred,
+        'policies_truncated': policies_truncated,
         'book_summary': book_summary,
         'selected_scheme': selected_scheme,
         'selected_branch': selected_branch,

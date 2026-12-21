@@ -133,7 +133,7 @@ def admin_dashboard(request):
         .order_by('-policy_count')[:6]
     )
     recent_policies = (
-        scoped_policies.select_related('member', 'scheme', 'scheme__branch', 'plan')
+        scoped_policies.select_related('member', 'scheme', 'scheme__branch', 'plan', 'plan__master_plan')
         .order_by('-created_at', '-id')[:8]
     )
 
@@ -221,7 +221,7 @@ def branch_dashboard(request, branch_id=None):
         .order_by('-policy_count')[:6]
     )
     recent_policies = (
-        policies_qs.select_related('member', 'scheme', 'plan')
+        policies_qs.select_related('member', 'scheme', 'plan', 'plan__master_plan')
         .order_by('-created_at', '-id')[:8]
     )
 
@@ -338,7 +338,7 @@ def scheme_dashboard(request, scheme_id):
     can_see_binder = _can_see_binder_rate(user)
 
     # Plan-level 4-tier breakdown (pulled from Plan Creator setup)
-    plans_qs = Plan.objects.filter(scheme=scheme).order_by('name')
+    plans_qs = Plan.objects.select_related('master_plan').filter(scheme=scheme).order_by('name')
     plan_counts = {
         row['plan_id']: row['total']
         for row in policies_qs.exclude(status__in=['cancelled', 'claimed', 'lapsed'])
@@ -376,7 +376,7 @@ def scheme_dashboard(request, scheme_id):
         .order_by('-policy_count', 'full_name')
     )
     recent_policies = (
-        policies_qs.select_related('member', 'plan', 'underwritten_by')
+        policies_qs.select_related('member', 'plan', 'plan__master_plan', 'underwritten_by')
         .order_by('-created_at', '-id')[:10]
     )
 

@@ -8,8 +8,10 @@ Models the full 4-tier distribution & confidentiality pricing ladder:
   3. Wholesale Rate (Scheme Cost)           — Executive + Branch + Scheme (+ Branch Markup)
   4. Retail Rate (Public Client Premium)    — Everyone (+ Scheme Markup)
 """
+from collections import Counter, defaultdict
 from datetime import datetime
 from decimal import Decimal
+from types import SimpleNamespace
 from dateutil.relativedelta import relativedelta
 
 from django.db.models import Q
@@ -20,6 +22,7 @@ from members.models import Dependent
 from members.models_public_enrollment import PublicApplication
 from payments.models import PaidPolicyEntry
 from reports.services import get_plan_rate_breakdown
+from schemes.models import Plan
 
 
 def parse_dashboard_month(value):
@@ -90,24 +93,62 @@ def build_financial_snapshot(
     zero = Decimal('0.00')
     month_start = cover_month.replace(day=1)
     next_month = month_start + relativedelta(months=1)
+    trend_start = (month_start - relativedelta(months=5)).replace(day=1)
 
     branches_list = list(branches_qs.order_by('name'))
     schemes_list = list(schemes_qs.select_related('branch').order_by('branch__name', 'name'))
     scheme_ids = [s.pk for s in schemes_list]
 
-    policies_list = list(
-        policies_qs.select_related('member', 'scheme', 'scheme__branch', 'plan', 'underwritten_by')
-    )
-    month_allocations = list(
-        allocations_qs.select_related('payment', 'policy', 'scheme', 'branch', 'plan', 'agent').filter(
-            payment__status='COMPLETED',
-            allocation_status='ALLOCATED',
-            coverage_month=month_start,
+    # Scalar query skips Member/Agent joins and avoids decrypting EncryptedCharField PII columns.
+    policy_rows = list(
+        policies_qs.values(
+            'id',
+            'status',
+            'scheme_id',
+            'scheme__branch_id',
+            'plan_id',
+            'member_id',
+            'inception_date',
+            'start_date',
+            'created_at',
+            'premium_amount',
+            'cover_amount',
         )
     )
 
+    plan_ids = {r['plan_id'] for r in policy_rows if r['plan_id']}
+    plans_by_id = (
+        {
+            pl.pk: pl
+            for pl in Plan.objects.select_related('master_plan').filter(pk__in=plan_ids)
+        }
+        if plan_ids
+        else {}
+    )
+    plan_rates_cache = {}
+    for pid, pl in plans_by_id.items():
+        if (pl.premium or pl.main_premium) and pl.main_cover:
+            plan_rates_cache[pid] = get_plan_rate_breakdown(pl)
+
+    # Single query across the 6-month trend window (replaces 7 separate allocation queries).
+    allocs_by_month = defaultdict(list)
+    window_allocations = (
+        allocations_qs.select_related(
+            'payment', 'policy', 'scheme', 'branch', 'plan', 'plan__master_plan', 'agent'
+        ).filter(
+            payment__status='COMPLETED',
+            allocation_status='ALLOCATED',
+            coverage_month__gte=trend_start,
+            coverage_month__lt=next_month,
+        )
+    )
+    for alloc in window_allocations:
+        if alloc.coverage_month:
+            allocs_by_month[alloc.coverage_month.replace(day=1)].append(alloc)
+    month_allocations = allocs_by_month.get(month_start, [])
+
     status_counts = {
-        'total': len(policies_list),
+        'total': len(policy_rows),
         'active': 0,
         'waiting': 0,
         'grace': 0,
@@ -159,19 +200,33 @@ def build_financial_snapshot(
         })
 
     # 1) Accumulate Potential Book from Policies & their Plans
-    for p in policies_list:
-        st = (p.status or 'active').lower()
+    new_by_month = Counter()
+    member_ids = set()
+    for r in policy_rows:
+        st = (r['status'] or 'active').lower()
         status_counts[st if st in status_counts else 'active'] += 1
+        if r['member_id']:
+            member_ids.add(r['member_id'])
 
-        ref_date = p.inception_date or p.start_date or (p.created_at.date() if p.created_at else None)
-        if ref_date and month_start <= ref_date < next_month:
-            status_counts['new_this_month'] += 1
+        created_at = r['created_at']
+        ref_date = r['inception_date'] or r['start_date'] or (created_at.date() if created_at else None)
+        if ref_date:
+            new_by_month[(ref_date.year, ref_date.month)] += 1
+            if month_start <= ref_date < next_month:
+                status_counts['new_this_month'] += 1
 
         is_in_force = st not in ('cancelled', 'claimed', 'lapsed')
-        rates = get_plan_rate_breakdown(p.plan, p)
+        pid = r['plan_id']
+        if pid in plan_rates_cache:
+            rates = plan_rates_cache[pid]
+        else:
+            rates = get_plan_rate_breakdown(
+                plans_by_id.get(pid),
+                SimpleNamespace(premium_amount=r['premium_amount'], cover_amount=r['cover_amount']),
+            )
 
-        s_bucket = scheme_map.get(p.scheme_id)
-        b_id = p.scheme.branch_id if p.scheme_id else None
+        s_bucket = scheme_map.get(r['scheme_id'])
+        b_id = r['scheme__branch_id']
         b_bucket = branch_map.get(b_id)
 
         if st == 'lapsed':
@@ -292,13 +347,12 @@ def build_financial_snapshot(
         scheme_id__in=scheme_ids,
     ).count() if scheme_ids else 0
 
-    member_ids = {p.member_id for p in policies_list if p.member_id}
     open_claims = Claim.objects.filter(
         status__in=['pending', 'under_review'],
     ).filter(
-        Q(policy__scheme_id__in=scheme_ids) | Q(policy__isnull=True, member_id__in=member_ids)
+        Q(policy__scheme_id__in=scheme_ids) | Q(policy__isnull=True, member_id__in=policies_qs.values('member_id'))
     ).distinct().count() if (scheme_ids or member_ids) else 0
-    dependents_count = Dependent.objects.filter(policy_id__in=[p.pk for p in policies_list]).count() if policies_list else 0
+    dependents_count = Dependent.objects.filter(policy__in=policies_qs.values('pk')).count() if policy_rows else 0
 
     unmatched_count = 0
     if include_unmatched:
@@ -327,12 +381,7 @@ def build_financial_snapshot(
     trend_new_policies = []
     for offset in range(5, -1, -1):
         m_start = (month_start - relativedelta(months=offset)).replace(day=1)
-        m_end = m_start + relativedelta(months=1)
-        m_allocs = allocations_qs.filter(
-            payment__status='COMPLETED',
-            allocation_status='ALLOCATED',
-            coverage_month=m_start,
-        )
+        m_allocs = allocs_by_month.get(m_start, [])
         m_paid = zero
         m_wh = zero
         m_binder = zero
@@ -349,11 +398,7 @@ def build_financial_snapshot(
             m_bm += a.branch_markup
             m_sm += a.scheme_markup
 
-        m_new = sum(
-            1 for p in policies_list
-            if (p.inception_date or p.start_date or (p.created_at.date() if p.created_at else None))
-            and m_start <= (p.inception_date or p.start_date or p.created_at.date()) < m_end
-        )
+        m_new = new_by_month[(m_start.year, m_start.month)]
         trend_labels.append(m_start.strftime('%b %Y'))
         trend_actual_paid.append(float(m_paid))
         trend_actual_wholesale.append(float(m_wh))

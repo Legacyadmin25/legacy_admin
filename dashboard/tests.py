@@ -502,3 +502,93 @@ class DashboardRoleAndFinancialWaterfallTests(TestCase):
         self.assertEqual(resp_after.status_code, 200)
         self.assertEqual(resp_after.context['scheme_action_tasks']['total_policies_with_issues'], 0)
         self.assertNotContains(resp_after, 'Action Required &mdash; Member Details to Fix')
+
+    # ── 9. Query-Count & Master-Plan Regression Test ──────────────────────────
+    def test_build_financial_snapshot_avoids_master_plan_n_plus_one(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        master_scheme = Scheme.objects.create(
+            branch=self.branch_a,
+            name='KZN Master Templates',
+            prefix='KMST',
+            registration_no='REG-M',
+            fsp_number='FSP-M',
+            email='master@example.com',
+            phone='0390009999',
+            debit_order_no='DO-M',
+            account_no='620009999',
+        )
+        created_count = 12
+        for i in range(created_count):
+            master_plan = Plan.objects.create(
+                name=f'Master Gold {i}',
+                template_code=f'MG{i:02d}',
+                scheme=master_scheme,
+                is_master_template=True,
+                underwriter='CLIENTELE',
+                policy_type='cash',
+                premium=Decimal('100.00'),
+                main_premium=Decimal('100.00'),
+                main_cover=Decimal('10000.00'),
+                main_uw_cover=Decimal('10000.00'),
+                main_uw_premium=Decimal('40.00'),
+            )
+            scheme_plan = Plan.objects.create(
+                name=f'Bespoke Gold {i}',
+                template_code=f'BG{i:02d}',
+                scheme=self.scheme_a1,
+                master_plan=master_plan,
+                underwriter='CLIENTELE',
+                policy_type='cash',
+                premium=Decimal('120.00'),
+                main_premium=Decimal('120.00'),
+                main_cover=Decimal('10000.00'),
+                main_uw_cover=Decimal('10000.00'),
+                main_uw_premium=Decimal('40.00'),
+                admin_fee=Decimal('15.00'),
+                binder_rate=Decimal('50.00'),
+            )
+            m = Member.objects.create(
+                first_name=f'Perf{i}',
+                last_name='Member',
+                id_number='9001015009087',
+                gender='Female',
+                date_of_birth=date(1990, 1, 1),
+                phone_number='0820000001',
+            )
+            Policy.objects.create(
+                member=m,
+                scheme=self.scheme_a1,
+                plan=scheme_plan,
+                policy_number=f'PERF-{i:03d}',
+                membership_number=f'PERF-{i:03d}',
+                status='active',
+                inception_date=self.cover_month,
+                start_date=self.cover_month,
+                cover_amount=Decimal('10000.00'),
+                premium_amount=Decimal('120.00'),
+            )
+
+        branches_qs = Branch.objects.filter(pk=self.branch_a.pk)
+        schemes_qs = Scheme.objects.filter(pk=self.scheme_a1.pk)
+        policies_qs = Policy.objects.filter(scheme=self.scheme_a1)
+        allocations_qs = PaymentAllocation.objects.filter(scheme=self.scheme_a1)
+
+        with CaptureQueriesContext(connection) as ctx:
+            snapshot = build_financial_snapshot(
+                cover_month=self.cover_month,
+                branches_qs=branches_qs,
+                schemes_qs=schemes_qs,
+                policies_qs=policies_qs,
+                allocations_qs=allocations_qs,
+            )
+
+        self.assertLessEqual(len(ctx), 15, f'Expected <= 15 queries, got {len(ctx)}')
+        # 2 original active policies (pol_a1, pol_a2) + 12 new master-linked policies
+        self.assertEqual(snapshot['kpis']['active_policies'], 2 + created_count)
+        # 12 new policies each contribute UW=40, Binder=50, Wholesale=65 (50+15), Retail=120
+        self.assertEqual(snapshot['kpis']['potential_uw'], Decimal('160.00') + Decimal('40.00') * created_count)
+        self.assertEqual(snapshot['kpis']['potential_binder'], Decimal('160.00') + Decimal('50.00') * created_count)
+        self.assertEqual(snapshot['kpis']['potential_wholesale'], Decimal('270.00') + Decimal('65.00') * created_count)
+        self.assertEqual(snapshot['kpis']['potential_retail'], Decimal('400.00') + Decimal('120.00') * created_count)

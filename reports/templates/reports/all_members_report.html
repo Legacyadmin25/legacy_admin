@@ -105,9 +105,13 @@
     <div class="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
       <div class="text-xs uppercase tracking-wide text-gray-500">Data Quality</div>
       <div class="mt-1 text-sm font-semibold">
-        <span class="text-emerald-700">{{ book_summary.dq_ok }} OK</span>
-        <span class="mx-1 text-gray-300">|</span>
-        <span class="{% if book_summary.dq_issues %}text-amber-600{% else %}text-gray-500{% endif %}">{{ book_summary.dq_issues }} Flagged</span>
+        {% if book_summary.dq_deferred %}
+          <span class="text-gray-600">Export Excel or filter DQ to run</span>
+        {% else %}
+          <span class="text-emerald-700">{{ book_summary.dq_ok }} OK</span>
+          <span class="mx-1 text-gray-300">|</span>
+          <span class="{% if book_summary.dq_issues %}text-amber-600{% else %}text-gray-500{% endif %}">{{ book_summary.dq_issues }} Flagged</span>
+        {% endif %}
       </div>
     </div>
   </div>
@@ -214,7 +218,24 @@
     </summary>
     <div class="bg-white overflow-x-auto border-t border-gray-200">
       <div class="min-w-full text-sm">
-        {% regroup policies by scheme as scheme_groups %}
+        {% if policies_deferred %}
+          <div class="px-6 py-6 text-center space-y-3">
+            <p class="text-sm text-gray-700">
+              Individual policy cards are deferred for fast loading across <strong>{{ book_summary.total_policies }}</strong> policies.
+              Excel &amp; CSV exports always include every policy and covered life.
+            </p>
+            <a href="?branch={{ filter_branch|urlencode }}&sub_branch={{ filter_sub_branch|urlencode }}&scheme={{ filter_scheme|urlencode }}&agent={{ filter_agent|urlencode }}&underwriter={{ filter_underwriter|urlencode }}&status={{ filter_status|urlencode }}&search={{ search_term|urlencode }}&date_from={{ date_from|urlencode }}&date_to={{ date_to|urlencode }}&show_policies=1"
+               class="inline-flex items-center rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700">
+              Load Individual Policies (up to 200 preview)
+            </a>
+          </div>
+        {% else %}
+          {% if policies_truncated %}
+            <div class="bg-amber-50 border-b border-amber-200 px-4 py-2 text-xs text-amber-800">
+              Showing the first 200 of {{ book_summary.total_policies }} policies. Filter by scheme/search or use Excel/CSV export to view all policies.
+            </div>
+          {% endif %}
+          {% regroup policies by scheme as scheme_groups %}
         {% for scheme_group in scheme_groups %}
           <section class="border-b border-gray-100 last:border-b-0">
             <div class="bg-gray-50 px-4 py-3 border-b border-gray-100">
@@ -270,6 +291,7 @@
         {% empty %}
           <div class="px-3 py-6 text-center text-gray-500">No policies matched the selected filters.</div>
         {% endfor %}
+        {% endif %}
       </div>
     </div>
   </details>
