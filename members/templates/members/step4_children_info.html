@@ -116,6 +116,13 @@
           <div class="bg-yellow-50 border-l-4 border-yellow-400 p-4 mb-6 text-sm text-yellow-700">
             {% if children_allowed == 0 %}
               This plan does not include child dependents.
+              {% if extended_remaining > 0 %}
+                You can add children as paid <button type="button" onclick="showTab('extended')" class="underline font-semibold text-yellow-900">Extended Family members</button> (0–17 or 18–64 rate).
+              {% endif %}
+            {% elif extended_remaining > 0 %}
+              All {{ children_allowed }} included children are used. Any additional child will be added and charged as an
+              <button type="button" onclick="showTab('extended')" class="underline font-semibold text-yellow-900">Extended Family member</button>
+              based on their age (0–17 or 18–64 rate).
             {% else %}
               You have reached the maximum number of children allowed for this plan ({{ children_allowed }}).
             {% endif %}

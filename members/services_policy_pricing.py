@@ -427,6 +427,48 @@ def resolve_dependent_tier(plan, relationship, age, selected_tier_id=None, selec
     }
 
 
+def resolve_dependent_addition(
+    policy,
+    relationship,
+    age,
+    selected_tier_id=None,
+    selected_cover=None,
+    is_update=False,
+):
+    """
+    Resolve tier and effective relationship when adding (or updating) a dependent.
+
+    If a policy's included child slots (e.g. 6 on RMA3 Single Parent / Family plans)
+    are already full and the plan still has Extended Family slots available, any
+    additional Child automatically overflows to Extended Family and is priced using
+    the age-appropriate Extended rate (0–17 Extended Child or 18–64 Extended).
+    """
+    plan = getattr(policy, 'plan', None)
+    effective_relationship = relationship
+    overflowed_from_child = False
+
+    if plan and not is_update and relationship == 'Child':
+        allowances = get_remaining_allowances(policy)
+        if (
+            allowances['children_allowed'] > 0
+            and allowances['children_count'] >= allowances['children_allowed']
+            and allowances['extended_remaining'] > 0
+        ):
+            effective_relationship = 'Extended Family'
+            overflowed_from_child = True
+
+    tier_info = resolve_dependent_tier(
+        plan,
+        effective_relationship,
+        age,
+        selected_tier_id=selected_tier_id,
+        selected_cover=selected_cover,
+    )
+    tier_info['effective_relationship'] = effective_relationship
+    tier_info['overflowed_from_child'] = overflowed_from_child
+    return tier_info
+
+
 def get_remaining_allowances(policy):
     """Return member allowances and remaining counts, honoring combined spouse+extended caps."""
     plan = getattr(policy, 'plan', None)

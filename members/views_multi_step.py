@@ -48,6 +48,7 @@ from .services_policy_pricing import (
     get_remaining_allowances,
     normalize_child_tiers,
     recalculate_policy_pricing,
+    resolve_dependent_addition,
     resolve_dependent_tier,
 )
 from .services_policy_search import search_policies
@@ -552,7 +553,13 @@ def step4_children_info(request, policy):
 
         if action:
             relationship_name, current_count, allowed_count = relationship_map[action]
-            if allowed_count <= current_count:
+            can_overflow_child_to_extended = (
+                relationship_name == 'Child'
+                and allowances['children_allowed'] > 0
+                and allowances['children_count'] >= allowances['children_allowed']
+                and allowances['extended_remaining'] > 0
+            )
+            if allowed_count <= current_count and not can_overflow_child_to_extended:
                 if (
                     relationship_name == 'Extended Family'
                     and allowances['spouse_counts_as_extended']
@@ -575,18 +582,19 @@ def step4_children_info(request, policy):
                 if form.is_valid():
                     dep_dob = form.cleaned_data.get('date_of_birth')
                     dep_age = calculate_age(dep_dob)
-                    tier_info = resolve_dependent_tier(
-                        policy.plan,
+                    tier_info = resolve_dependent_addition(
+                        policy,
                         relationship_name,
                         dep_age,
                         selected_tier_id=request.POST.get('tier_id'),
                         selected_cover=request.POST.get('selected_cover'),
                     )
+                    effective_rel = tier_info['effective_relationship']
 
                     if tier_info['out_of_age_range']:
                         min_a, max_a = tier_info['allowed_age_range']
                         err_msg = (
-                            f'{relationship_name} age ({dep_age}) is outside the plan limit '
+                            f'{effective_rel} age ({dep_age}) is outside the plan limit '
                             f'({min_a}–{max_a} years).'
                         )
                         form.add_error('date_of_birth', err_msg)
@@ -594,21 +602,28 @@ def step4_children_info(request, policy):
                     else:
                         dependent = form.save(commit=False)
                         dependent.policy = policy
-                        dependent.relationship = relationship_name
+                        dependent.relationship = effective_rel
                         dependent.cover_amount = tier_info['cover_amount']
                         dependent.premium_amount = tier_info['premium_amount']
                         dependent.save()
                         recalculate_policy_pricing(policy, save=True)
 
-                        if tier_info['is_included']:
+                        if tier_info.get('overflowed_from_child'):
                             messages.success(
                                 request,
-                                f'{relationship_name} added (Included — R0.00/mo, Cover R{dependent.cover_amount:,.2f}).',
+                                f'Additional child exceeds the {allowances["children_allowed"]} included children limit '
+                                f'and was added as Extended Family (+R{dependent.premium_amount:,.2f}/mo, '
+                                f'Cover R{dependent.cover_amount:,.2f}).',
+                            )
+                        elif tier_info['is_included']:
+                            messages.success(
+                                request,
+                                f'{effective_rel} added (Included — R0.00/mo, Cover R{dependent.cover_amount:,.2f}).',
                             )
                         else:
                             messages.success(
                                 request,
-                                f'{relationship_name} added (+R{dependent.premium_amount:,.2f}/mo, Cover R{dependent.cover_amount:,.2f}).',
+                                f'{effective_rel} added (+R{dependent.premium_amount:,.2f}/mo, Cover R{dependent.cover_amount:,.2f}).',
                             )
                         return redirect('members:step4_children_info', pk=policy.pk)
 

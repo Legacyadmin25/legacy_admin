@@ -30,6 +30,7 @@ from members.services_policy_pricing import (
     normalize_child_tiers,
     plan_includes_extended_members,
     recalculate_policy_pricing,
+    resolve_dependent_addition,
     resolve_dependent_tier,
     sync_missing_included_dependent_covers,
 )
@@ -519,17 +520,24 @@ def policy_detail(request, policy_id):
                         f"Spouse {new_spouse_name} saved (Cover R{pricing.get('spouse_cover', 0):,.2f}, Monthly premium: R{pricing['total_premium']:.2f}).",
                     )
                     return redirect(f"{reverse('members:policy_detail', args=[policy.id])}?tab=dependents")
-                tier_info = resolve_dependent_tier(
-                    policy.plan,
+                tier_info = resolve_dependent_addition(
+                    policy,
                     dep.relationship,
                     calculate_age(dep.date_of_birth),
                     selected_tier_id=request.POST.get('tier_id'),
                     selected_cover=request.POST.get('selected_cover'),
+                    is_update=is_update,
                 )
+                dep.relationship = tier_info['effective_relationship']
                 dep.cover_amount = tier_info['cover_amount']
                 dep.premium_amount = tier_info['premium_amount']
                 dep.save()
                 pricing = recalculate_policy_pricing(policy, save=True)
+                overflow_note = (
+                    " (exceeded included children limit — charged at Extended Member rate)"
+                    if tier_info.get('overflowed_from_child')
+                    else ""
+                )
                 new_dep_summary = f"{dep.first_name} {dep.last_name} ({dep.relationship}, +R{dep.premium_amount:.2f}/mo)"
                 _log_policy_amendment(
                     policy,
@@ -539,14 +547,14 @@ def policy_detail(request, policy_id):
                     old_value=old_dep_summary,
                     new_value=new_dep_summary,
                     note_text=(
-                        f"Dependent {'updated' if is_update else 'added'}: {new_dep_summary}. "
+                        f"Dependent {'updated' if is_update else 'added'}: {new_dep_summary}{overflow_note}. "
                         f"Monthly premium adjusted from R{old_premium:.2f} to R{pricing['total_premium']:.2f}."
                     ),
                     reason='Life amendment for insurer schedule',
                 )
                 messages.success(
                     request,
-                    f"Dependent {dep.first_name} {dep.last_name} {'updated' if is_update else 'added'} ({dep.relationship} — Cover R{dep.cover_amount:,.2f}).",
+                    f"Dependent {dep.first_name} {dep.last_name} {'updated' if is_update else 'added'} ({dep.relationship} — Cover R{dep.cover_amount:,.2f}){overflow_note}.",
                 )
                 if tier_info.get('out_of_age_range') and tier_info.get('allowed_age_range'):
                     min_a, max_a = tier_info['allowed_age_range']
@@ -1418,13 +1426,14 @@ def add_dependent(request, policy_id):
     if form.is_valid():
         dependent = form.save(commit=False)
         dependent.policy = policy
-        tier_info = resolve_dependent_tier(
-            policy.plan,
+        tier_info = resolve_dependent_addition(
+            policy,
             dependent.relationship,
             calculate_age(dependent.date_of_birth),
             selected_tier_id=request.POST.get('tier_id'),
             selected_cover=request.POST.get('selected_cover'),
         )
+        dependent.relationship = tier_info['effective_relationship']
         dependent.cover_amount = tier_info['cover_amount']
         dependent.premium_amount = tier_info['premium_amount']
         dependent.save()
@@ -1435,6 +1444,9 @@ def add_dependent(request, policy_id):
             'full_name': f"{dependent.first_name} {dependent.last_name}".strip(),
             'id_number': dependent.id_number,
             'relationship': dependent.relationship,
+            'overflowed_from_child': bool(tier_info.get('overflowed_from_child')),
+            'cover_amount': float(dependent.cover_amount),
+            'premium_amount': float(dependent.premium_amount),
             'date_of_birth': dependent.date_of_birth.strftime('%Y-%m-%d') if dependent.date_of_birth else '',
         })
     return JsonResponse({'success': False, 'errors': form.errors}, status=400)
