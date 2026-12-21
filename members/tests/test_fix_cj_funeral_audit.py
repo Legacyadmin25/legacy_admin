@@ -50,11 +50,16 @@ class FixCJFuneralAuditCommandTests(TestCase):
 
         self.p_ms_1864_30k = self._make_plan('CNT MEMBER + SPOUSE PLAN - (18 - 64) - R30 000', 'CNTMS1864R30K', 30000, 173, spouses=1)
         self.p_mc_1864_10k = self._make_plan('CNT MEMBER + CHILDREN PLAN - (18 - 64) - R10 000', 'CNTMC1864R10K', 10000, 46, children=6)
+        self.p_mc_1864_15k = self._make_plan('CNT MEMBER + CHILDREN PLAN - (18 - 64) - R15 000', 'CNTMC1864R15K', 15000, 62, children=6, with_tiers=True)
         self.p_mc_1864_20k = self._make_plan('CNT MEMBER + CHILDREN PLAN - (18 - 64) - R20 000', 'CNTMC1864R20K', 20000, 92, children=6)
         self.p_mc_1864_30k = self._make_plan('CNT MEMBER + CHILDREN PLAN - (18 - 64) - R30 000', 'CNTMC1864R30K', 30000, 136, children=6)
 
         self.p_m6_1864_15k = self._make_plan(
             'CNT MEMBER + 6 PLAN - (18 - 64) - R15 000', 'CNTM61864R15K', 15000, 209,
+            spouses=1, children=6, extended=6, with_tiers=True,
+        )
+        self.p_m6_1864_20k = self._make_plan(
+            'CNT MEMBER + 6 PLAN - (18 - 64) - R20 000', 'CNTM61864R20K', 20000, 274,
             spouses=1, children=6, extended=6, with_tiers=True,
         )
         self.p_m6_1864_30k = self._make_plan(
@@ -315,3 +320,159 @@ class FixCJFuneralAuditCommandTests(TestCase):
         self.cfu27.refresh_from_db()
         self.assertEqual(self.cfu27.plan, self.p_m6_1864_30k)
         self.assertIn('SKIP CFU000027: has dependents', out.getvalue())
+
+    def test_phase8_restores_swapped_main_members_and_removes_cancelled_extendeds(self):
+        # 8A: CJFU 0000022 (Marhel Eland cancelled -> Syndey Sokhwena active Single R30k)
+        p22 = self._make_policy('CJFU 0000022', 'Marhel', 'Eland', '8606040154086', date(1986, 6, 4), 'Female', self.p_m6_1864_30k)
+        Dependent.objects.create(
+            policy=p22, relationship='Extended Family',
+            first_name='Syndey', last_name='Sokhwena', id_number='8407035061083',
+            date_of_birth=date(1984, 7, 3), gender='Male',
+        )
+
+        # 8A: CJFU 0000024 (Eric Kasper cancelled -> Mafha Louw active Single R15k)
+        p24 = self._make_policy('CJFU 0000024', 'Eric', 'Kasper', '8212106346086', date(1982, 12, 10), 'Male', self.p_m6_1864_15k)
+        for fn, ln, idn, dob, g in (
+            ('Mafha', 'Louw', '0509256439084', date(2005, 9, 25), 'Female'),
+            ('Africa', 'Frederiks', '8411105163084', date(1984, 11, 10), 'Male'),
+            ('Bet', 'Kasper', '9507141161088', date(1995, 7, 14), 'Male'),
+        ):
+            Dependent.objects.create(
+                policy=p24, relationship='Extended Family',
+                first_name=fn, last_name=ln, id_number=idn, date_of_birth=dob, gender=g,
+            )
+
+        # 8A: CJFU 0000027 (Petrus Kakora cancelled -> Marisha Kakora + 3 Active children on M+Children R15k)
+        p27 = self._make_policy('CJFU 0000027', 'Petrus', 'Kakora', '8701265554084', date(1987, 1, 26), 'Male', self.p_m6_1864_15k)
+        for fn, ln, idn, dob, g in (
+            ('Macdrick', 'Steenkamp', '0804175938088', date(2008, 4, 17), 'Male'),
+            ('Karisha', 'Kakora', '2506110398082', date(2025, 6, 11), 'Female'),
+            ('Luaren', 'Kakora', '1502265657084', date(2015, 2, 26), 'Male'),
+        ):
+            Dependent.objects.create(
+                policy=p27, relationship='Child',
+                first_name=fn, last_name=ln, id_number=idn, date_of_birth=dob, gender=g,
+            )
+        for fn, ln, idn, dob, g in (
+            ('Marisha', 'Kakora', '9202050165086', date(1992, 2, 5), 'Female'),
+            ('Eunice', 'Steenkamp', '8804240388089', date(1988, 4, 24), 'Female'),
+        ):
+            Dependent.objects.create(
+                policy=p27, relationship='Extended Family',
+                first_name=fn, last_name=ln, id_number=idn, date_of_birth=dob, gender=g,
+            )
+
+        # 8B: Spouse swaps (CFU000012, CJFU 0000016, CJOM0023)
+        p12 = self._make_policy('CFU000012', 'Ben', 'Baartman', '6703265699085', date(1967, 3, 26), 'Male', self.p_ms_1864_30k)
+        p12.member.spouse_first_name = 'Maria'
+        p12.member.spouse_last_name = 'Baartman'
+        p12.member.spouse_id_number = '6303060157080'
+        p12.member.spouse_date_of_birth = date(1963, 3, 6)
+        p12.member.spouse_gender = 'Female'
+        p12.member.phone_number = '0000000000'
+        p12.member.save()
+
+        p16 = self._make_policy('CJFU 0000016', 'Lya', 'Top', '7201020634082', date(1972, 1, 2), 'Female', self.p_ms_1864_30k)
+        p16.member.spouse_first_name = 'Jacob'
+        p16.member.spouse_last_name = 'Top'
+        p16.member.spouse_id_number = '6505126073081'
+        p16.member.spouse_date_of_birth = date(1965, 5, 12)
+        p16.member.spouse_gender = 'Male'
+        p16.member.phone_number = '0000000000'
+        p16.member.save()
+
+        p23 = self._make_policy('CJOM0023', 'Lya', 'Top', '7201020634082', date(1972, 1, 2), 'Female', self.p_ms_1864_30k)
+        Dependent.objects.create(
+            policy=p23, relationship='Spouse',
+            first_name='Jacob', last_name='Top', id_number='6505126073081',
+            date_of_birth=date(1965, 5, 12), gender='Male',
+        )
+
+        # 8C: CJFU91 (Ronel Sandy <-> Toy Sandy)
+        p91 = self._make_policy('CJFU91', 'Ronel', 'Sandy', '9803100327087', date(1998, 3, 10), 'Female', self.p_m6_1864_20k)
+        for rel, fn, ln, idn, dob, g in (
+            ('Child', 'Draylen', 'Joseph', '2305175482083', date(2023, 5, 17), 'Male'),
+            ('Child', 'Elmin', 'Mahosi', '2103180489080', date(2021, 3, 18), 'Female'),
+            ('Child', 'Malukai', 'Jacobs', '2109305575083', date(2021, 9, 30), 'Male'),
+            ('Extended Family', 'Toy', 'Sandy', '6504155229086', date(1965, 4, 15), 'Male'),
+            ('Extended Family', 'Marian', 'Jacobs', '8711070334085', date(1987, 11, 7), 'Female'),
+            ('Extended Family', 'Noel Celinia', 'Kakora', '9105185584081', date(1991, 5, 18), 'Male'),
+        ):
+            Dependent.objects.create(
+                policy=p91, relationship=rel,
+                first_name=fn, last_name=ln, id_number=idn, date_of_birth=dob, gender=g,
+            )
+
+        # Dry-run must make zero changes
+        out_dry = StringIO()
+        call_command('fix_cj_funeral_audit', stdout=out_dry)
+        p22.refresh_from_db()
+        p22.member.refresh_from_db()
+        self.assertEqual(p22.member.id_number, '8606040154086')
+        self.assertEqual(p22.plan, self.p_m6_1864_30k)
+        self.assertEqual(p24.dependents.count(), 3)
+        self.assertEqual(p27.dependents.count(), 5)
+        p91.member.refresh_from_db()
+        self.assertEqual(p91.member.id_number, '9803100327087')
+
+        # Apply fixes
+        out = StringIO()
+        call_command('fix_cj_funeral_audit', '--apply', stdout=out)
+        self.assertIn('Phase 8 mains/-deps/plans   : 7 / -6 / 3', out.getvalue())
+
+        p22.refresh_from_db()
+        p22.member.refresh_from_db()
+        self.assertEqual(p22.member.first_name, 'Syndey')
+        self.assertEqual(p22.member.last_name, 'Sokhwena')
+        self.assertEqual(p22.member.id_number, '8407035061083')
+        self.assertEqual(p22.dependents.count(), 0)
+        self.assertEqual(p22.plan, self.p_sm_1864_30k)
+
+        p24.refresh_from_db()
+        p24.member.refresh_from_db()
+        self.assertEqual(p24.member.first_name, 'Mafha')
+        self.assertEqual(p24.member.last_name, 'Louw')
+        self.assertEqual(p24.member.id_number, '0509256439084')
+        self.assertEqual(p24.dependents.count(), 0)
+        self.assertEqual(p24.plan, self.p_sm_1864_15k)
+
+        p27.refresh_from_db()
+        p27.member.refresh_from_db()
+        self.assertEqual(p27.member.first_name, 'Marisha')
+        self.assertEqual(p27.member.last_name, 'Kakora')
+        self.assertEqual(p27.member.id_number, '9202050165086')
+        self.assertEqual(
+            {d.id_number for d in p27.dependents.all()},
+            {'0804175938088', '2506110398082', '1502265657084'},
+        )
+        self.assertEqual(p27.plan, self.p_mc_1864_15k)
+
+        p12.refresh_from_db()
+        p12.member.refresh_from_db()
+        self.assertEqual(p12.member.id_number, '6303060157080')
+        self.assertEqual(p12.member.spouse_id_number, '6703265699085')
+        self.assertEqual(p12.member.phone_number, '0799104846')
+        self.assertEqual(p12.dependents.count(), 0)
+
+        for sp_pol in (p16, p23):
+            sp_pol.refresh_from_db()
+            sp_pol.member.refresh_from_db()
+            self.assertEqual(sp_pol.member.first_name, 'Jacob')
+            self.assertEqual(sp_pol.member.id_number, '6505126073081')
+            self.assertEqual(sp_pol.member.spouse_first_name, 'Lya')
+            self.assertEqual(sp_pol.member.spouse_id_number, '7201020634082')
+            self.assertEqual(sp_pol.dependents.count(), 0)
+
+        p91.refresh_from_db()
+        p91.member.refresh_from_db()
+        self.assertEqual(p91.member.first_name, 'Toy')
+        self.assertEqual(p91.member.id_number, '6504155229086')
+        p91_dep_ids = {d.id_number for d in p91.dependents.all()}
+        self.assertIn('9803100327087', p91_dep_ids)
+        self.assertNotIn('6504155229086', p91_dep_ids)
+        self.assertEqual(len(p91_dep_ids), 6)
+
+        # Idempotent second apply
+        out2 = StringIO()
+        call_command('fix_cj_funeral_audit', '--apply', stdout=out2)
+        self.assertIn('Phase 8 mains/-deps/plans   : 0 / -0 / 0', out2.getvalue())

@@ -126,9 +126,148 @@ PHASE6_OVERSPLIT_SUBS: tuple[str, ...] = (
     'CJFU168-1',
 )
 
+PHASE8_CANCELLED_EXT_MAIN_FIXES: tuple[dict, ...] = (
+    {
+        'policy_number': 'CJFU 0000022',
+        'main': {
+            'first_name': 'Syndey',
+            'last_name': 'Sokhwena',
+            'id_number': '8407035061083',
+            'date_of_birth': date(1984, 7, 3),
+            'gender': 'Male',
+            'phone_number': '0796231246',
+        },
+        'remove_dep_ids': ('8407035061083', '8606040154086'),
+        'target_plan': ('SINGLE MEMBER', (18, 64), 30000),
+    },
+    {
+        'policy_number': 'CJFU 0000024',
+        'main': {
+            'first_name': 'Mafha',
+            'last_name': 'Louw',
+            'id_number': '0509256439084',
+            'date_of_birth': date(2005, 9, 25),
+            'gender': 'Female',
+            'phone_number': '0823834605',
+        },
+        'remove_dep_ids': ('0509256439084', '8212106346086', '8411105163084', '9507141161088'),
+        'target_plan': ('SINGLE MEMBER', (18, 64), 15000),
+    },
+    {
+        'policy_number': 'CJFU 0000027',
+        'main': {
+            'first_name': 'Marisha',
+            'last_name': 'Kakora',
+            'id_number': '9202050165086',
+            'date_of_birth': date(1992, 2, 5),
+            'gender': 'Female',
+            'phone_number': '0769020583',
+        },
+        'remove_dep_ids': ('9202050165086', '8701265554084', '8804240388089'),
+        'target_plan': ('MEMBER + CHILDREN', (18, 64), 15000),
+    },
+)
+
+PHASE8_SPOUSE_SWAPS: tuple[dict, ...] = (
+    {
+        'policy_number': 'CFU000012',
+        'main': {
+            'first_name': 'Maria',
+            'last_name': 'Baartman',
+            'id_number': '6303060157080',
+            'date_of_birth': date(1963, 3, 6),
+            'gender': 'Female',
+            'phone_number': '0799104846',
+        },
+        'spouse': {
+            'first_name': 'Ben',
+            'last_name': 'Baartman',
+            'id_number': '6703265699085',
+            'date_of_birth': date(1967, 3, 26),
+            'gender': 'Male',
+        },
+    },
+    {
+        'policy_number': 'CJFU 0000016',
+        'main': {
+            'first_name': 'Jacob',
+            'last_name': 'Top',
+            'id_number': '6505126073081',
+            'date_of_birth': date(1965, 5, 12),
+            'gender': 'Male',
+            'phone_number': '0613387481',
+        },
+        'spouse': {
+            'first_name': 'Lya',
+            'last_name': 'Top',
+            'id_number': '7201020634082',
+            'date_of_birth': date(1972, 1, 2),
+            'gender': 'Female',
+        },
+    },
+    {
+        'policy_number': 'CJOM0023',
+        'main': {
+            'first_name': 'Jacob',
+            'last_name': 'Top',
+            'id_number': '6505126073081',
+            'date_of_birth': date(1965, 5, 12),
+            'gender': 'Male',
+            'phone_number': '0613387481',
+        },
+        'spouse': {
+            'first_name': 'Lya',
+            'last_name': 'Top',
+            'id_number': '7201020634082',
+            'date_of_birth': date(1972, 1, 2),
+            'gender': 'Female',
+        },
+    },
+)
+
+PHASE8_CJFU91_SWAP = {
+    'policy_number': 'CJFU91',
+    'main': {
+        'first_name': 'Toy',
+        'last_name': 'Sandy',
+        'id_number': '6504155229086',
+        'date_of_birth': date(1965, 4, 15),
+        'gender': 'Male',
+    },
+    'extended': {
+        'relationship': 'Extended Family',
+        'first_name': 'Ronel',
+        'last_name': 'Sandy',
+        'id_number': '9803100327087',
+        'date_of_birth': date(1998, 3, 10),
+        'gender': 'Female',
+    },
+}
+
 
 def _clean_id(value: str | None) -> str:
     return re.sub(r'\D+', '', str(value or ''))
+
+
+def _find_scheme_policy_flex(scheme: Scheme, pol_no: str) -> Policy | None:
+    """Find policy by exact policy/membership number, falling back to space-normalized match."""
+    pol = _find_policy(scheme, pol_no)
+    if pol is not None:
+        return pol
+    compact = re.sub(r'\s+', '', (pol_no or '')).upper()
+    pol = _find_policy(scheme, compact)
+    if pol is not None:
+        return pol
+    for candidate in (
+        Policy.objects.select_related('member', 'plan', 'scheme', 'scheme__branch')
+        .prefetch_related('dependents', 'beneficiaries')
+        .filter(scheme=scheme)
+        .order_by('id')
+    ):
+        for field in (candidate.policy_number, candidate.membership_number, candidate.unique_policy_number):
+            if field and re.sub(r'\s+', '', field).upper() == compact:
+                return candidate
+    return None
 
 
 def _resolve_cached_plan(
@@ -562,6 +701,9 @@ class Command(BaseCommand):
             'phase7_base_updated': 0,
             'phase7_clones_created': 0,
             'phase7_clones_updated': 0,
+            'phase8_mains_fixed': 0,
+            'phase8_cancelled_deps_removed': 0,
+            'phase8_plans_updated': 0,
             'missing_policies': 0,
         }
 
@@ -883,6 +1025,249 @@ class Command(BaseCommand):
                     stats['phase7_clones_updated'] += 1
                 self.stdout.write(f'  [Phase 7] CLONE ({clone_action}): {clone_desc}')
 
+            # Phase 8A: Restore true Active Main Members & remove Cancelled Extendeds (CJFU 0000022/24/27)
+            for spec in PHASE8_CANCELLED_EXT_MAIN_FIXES:
+                pol_no = spec['policy_number']
+                pol = _find_scheme_policy_flex(scheme, pol_no)
+                if pol is None:
+                    stats['missing_policies'] += 1
+                    self.stdout.write(self.style.WARNING(f'  [Phase 8A] {pol_no} not found -> skipped.'))
+                    continue
+                main_spec = spec['main']
+                main_id = _clean_id(main_spec['id_number'])
+                remove_ids = {_clean_id(x) for x in spec['remove_dep_ids']}
+                m = pol.member
+                cur_phone = (m.phone_number or '').strip()
+                target_phone = main_spec['phone_number'] if cur_phone in ('', '0000000000') else cur_phone
+                main_changed = (
+                    (m.first_name or '').strip() != main_spec['first_name']
+                    or (m.last_name or '').strip() != main_spec['last_name']
+                    or _clean_id(m.id_number) != main_id
+                    or m.date_of_birth != main_spec['date_of_birth']
+                    or (m.gender or '').strip() != main_spec['gender']
+                    or cur_phone != target_phone
+                )
+                deps_to_remove = [d for d in pol.dependents.all() if _clean_id(d.id_number) in remove_ids]
+
+                if main_changed:
+                    stats['phase8_mains_fixed'] += 1
+                    self.stdout.write(
+                        f"  [Phase 8A] {pol.policy_number}: MAIN {m.first_name} {m.last_name} ({m.id_number}) "
+                        f"-> {main_spec['first_name']} {main_spec['last_name']} ({main_spec['id_number']})"
+                    )
+                    if apply:
+                        m.first_name = main_spec['first_name']
+                        m.last_name = main_spec['last_name']
+                        m.id_number = main_spec['id_number']
+                        m.date_of_birth = main_spec['date_of_birth']
+                        m.gender = main_spec['gender']
+                        m.phone_number = target_phone
+                        m.save(
+                            update_fields=[
+                                'first_name',
+                                'last_name',
+                                'id_number',
+                                'date_of_birth',
+                                'gender',
+                                'phone_number',
+                            ]
+                        )
+
+                if deps_to_remove:
+                    stats['phase8_cancelled_deps_removed'] += len(deps_to_remove)
+                    for d in deps_to_remove:
+                        self.stdout.write(
+                            f"  [Phase 8A] {pol.policy_number}: REMOVE dependent {d.first_name} {d.last_name} "
+                            f"({d.relationship}, ID {d.id_number})"
+                        )
+                        if apply:
+                            d.delete()
+
+                if apply and (main_changed or deps_to_remove):
+                    pol = _find_scheme_policy_flex(scheme, pol_no) or pol
+
+                grp, band, cov = spec['target_plan']
+                p_changed, p_desc = _assign_plan(
+                    pol,
+                    scheme,
+                    grp,
+                    band,
+                    cov,
+                    master_by_code,
+                    master_by_name,
+                    plan_cache,
+                    apply=apply,
+                    now_ts=now_ts,
+                )
+                if p_changed:
+                    stats['phase8_plans_updated'] += 1
+                elif apply and (main_changed or deps_to_remove) and pol.plan_id:
+                    _sync_dependent_pricing(pol, pol.plan)
+                self.stdout.write(f'  [Phase 8A] {p_desc}')
+
+            # Phase 8B: Spouse-swapped Active policies (CFU000012, CJFU 0000016, CJOM0023)
+            for spec in PHASE8_SPOUSE_SWAPS:
+                pol_no = spec['policy_number']
+                pol = _find_scheme_policy_flex(scheme, pol_no)
+                if pol is None:
+                    stats['missing_policies'] += 1
+                    self.stdout.write(self.style.WARNING(f'  [Phase 8B] {pol_no} not found -> skipped.'))
+                    continue
+                main_spec = spec['main']
+                spouse_spec = spec['spouse']
+                main_id = _clean_id(main_spec['id_number'])
+                spouse_id = _clean_id(spouse_spec['id_number'])
+                m = pol.member
+                cur_phone = (m.phone_number or '').strip()
+                target_phone = main_spec['phone_number'] if cur_phone in ('', '0000000000') else cur_phone
+                dup_spouse_deps = [
+                    d
+                    for d in pol.dependents.all()
+                    if (d.relationship or '').strip().lower() == 'spouse'
+                    and _clean_id(d.id_number) in (main_id, spouse_id)
+                ]
+                main_ok = (
+                    (m.first_name or '').strip() == main_spec['first_name']
+                    and (m.last_name or '').strip() == main_spec['last_name']
+                    and _clean_id(m.id_number) == main_id
+                    and m.date_of_birth == main_spec['date_of_birth']
+                    and (m.gender or '').strip() == main_spec['gender']
+                    and cur_phone == target_phone
+                )
+                spouse_ok = (
+                    (m.spouse_first_name or '').strip() == spouse_spec['first_name']
+                    and (m.spouse_last_name or '').strip() == spouse_spec['last_name']
+                    and _clean_id(m.spouse_id_number) == spouse_id
+                    and m.spouse_date_of_birth == spouse_spec['date_of_birth']
+                    and (m.spouse_gender or '').strip() == spouse_spec['gender']
+                )
+                if main_ok and spouse_ok and not dup_spouse_deps:
+                    self.stdout.write(f'  [Phase 8B] {pol.policy_number}: already corrected.')
+                    continue
+
+                stats['phase8_mains_fixed'] += 1
+                self.stdout.write(
+                    f"  [Phase 8B] {pol.policy_number}: SWAP MAIN {m.first_name} {m.last_name} -> "
+                    f"{main_spec['first_name']} {main_spec['last_name']} | SPOUSE -> "
+                    f"{spouse_spec['first_name']} {spouse_spec['last_name']}"
+                )
+                if apply:
+                    m.first_name = main_spec['first_name']
+                    m.last_name = main_spec['last_name']
+                    m.id_number = main_spec['id_number']
+                    m.date_of_birth = main_spec['date_of_birth']
+                    m.gender = main_spec['gender']
+                    m.phone_number = target_phone
+                    m.spouse_first_name = spouse_spec['first_name']
+                    m.spouse_last_name = spouse_spec['last_name']
+                    m.spouse_id_number = spouse_spec['id_number']
+                    m.spouse_date_of_birth = spouse_spec['date_of_birth']
+                    m.spouse_gender = spouse_spec['gender']
+                    m.save(
+                        update_fields=[
+                            'first_name',
+                            'last_name',
+                            'id_number',
+                            'date_of_birth',
+                            'gender',
+                            'phone_number',
+                            'spouse_first_name',
+                            'spouse_last_name',
+                            'spouse_id_number',
+                            'spouse_date_of_birth',
+                            'spouse_gender',
+                        ]
+                    )
+                    for d in dup_spouse_deps:
+                        d.delete()
+                    pol = _find_scheme_policy_flex(scheme, pol_no) or pol
+                    if pol.plan_id:
+                        _sync_dependent_pricing(pol, pol.plan)
+
+            # Phase 8C: CJFU91 Active Main <-> Extended swap (Toy Sandy <-> Ronel Sandy)
+            cjfu91 = _find_scheme_policy_flex(scheme, PHASE8_CJFU91_SWAP['policy_number'])
+            if cjfu91 is None:
+                stats['missing_policies'] += 1
+                self.stdout.write(self.style.WARNING('  [Phase 8C] CJFU91 not found -> skipped.'))
+            else:
+                main91 = PHASE8_CJFU91_SWAP['main']
+                ext91 = PHASE8_CJFU91_SWAP['extended']
+                main91_id = _clean_id(main91['id_number'])
+                ext91_id = _clean_id(ext91['id_number'])
+                m91 = cjfu91.member
+                deps91 = list(cjfu91.dependents.all())
+                toy_deps = [d for d in deps91 if _clean_id(d.id_number) == main91_id]
+                ronel_deps = [d for d in deps91 if _clean_id(d.id_number) == ext91_id]
+                main91_ok = (
+                    (m91.first_name or '').strip() == main91['first_name']
+                    and (m91.last_name or '').strip() == main91['last_name']
+                    and _clean_id(m91.id_number) == main91_id
+                    and m91.date_of_birth == main91['date_of_birth']
+                    and (m91.gender or '').strip() == main91['gender']
+                )
+                if main91_ok and ronel_deps and not toy_deps:
+                    self.stdout.write('  [Phase 8C] CJFU91: already corrected.')
+                else:
+                    stats['phase8_mains_fixed'] += 1
+                    self.stdout.write(
+                        f"  [Phase 8C] CJFU91: SWAP MAIN {m91.first_name} {m91.last_name} -> "
+                        f"{main91['first_name']} {main91['last_name']} | EXTENDED -> "
+                        f"{ext91['first_name']} {ext91['last_name']}"
+                    )
+                    if apply:
+                        m91.first_name = main91['first_name']
+                        m91.last_name = main91['last_name']
+                        m91.id_number = main91['id_number']
+                        m91.date_of_birth = main91['date_of_birth']
+                        m91.gender = main91['gender']
+                        m91.save(
+                            update_fields=[
+                                'first_name',
+                                'last_name',
+                                'id_number',
+                                'date_of_birth',
+                                'gender',
+                            ]
+                        )
+                        if not ronel_deps and toy_deps:
+                            d = toy_deps[0]
+                            d.relationship = ext91['relationship']
+                            d.first_name = ext91['first_name']
+                            d.last_name = ext91['last_name']
+                            d.id_number = ext91['id_number']
+                            d.date_of_birth = ext91['date_of_birth']
+                            d.gender = ext91['gender']
+                            d.save(
+                                update_fields=[
+                                    'relationship',
+                                    'first_name',
+                                    'last_name',
+                                    'id_number',
+                                    'date_of_birth',
+                                    'gender',
+                                ]
+                            )
+                            for extra in toy_deps[1:]:
+                                extra.delete()
+                        else:
+                            if not ronel_deps:
+                                Dependent.objects.create(
+                                    policy=cjfu91,
+                                    relationship=ext91['relationship'],
+                                    first_name=ext91['first_name'],
+                                    last_name=ext91['last_name'],
+                                    id_number=ext91['id_number'],
+                                    date_of_birth=ext91['date_of_birth'],
+                                    gender=ext91['gender'],
+                                    cover_amount=Decimal('0.00'),
+                                    premium_amount=Decimal('0.00'),
+                                )
+                            for extra in toy_deps:
+                                extra.delete()
+                        cjfu91 = _find_scheme_policy_flex(scheme, 'CJFU91') or cjfu91
+                        if cjfu91.plan_id:
+                            _sync_dependent_pricing(cjfu91, cjfu91.plan)
+
         if apply:
             with transaction.atomic():
                 _execute()
@@ -908,6 +1293,10 @@ class Command(BaseCommand):
         self.stdout.write(
             f"  Phase 7 base / +sub / ~sub  : {stats['phase7_base_updated']} / "
             f"{stats['phase7_clones_created']} / {stats['phase7_clones_updated']}"
+        )
+        self.stdout.write(
+            f"  Phase 8 mains/-deps/plans   : {stats['phase8_mains_fixed']} / "
+            f"-{stats['phase8_cancelled_deps_removed']} / {stats['phase8_plans_updated']}"
         )
         if stats['missing_policies']:
             self.stdout.write(
