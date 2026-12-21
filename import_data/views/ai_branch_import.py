@@ -824,12 +824,14 @@ def _stage_normalized_row(
 
     if matched_plan:
         if rel.lower().startswith('main'):
-            if uw_cover is None:
-                uw_cover = matched_plan.main_uw_cover
-            if uw_prem is None:
-                uw_prem = matched_plan.main_uw_premium
-            if retail_prem is None:
-                retail_prem = matched_plan.premium or matched_plan.main_premium
+            # Matched product rates/covers are authoritative; never keep wrong extracted values.
+            uw_cover = matched_plan.main_cover or matched_plan.main_uw_cover
+            uw_prem = matched_plan.main_uw_premium
+            retail_prem = (
+                matched_plan.effective_retail_rate
+                or matched_plan.premium
+                or matched_plan.main_premium
+            )
         else:
             tier_role = 'Spouse' if rel.lower().startswith('spouse') else ('Child' if rel == 'Child' else 'Extended Family')
             tier_info = resolve_dependent_tier(
@@ -1279,15 +1281,13 @@ def _revalidate_staged_row(row, preserve_include=False, force_plan_pricing=False
 
     if row.matched_plan:
         if (row.relationship_type or '').lower().startswith('main'):
-            plan_cover = row.matched_plan.main_uw_cover or row.matched_plan.main_cover
-            plan_uw_prem = row.matched_plan.main_uw_premium
-            plan_retail = row.matched_plan.premium or row.matched_plan.main_premium
-            if force_plan_pricing or row.underwriter_cover is None or row.underwriter_cover == 0:
-                row.underwriter_cover = plan_cover
-            if force_plan_pricing or row.underwriter_premium is None:
-                row.underwriter_premium = plan_uw_prem
-            if force_plan_pricing or row.retail_premium is None:
-                row.retail_premium = plan_retail
+            row.underwriter_cover = row.matched_plan.main_cover or row.matched_plan.main_uw_cover
+            row.underwriter_premium = row.matched_plan.main_uw_premium
+            row.retail_premium = (
+                row.matched_plan.effective_retail_rate
+                or row.matched_plan.premium
+                or row.matched_plan.main_premium
+            )
         else:
             _sync_dependent_row_pricing(row)
 
@@ -2089,10 +2089,13 @@ def branch_ai_import_commit(request, batch_id):
                         member.physical_address_postal_code = _clip(r.postal_code, 10)
                     if plan is not None:
                         p_kwargs['plan'] = plan
-                    if r.underwriter_cover is not None:
-                        p_kwargs['cover_amount'] = r.underwriter_cover
-                    if r.retail_premium is not None:
-                        p_kwargs['premium_amount'] = r.retail_premium
+                        p_kwargs['cover_amount'] = plan.main_cover or plan.main_uw_cover
+                        p_kwargs['premium_amount'] = plan.effective_retail_rate or plan.premium or plan.main_premium
+                    else:
+                        if r.underwriter_cover is not None:
+                            p_kwargs['cover_amount'] = r.underwriter_cover
+                        if r.retail_premium is not None:
+                            p_kwargs['premium_amount'] = r.retail_premium
                     continue
 
                 if existing_policy is not None:
@@ -2152,14 +2155,14 @@ def branch_ai_import_commit(request, batch_id):
                         existing_policy.start_date = st_dt
                     if cov_dt:
                         existing_policy.cover_date = cov_dt
-                    if r.underwriter_cover is not None:
-                        existing_policy.cover_amount = r.underwriter_cover
-                    elif plan is not None and not existing_policy.cover_amount:
-                        existing_policy.cover_amount = plan.main_cover
-                    if r.retail_premium is not None:
-                        existing_policy.premium_amount = r.retail_premium
-                    elif plan is not None and not existing_policy.premium_amount:
-                        existing_policy.premium_amount = plan.premium
+                    if plan is not None:
+                        existing_policy.cover_amount = plan.main_cover or plan.main_uw_cover
+                        existing_policy.premium_amount = plan.effective_retail_rate or plan.premium or plan.main_premium
+                    else:
+                        if r.underwriter_cover is not None:
+                            existing_policy.cover_amount = r.underwriter_cover
+                        if r.retail_premium is not None:
+                            existing_policy.premium_amount = r.retail_premium
                     existing_policy.is_complete = True
                     existing_policy.updated_at = now_ts
 
@@ -2200,8 +2203,8 @@ def branch_ai_import_commit(request, batch_id):
                         'inception_date': _parse_date_str(r.inception_date),
                         'start_date': _parse_date_str(r.start_date) or _parse_date_str(r.inception_date),
                         'cover_date': _parse_date_str(r.cover_date),
-                        'cover_amount': r.underwriter_cover if r.underwriter_cover is not None else (plan.main_cover if plan else Decimal('0.00')),
-                        'premium_amount': r.retail_premium if r.retail_premium is not None else (plan.premium if plan else Decimal('0.00')),
+                        'cover_amount': (plan.main_cover or plan.main_uw_cover) if plan is not None else (r.underwriter_cover if r.underwriter_cover is not None else Decimal('0.00')),
+                        'premium_amount': (plan.effective_retail_rate or plan.premium or plan.main_premium) if plan is not None else (r.retail_premium if r.retail_premium is not None else Decimal('0.00')),
                         'is_complete': True,
                     }
                     lookup_key = (scheme.pk, pol_key) if pol_key else None
@@ -2234,6 +2237,9 @@ def branch_ai_import_commit(request, batch_id):
                     ],
                     batch_size=100,
                 )
+                for pol_obj in policies_to_update.values():
+                    if pol_obj.plan_id:
+                        policies_to_reprice[pol_obj.pk] = pol_obj
 
             # Flush new Members & Policies in bulk
             if pending_new_items:
@@ -2299,6 +2305,8 @@ def branch_ai_import_commit(request, batch_id):
                         existing_policies_by_key.setdefault(lookup_key, p)
                     if p.base_policy_number:
                         existing_policies_by_base.setdefault((p.scheme_id, p.base_policy_number.strip().upper()), p)
+                    if p.plan_id:
+                        policies_to_reprice[p.pk] = p
 
             # Pass 2: Link -1/-2 and /1//2 sub-policies to their parent base policy
             sub_policies_to_link = []

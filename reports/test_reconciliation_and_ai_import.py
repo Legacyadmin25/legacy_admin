@@ -1961,7 +1961,8 @@ class AIBranchImportTests(TestCase):
         self.assertEqual(matching.count(), 1)
         updated_policy = matching.first()
         self.assertEqual(updated_policy.pk, orig_policy.pk)
-        self.assertEqual(updated_policy.premium_amount, Decimal('175.00'))
+        # Matched plan retail rate is authoritative and overrides wrong spreadsheet premiums.
+        self.assertEqual(updated_policy.premium_amount, self.plan.effective_retail_rate)
         self.assertEqual(updated_policy.member.first_name, 'Thabo Updated')
         self.assertEqual(updated_policy.member.phone_number, '0821112222')
         self.assertEqual(updated_policy.member.physical_address_line_1, '12 Main Rd')
