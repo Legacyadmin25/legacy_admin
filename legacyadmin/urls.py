@@ -8,9 +8,14 @@ from dashboard.views import index as dashboard_home
 from members.views_short_links import diy_join_redirect
 from .health import health_check, readiness_probe, liveness_probe
 from .metrics import metrics_view
+from .pwa import manifest_json, service_worker_js
 from .security import protected_media_serve
 
 urlpatterns = [
+    # PWA Manifest & Service Worker (root scope for mobile Home Screen install)
+    path('manifest.json', manifest_json, name='pwa_manifest'),
+    path('sw.js', service_worker_js, name='pwa_service_worker'),
+
     # Health checks and monitoring
     path('health/', health_check, name='health_check'),
     path('health/readiness/', readiness_probe, name='readiness_probe'),
