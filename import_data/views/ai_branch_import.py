@@ -184,16 +184,22 @@ def _extract_plan_hints(text):
             break
 
     family_type = ''
-    plus_match = re.search(r'member\s*\+\s*(\d+)', raw.lower()) or re.search(r'\bmember\s+(\d+)\b', norm)
+    raw_no_age = re.sub(r'\(\s*\d{1,2}\s*(?:-|–|to)\s*\d{1,2}\s*\)', ' ', raw.lower(), flags=re.IGNORECASE)
+    norm_no_age = _normalize_plan_text(raw_no_age)
+    plus_match = re.search(r'member\s*\+\s*(\d+)', raw_no_age)
+    if not plus_match and 'single member' not in norm_no_age:
+        m_num = re.search(r'\bmember\s+(\d{1,2})\b', norm_no_age)
+        if m_num and int(m_num.group(1)) <= 16:
+            plus_match = m_num
     if plus_match:
         family_type = f'member_{plus_match.group(1)}'
-    elif 'single parent' in norm or 'children' in norm:
+    elif 'single parent' in norm_no_age or 'children' in norm_no_age:
         family_type = 'single_parent'
-    elif 'spouse' in norm:
+    elif 'spouse' in norm_no_age:
         family_type = 'spouse'
-    elif 'family' in norm:
+    elif 'family' in norm_no_age:
         family_type = 'family'
-    elif 'single' in norm:
+    elif 'single' in norm_no_age:
         family_type = 'single'
 
     underwriter = ''
@@ -354,7 +360,7 @@ def _classify_staging_relationship(raw_rel, dob_obj=None, id_number=''):
 
 
 def _parse_decimal_opt(value, max_digits=10):
-    raw = str(value or '').replace('R', '').replace(',', '').replace(' ', '').strip()
+    raw = str(value or '').replace('R', '').replace(',', '').replace(' ', '').replace('\xa0', '').strip()
     if not raw:
         return None
     try:
@@ -365,6 +371,43 @@ def _parse_decimal_opt(value, max_digits=10):
         return val
     except (InvalidOperation, ValueError):
         return None
+
+
+def _parse_cover_amount(value, max_digits=12):
+    """
+    Parse a funeral cover amount cell, handling:
+      - Standard numbers & currency strings: '50000', 'R50 000', 'R50,000', '50\xa0000'
+      - Dot thousands separators: '50.000', '30.000' -> 50000, 30000
+      - 'k'/'K' suffixes: '50k', 'R30K' -> 50000, 30000
+      - Shorthand thousands in cover columns: '50' -> 50000, '30' -> 30000 (when 1 <= val <= 250)
+    """
+    raw = str(value or '').replace('R', '').replace('r', '').replace(' ', '').replace('\xa0', '').strip()
+    if not raw:
+        return None
+
+    multiplier = Decimal('1')
+    if raw.lower().endswith('k'):
+        raw = raw[:-1].strip()
+        multiplier = Decimal('1000')
+    elif re.fullmatch(r'\d{1,3}(?:\.\d{3})+', raw):
+        raw = raw.replace('.', '')
+    else:
+        raw = raw.replace(',', '')
+
+    if not raw:
+        return None
+    try:
+        val = Decimal(raw) * multiplier
+    except (InvalidOperation, ValueError):
+        return None
+    if not val.is_finite() or val < 0:
+        return None
+    if multiplier == Decimal('1') and Decimal('1') <= val <= Decimal('250'):
+        val = val * Decimal('1000')
+    limit = Decimal(10) ** max(1, int(max_digits) - 2)
+    if abs(val) >= limit:
+        return None
+    return val.quantize(Decimal('0.01'))
 
 
 def _normalize_gender(value):
@@ -402,6 +445,7 @@ def _fuzzy_match_plan(
     cover_amount=None,
     candidate_plans=None,
     match_cache=None,
+    preferred_underwriter='',
 ):
     """
     Match a policy row against existing Plans:
@@ -414,6 +458,7 @@ def _fuzzy_match_plan(
     code_lookup = plans_by_code or {}
     clean_code = (plan_code or '').strip().upper()
     raw = (plan_name or '').strip()
+    pref_uw = (preferred_underwriter or '').strip().lower()
 
     cache_key = None
     if match_cache is not None:
@@ -422,6 +467,7 @@ def _fuzzy_match_plan(
             raw.lower(),
             member_age,
             str(cover_amount) if cover_amount is not None else '',
+            pref_uw,
         )
         if cache_key in match_cache:
             return match_cache[cache_key]
@@ -454,7 +500,22 @@ def _fuzzy_match_plan(
 
         raw_lower = raw.lower()
         if raw_lower in plans_by_lower:
-            return _memo(plans_by_lower[raw_lower])
+            exact_cand = plans_by_lower[raw_lower]
+            exact_cov = Decimal(exact_cand.main_cover or 0).quantize(Decimal('1'))
+            cov_ok = (
+                cover_amount is None
+                or exact_cov == Decimal(cover_amount).quantize(Decimal('1'))
+            )
+            age_ok = (
+                member_age is None
+                or (exact_cand.main_age_from <= member_age <= exact_cand.main_age_to)
+            )
+            uw_ok = (
+                not pref_uw
+                or _extract_plan_hints(f"{exact_cand.plan_type_group} {exact_cand.name} {exact_cand.underwriter}")['underwriter'] == pref_uw
+            )
+            if cov_ok and age_ok and uw_ok:
+                return _memo(exact_cand)
 
     norm_entry = match_cache.get('__norm_map__') if match_cache is not None else None
     if norm_entry is not None:
@@ -479,11 +540,21 @@ def _fuzzy_match_plan(
 
     raw_hints = _extract_plan_hints(raw)
     if raw_hints['norm'] and raw_hints['norm'] in norm_map:
-        return _memo(norm_map[raw_hints['norm']])
+        norm_cand = norm_map[raw_hints['norm']]
+        norm_cov = getattr(norm_cand, '_cached_cover_int', Decimal(norm_cand.main_cover or 0).quantize(Decimal('1')))
+        cov_ok = cover_amount is None or norm_cov == Decimal(cover_amount).quantize(Decimal('1'))
+        age_ok = member_age is None or (norm_cand.main_age_from <= member_age <= norm_cand.main_age_to)
+        uw_ok = (
+            not pref_uw
+            or _extract_plan_hints(f"{norm_cand.plan_type_group} {norm_cand.name} {norm_cand.underwriter}")['underwriter'] == pref_uw
+        )
+        if cov_ok and age_ok and uw_ok:
+            return _memo(norm_cand)
 
     eff_cover = raw_hints['cover'] if raw_hints['cover'] is not None else cover_amount
     eff_cover_int = Decimal(eff_cover).quantize(Decimal('1')) if eff_cover is not None else None
-    if plans_pool and (eff_cover_int is not None or raw_hints['family_type'] or raw_hints['underwriter']):
+    eff_uw = raw_hints['underwriter'] or pref_uw
+    if plans_pool and (eff_cover_int is not None or raw_hints['family_type'] or eff_uw):
         best_plan = None
         best_score = 0
         for p in plans_pool:
@@ -501,13 +572,15 @@ def _fuzzy_match_plan(
                     score += 40
                 else:
                     continue  # Wrong cover amount should never match structured cover hint
+            if pref_uw and p_hints['underwriter'] and p_hints['underwriter'] != pref_uw:
+                continue
             if raw_hints['family_type'] and p_hints['family_type']:
                 if raw_hints['family_type'] == p_hints['family_type']:
                     score += 35
                 else:
                     score -= 20
-            if raw_hints['underwriter'] and p_hints['underwriter']:
-                if raw_hints['underwriter'] == p_hints['underwriter']:
+            if eff_uw and p_hints['underwriter']:
+                if eff_uw == p_hints['underwriter']:
                     score += 20
                 else:
                     score -= 15
@@ -581,6 +654,204 @@ def _inherit_main_member_plans(rows):
                 r.plan_name = parent_plan.name
                 inherited += 1
     return inherited
+
+
+def _split_overcap_clientele_rows(
+    batch,
+    rows,
+    branch_plans,
+    plans_by_lower,
+    plan_keys,
+    plans_by_code,
+    match_cache=None,
+):
+    """
+    Split Main Member rows whose requested cover exceeds Clientele's R30,000 single-policy cap
+    (e.g. R50,000 -> primary policy on R30,000 + linked `-1` sub-policy on R20,000) when the
+    row does not explicitly specify RMA / Rand Mutual and matching Clientele plans exist.
+
+    Returns `(new_sibling_rows, split_count)`.
+    """
+    existing_main_pols = {
+        (
+            (r.scheme_name or '').strip().lower(),
+            (r.policy_number or '').strip().upper(),
+        )
+        for r in rows
+        if (r.relationship_type or '').lower().startswith('main') and (r.policy_number or '').strip()
+    }
+
+    deps_by_policy = {}
+    for r in rows:
+        if not (r.relationship_type or '').lower().startswith('main') and (r.policy_number or '').strip():
+            key = ((r.scheme_name or '').strip().lower(), (r.policy_number or '').strip().upper())
+            deps_by_policy.setdefault(key, []).append(r)
+
+    new_rows = []
+    split_count = 0
+
+    for r in list(rows):
+        if not (r.relationship_type or '').lower().startswith('main'):
+            continue
+
+        raw_payload = r.raw_payload if isinstance(r.raw_payload, dict) else {}
+        raw_plan_text = (
+            _clean_cell(raw_payload.get('plan_name'))
+            or (r.plan_name or '')
+        )
+        raw_uw_text = f"{raw_plan_text} {_clean_cell(raw_payload.get('plan_code'))}".lower()
+        if 'rma' in raw_uw_text or 'rand mutual' in raw_uw_text:
+            continue
+
+        # Determine requested cover from raw payload or staged cover
+        raw_cover_val = _parse_cover_amount(raw_payload.get('underwriter_cover'), max_digits=12)
+        staged_cover_val = _parse_cover_amount(r.underwriter_cover, max_digits=12)
+        requested_cover = raw_cover_val if (raw_cover_val and raw_cover_val > Decimal('30000')) else staged_cover_val
+        if not requested_cover or requested_cover <= Decimal('30000') or requested_cover > Decimal('60000'):
+            continue
+
+        base_pol = _clean_policy_no(r.policy_number)
+        if not base_pol or re.search(r'-\d+$', base_pol):
+            continue
+
+        scheme_key = (r.scheme_name or '').strip().lower()
+        sub_pol = f'{base_pol}-1'[:80]
+        if (scheme_key, sub_pol.upper()) in existing_main_pols:
+            continue
+
+        dob_obj = _parse_date_str(r.date_of_birth) or _extract_dob_from_partial_id(r.id_number)
+        member_age = calculate_age(dob_obj)
+
+        split_1 = Decimal('30000.00')
+        split_2 = (requested_cover - split_1).quantize(Decimal('0.01'))
+        if split_2 <= Decimal('0.00'):
+            continue
+
+        plan_1 = _fuzzy_match_plan(
+            raw_plan_text,
+            plans_by_lower,
+            plan_keys,
+            plans_by_code=plans_by_code,
+            branch=batch.branch,
+            member_age=member_age,
+            cover_amount=split_1,
+            candidate_plans=branch_plans,
+            match_cache=match_cache,
+            preferred_underwriter='clientele',
+        )
+        plan_2 = _fuzzy_match_plan(
+            raw_plan_text,
+            plans_by_lower,
+            plan_keys,
+            plans_by_code=plans_by_code,
+            branch=batch.branch,
+            member_age=member_age,
+            cover_amount=split_2,
+            candidate_plans=branch_plans,
+            match_cache=match_cache,
+            preferred_underwriter='clientele',
+        )
+        if not plan_1 or not plan_2:
+            continue
+
+        # Update primary row to R30,000 Clientele plan
+        r.matched_plan = plan_1
+        r.plan_name = plan_1.name[:200]
+        r.underwriter_cover = plan_1.main_cover or plan_1.main_uw_cover
+        r.underwriter_premium = plan_1.main_uw_premium
+        r.retail_premium = (
+            plan_1.effective_retail_rate or plan_1.premium or plan_1.main_premium
+        )
+
+        # Create linked `-1` sub-policy row on remainder Clientele plan (e.g. R20,000)
+        sub_payload = dict(raw_payload)
+        sub_payload['split_from_policy'] = base_pol
+        sub_payload['split_original_cover'] = str(requested_cover)
+        sub_row = BranchAIImportRow(
+            batch=batch,
+            sheet_name=r.sheet_name,
+            row_number=r.row_number,
+            scheme_name=r.scheme_name,
+            member_branch=r.member_branch,
+            policy_number=sub_pol,
+            underwriter_policy_number=r.underwriter_policy_number,
+            relationship_type=r.relationship_type,
+            first_name=r.first_name,
+            last_name=r.last_name,
+            id_number=r.id_number,
+            passport_number=r.passport_number,
+            gender=r.gender,
+            date_of_birth=r.date_of_birth,
+            phone_number=r.phone_number,
+            email=r.email,
+            address=r.address,
+            city=r.city,
+            province=r.province,
+            postal_code=r.postal_code,
+            plan_name=plan_2.name[:200],
+            matched_plan=plan_2,
+            underwriter_cover=plan_2.main_cover or plan_2.main_uw_cover,
+            underwriter_premium=plan_2.main_uw_premium,
+            retail_premium=(plan_2.effective_retail_rate or plan_2.premium or plan_2.main_premium),
+            inception_date=r.inception_date,
+            start_date=r.start_date,
+            cover_date=r.cover_date,
+            policy_status=r.policy_status,
+            validation_status=r.validation_status,
+            validation_notes=r.validation_notes,
+            include_in_import=r.include_in_import,
+            raw_payload=sub_payload,
+        )
+        new_rows.append(sub_row)
+        existing_main_pols.add((scheme_key, sub_pol.upper()))
+        split_count += 1
+
+        # Clone dependents onto `-1` only when the plan covers dependents (not Single Member)
+        allows_deps = (
+            int(plan_2.spouses_allowed or 0) > 0
+            or int(plan_2.children_allowed or 0) > 0
+            or int(plan_2.extended_allowed or 0) > 0
+        )
+        if allows_deps:
+            for dep_r in deps_by_policy.get((scheme_key, base_pol.upper()), []):
+                dep_clone = BranchAIImportRow(
+                    batch=batch,
+                    sheet_name=dep_r.sheet_name,
+                    row_number=dep_r.row_number,
+                    scheme_name=dep_r.scheme_name,
+                    member_branch=dep_r.member_branch,
+                    policy_number=sub_pol,
+                    underwriter_policy_number=dep_r.underwriter_policy_number,
+                    relationship_type=dep_r.relationship_type,
+                    first_name=dep_r.first_name,
+                    last_name=dep_r.last_name,
+                    id_number=dep_r.id_number,
+                    passport_number=dep_r.passport_number,
+                    gender=dep_r.gender,
+                    date_of_birth=dep_r.date_of_birth,
+                    phone_number=dep_r.phone_number,
+                    email=dep_r.email,
+                    address=dep_r.address,
+                    city=dep_r.city,
+                    province=dep_r.province,
+                    postal_code=dep_r.postal_code,
+                    plan_name=plan_2.name[:200],
+                    matched_plan=plan_2,
+                    underwriter_cover=dep_r.underwriter_cover,
+                    underwriter_premium=dep_r.underwriter_premium,
+                    retail_premium=dep_r.retail_premium,
+                    inception_date=dep_r.inception_date,
+                    start_date=dep_r.start_date,
+                    cover_date=dep_r.cover_date,
+                    policy_status=dep_r.policy_status,
+                    validation_status=dep_r.validation_status,
+                    validation_notes=dep_r.validation_notes,
+                    include_in_import=dep_r.include_in_import,
+                    raw_payload=dict(dep_r.raw_payload) if isinstance(dep_r.raw_payload, dict) else {},
+                )
+                new_rows.append(dep_clone)
+
+    return new_rows, split_count
 
 
 def _is_duplicate_of_main_member(row, main_ids, main_names, main_dobs=None):
@@ -812,14 +1083,27 @@ def _stage_normalized_row(
         today = timezone.now().date()
         member_age = today.year - dob_obj.year - ((today.month, today.day) < (dob_obj.month, dob_obj.day))
 
-    uw_cover = _parse_decimal_opt(mapped_vals.get('underwriter_cover'), max_digits=12)
+    uw_cover = _parse_cover_amount(mapped_vals.get('underwriter_cover'), max_digits=12)
     uw_prem = _parse_decimal_opt(mapped_vals.get('underwriter_premium'), max_digits=10)
     retail_prem = _parse_decimal_opt(mapped_vals.get('retail_premium'), max_digits=10)
 
     plan_code = _clean_cell(mapped_vals.get('plan_code')).upper()
     raw_plan_name = _clean_cell(mapped_vals.get('plan_name'))
     plan_name = raw_plan_name
-    matched_plan = _fuzzy_match_plan(
+    is_rma_explicit = (
+        'rma' in (raw_plan_name or '').lower()
+        or 'rand mutual' in (raw_plan_name or '').lower()
+        or 'rma' in plan_code.lower()
+    )
+    # Defer >R30k non-RMA Main Member rows so `_split_overcap_clientele_rows` can split into R30k + remainder
+    defer_for_clientele_split = (
+        rel.lower().startswith('main')
+        and not is_rma_explicit
+        and not plan_code
+        and uw_cover is not None
+        and Decimal('30000') < uw_cover <= Decimal('60000')
+    )
+    matched_plan = None if defer_for_clientele_split else _fuzzy_match_plan(
         plan_name,
         plans_by_lower,
         plan_keys,
@@ -1076,15 +1360,27 @@ def branch_ai_import_upload(request):
                             )
                         )
 
+                split_siblings, split_count = _split_overcap_clientele_rows(
+                    batch,
+                    staged_rows,
+                    branch_plans,
+                    plans_by_lower,
+                    plan_keys,
+                    plans_by_code,
+                    match_cache=plan_match_cache,
+                )
+                if split_siblings:
+                    staged_rows.extend(split_siblings)
                 _inherit_main_member_plans(staged_rows)
                 _deduplicate_main_member_rows(staged_rows)
                 for item in staged_rows:
                     _sync_dependent_row_pricing(item)
                 BranchAIImportRow.objects.bulk_create(staged_rows, batch_size=100)
                 _recompute_batch_counts(batch)
+                split_note = f' Auto-split {split_count} >R30,000 policy(ies) into 2 Clientele policies (-1).' if split_count else ''
                 messages.success(
                     request,
-                    f'Staged {len(staged_rows)} row(s) across {len(sheets)} sheet(s) using {provider_used} ({model_used}) in POPIA Zero-PII mode.',
+                    f'Staged {len(staged_rows)} row(s) across {len(sheets)} sheet(s) using {provider_used} ({model_used}) in POPIA Zero-PII mode.{split_note}',
                 )
                 return redirect('import_data:branch_ai_import_preview', batch_id=batch.pk)
 
@@ -1170,13 +1466,25 @@ def branch_ai_import_upload(request):
                         for idx, r in enumerate(extracted.rows, start=1)
                     ]
 
+                split_siblings, split_count = _split_overcap_clientele_rows(
+                    batch,
+                    staged_rows,
+                    branch_plans,
+                    plans_by_lower,
+                    plan_keys,
+                    plans_by_code,
+                    match_cache=plan_match_cache,
+                )
+                if split_siblings:
+                    staged_rows.extend(split_siblings)
                 _inherit_main_member_plans(staged_rows)
                 _deduplicate_main_member_rows(staged_rows)
                 for item in staged_rows:
                     _sync_dependent_row_pricing(item)
                 BranchAIImportRow.objects.bulk_create(staged_rows, batch_size=100)
                 _recompute_batch_counts(batch)
-                messages.success(request, f'Staged {len(staged_rows)} row(s) for review.')
+                split_note = f' Auto-split {split_count} >R30,000 policy(ies) into 2 Clientele policies (-1).' if split_count else ''
+                messages.success(request, f'Staged {len(staged_rows)} row(s) for review.{split_note}')
                 return redirect('import_data:branch_ai_import_preview', batch_id=batch.pk)
 
         except Exception as exc:
@@ -1392,12 +1700,30 @@ def branch_ai_import_autoclean(request, batch_id):
         if 'Auto-excluded:' in (row.validation_notes or ''):
             row.validation_notes = ''
 
+        # Normalize shorthand covers (e.g. R50 -> R50000, R30 -> R30000) on existing staged rows
+        if row.underwriter_cover is not None and Decimal('1') <= row.underwriter_cover <= Decimal('250'):
+            normalized_cov = _parse_cover_amount(row.underwriter_cover, max_digits=12)
+            if normalized_cov is not None:
+                row.underwriter_cover = normalized_cov
+
         if not row.matched_plan_id:
             member_age = calculate_age(dob_obj)
             raw_code = ''
             if isinstance(row.raw_payload, dict):
                 raw_code = _clean_cell(row.raw_payload.get('plan_code', ''))
-            found_plan = _fuzzy_match_plan(
+            is_rma_explicit = (
+                'rma' in (row.plan_name or '').lower()
+                or 'rand mutual' in (row.plan_name or '').lower()
+                or 'rma' in raw_code.lower()
+            )
+            defer_split = (
+                (row.relationship_type or '').lower().startswith('main')
+                and not is_rma_explicit
+                and not raw_code
+                and row.underwriter_cover is not None
+                and Decimal('30000') < row.underwriter_cover <= Decimal('60000')
+            )
+            found_plan = None if defer_split else _fuzzy_match_plan(
                 row.plan_name,
                 plans_by_lower,
                 plan_keys,
@@ -1415,11 +1741,22 @@ def branch_ai_import_autoclean(request, batch_id):
                     row.plan_name = found_plan.name[:200]
                 matched_plans += 1
 
-    inherited_count = _inherit_main_member_plans(rows)
+    split_siblings, split_count = _split_overcap_clientele_rows(
+        batch,
+        rows,
+        branch_plans,
+        plans_by_lower,
+        plan_keys,
+        plans_by_code,
+        match_cache=plan_match_cache,
+    )
+    matched_plans += split_count
+    all_rows_for_inherit = rows + split_siblings
+    inherited_count = _inherit_main_member_plans(all_rows_for_inherit)
     matched_plans += inherited_count
-    excluded_dupes = _deduplicate_main_member_rows(rows)
+    excluded_dupes = _deduplicate_main_member_rows(all_rows_for_inherit)
 
-    attach_prefetched_plan_tiers(branch_plans + [r.matched_plan for r in rows if r.matched_plan_id])
+    attach_prefetched_plan_tiers(branch_plans + [r.matched_plan for r in all_rows_for_inherit if r.matched_plan_id])
 
     try:
         with transaction.atomic():
@@ -1435,6 +1772,10 @@ def branch_ai_import_autoclean(request, batch_id):
                 ],
                 batch_size=100,
             )
+            if split_siblings:
+                for srow in split_siblings:
+                    _revalidate_staged_row(srow)
+                BranchAIImportRow.objects.bulk_create(split_siblings, batch_size=100)
             _recompute_batch_counts(batch)
     except Exception as exc:
         logger.exception('Auto-clean failed for batch %s', batch.pk)
@@ -1442,9 +1783,10 @@ def branch_ai_import_autoclean(request, batch_id):
         return redirect('import_data:branch_ai_import_preview', batch_id=batch.pk)
 
     dupe_note = f' Auto-excluded {excluded_dupes} duplicate Main Member row(s).' if excluded_dupes else ''
+    split_note = f' Split {split_count} >R30,000 policy(ies) into R30,000 + remainder (-1) Clientele policies.' if split_count else ''
     messages.success(
         request,
-        f'Auto-cleaned {cleaned_ids} ID number(s), matched {matched_plans} plan(s), and re-validated {len(rows)} row(s).{dupe_note}',
+        f'Auto-cleaned {cleaned_ids} ID number(s), matched {matched_plans} plan(s), and re-validated {len(rows) + len(split_siblings)} row(s).{split_note}{dupe_note}',
     )
     return redirect('import_data:branch_ai_import_preview', batch_id=batch.pk)
 
