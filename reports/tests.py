@@ -410,22 +410,23 @@ class PaymentAllocationReportTests(TestCase):
 
         ws1 = wb_scheme['All Members Report']
         self.assertEqual(ws1['A3'].value, 'All Members Report (Scheme)')
-        self.assertIn('A3:AD3', {str(r) for r in ws1.merged_cells.ranges})
+        self.assertIn('A3:AE3', {str(r) for r in ws1.merged_cells.ranges})
         s1_headers = [ws1.cell(row=5, column=c).value for c in range(1, ws1.max_column + 1)]
-        self.assertEqual(len(s1_headers), 30)
+        self.assertEqual(len(s1_headers), 31)
         self.assertIn('Membership Number', s1_headers)
         self.assertIn('Retail Rate', s1_headers)
         self.assertIn('Wholesale Rate', s1_headers)
         self.assertIn('Cover Amount', s1_headers)
+        self.assertIn('Underwriter Cover', s1_headers)
         self.assertNotIn('Underwriter Membership Number', s1_headers)
         self.assertNotIn('Gross Underwriter Premium', s1_headers)
-        self.assertNotIn('Underwriter Cover', s1_headers)
 
-        s1_main = [ws1.cell(row=6, column=c).value for c in range(1, 31)]
+        s1_main = [ws1.cell(row=6, column=c).value for c in range(1, 32)]
         self.assertEqual(s1_main[s1_headers.index('Membership Number')], self.policy.membership_number)
         self.assertEqual(float(s1_main[s1_headers.index('Retail Rate')]), 140.0)
         self.assertEqual(float(s1_main[s1_headers.index('Wholesale Rate')]), 99.0)
         self.assertEqual(float(s1_main[s1_headers.index('Cover Amount')]), 20000.0)
+        self.assertEqual(float(s1_main[s1_headers.index('Underwriter Cover')]), 30000.0)
         for r in range(6, ws1.max_row + 1):
             row_vals = [ws1.cell(row=r, column=c).value for c in range(1, ws1.max_column + 1)]
             for secret in (45.0, 60.0, 12.0, 18.0, 'Confidential UW', 'UW-SECRET-999'):
@@ -493,8 +494,8 @@ class PaymentAllocationReportTests(TestCase):
         self.assertIn('all-members-report-scheme.csv', resp_csv['Content-Disposition'])
         csv_text = resp_csv.content.decode('utf-8')
         self.assertIn('Wholesale Rate', csv_text)
+        self.assertIn('Underwriter Cover', csv_text)
         self.assertNotIn('Underwriter Premium', csv_text)
-        self.assertNotIn('Underwriter Cover', csv_text)
         self.assertNotIn('45.0', csv_text)
 
         resp_html = self.client.get(reverse('reports:all_members_report'), {

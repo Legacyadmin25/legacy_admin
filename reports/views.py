@@ -222,7 +222,7 @@ def build_all_members_dataset(policies, title='All Members Report', report_versi
             title = 'All Members Report (Scheme)'
         headers = [
             'Scheme', 'Branch', 'Policy Number', 'Membership Number', 'Client Name', 'ID Number', 'Phone',
-            'Plan', 'Product Type', 'Retail Rate', 'Wholesale Rate', 'Cover Amount',
+            'Plan', 'Product Type', 'Retail Rate', 'Wholesale Rate', 'Cover Amount', 'Underwriter Cover',
             'Payment Method', 'Agent Name', 'Agent Code', 'Dependants', 'Beneficiaries', 'Start Date', 'Cover Date',
         ]
         rows = []
@@ -241,6 +241,7 @@ def build_all_members_dataset(policies, title='All Members Report', report_versi
                 float(rates['retail_premium']),
                 float(rates['wholesale_amount']),
                 float(rates['retail_cover']),
+                float(rates['underwriter_cover']),
                 policy.get_payment_method_display() if policy.payment_method else '',
                 policy.underwritten_by.full_name if policy.underwritten_by else '',
                 policy.underwritten_by.code if policy.underwritten_by else '',
@@ -431,7 +432,7 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
             pass
 
     if is_scheme_facing:
-        worksheet.merge_cells('A3:AD3')
+        worksheet.merge_cells('A3:AE3')
         title_cell = worksheet['A3']
         title_cell.value = 'All Members Report (Scheme)'
     else:
@@ -448,7 +449,7 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
             'Membership Number', 'Relationship Type', 'Client Name', 'Client Surname',
             'ID Number', 'Date Of Birth', 'Passport No', 'Gender', 'Phone', 'Email Address',
             'Street Address', 'City', 'Province', 'Postal Code', 'Plan', 'Plan Code',
-            'Product Type', 'Retail Rate', 'Wholesale Rate', 'Cover Amount',
+            'Product Type', 'Retail Rate', 'Wholesale Rate', 'Cover Amount', 'Underwriter Cover',
             'Payment Method', 'Beneficiary Names', 'Beneficiary Surname',
             'Agent Name', 'Agent Code',
         ]
@@ -539,6 +540,7 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
                 retail_rate,
                 wholesale_rate,
                 cover_amount,
+                uw_cover,
                 payment_method,
                 beneficiary_names,
                 beneficiary_surnames,
@@ -619,6 +621,7 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
                     sp_retail,
                     sp_wholesale,
                     sp_cover,
+                    sp_uw_cov,
                     payment_method,
                     beneficiary_names,
                     beneficiary_surnames,
@@ -698,6 +701,7 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
                     dep_retail,
                     dep_wholesale,
                     dep_cover,
+                    dep_uw_cov,
                     payment_method,
                     beneficiary_names,
                     beneficiary_surnames,
