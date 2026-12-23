@@ -32,6 +32,7 @@ from members.services_policy_pricing import (
     recalculate_policy_pricing,
     resolve_dependent_addition,
     resolve_dependent_tier,
+    validate_dependent_allowance,
     sync_missing_included_dependent_covers,
 )
 from payments.models import Payment, calculate_agent_commission
@@ -368,6 +369,15 @@ def policy_detail(request, policy_id):
 
         elif 'save_spouse' in request.POST:
             had_spouse = bool((policy.member.spouse_first_name or '').strip())
+            allowance_err = validate_dependent_allowance(
+                policy,
+                'Spouse',
+                is_update=had_spouse,
+                existing_relationship='Spouse' if had_spouse else None,
+            )
+            if allowance_err:
+                messages.error(request, allowance_err)
+                return redirect(f"{reverse('members:policy_detail', args=[policy.id])}?tab=dependents")
             old_spouse_name = f"{policy.member.spouse_first_name} {policy.member.spouse_last_name}".strip()
             old_premium = policy.premium_amount or 0
             spouse_form = SpouseEditForm(request.POST, instance=policy.member, prefix='spouse')
@@ -474,6 +484,15 @@ def policy_detail(request, policy_id):
             if form_obj.is_valid():
                 dep = form_obj.save(commit=False)
                 dep.policy = policy
+                allowance_err = validate_dependent_allowance(
+                    policy,
+                    dep.relationship,
+                    is_update=is_update,
+                    existing_relationship=editing_dependent.relationship if is_update else None,
+                )
+                if allowance_err:
+                    messages.error(request, allowance_err)
+                    return redirect(f"{reverse('members:policy_detail', args=[policy.id])}?tab=dependents")
                 if dep.relationship == 'Spouse':
                     had_spouse = bool((policy.member.spouse_first_name or '').strip())
                     if had_spouse and not is_update:
@@ -1426,6 +1445,9 @@ def add_dependent(request, policy_id):
     if form.is_valid():
         dependent = form.save(commit=False)
         dependent.policy = policy
+        allowance_err = validate_dependent_allowance(policy, dependent.relationship)
+        if allowance_err:
+            return JsonResponse({'success': False, 'error': allowance_err}, status=400)
         tier_info = resolve_dependent_addition(
             policy,
             dependent.relationship,

@@ -427,6 +427,106 @@ def resolve_dependent_tier(plan, relationship, age, selected_tier_id=None, selec
     }
 
 
+def validate_dependent_allowance(
+    policy,
+    relationship,
+    *,
+    is_update=False,
+    existing_relationship=None,
+):
+    """
+    Validate whether a dependent with `relationship` can be added (or changed to)
+    on `policy` under its Plan's member allowance rules.
+
+    Returns an error message string if disallowed, or `None` if permitted.
+    Notes:
+      - If a policy has no plan attached yet, returns `None`.
+      - When `relationship == 'Child'` and `children_allowed > 0` slots are full,
+        allows the addition if `extended_remaining > 0` (so `resolve_dependent_addition`
+        overflows the 7th+ child to paid Extended Family rates).
+    """
+    plan = getattr(policy, 'plan', None)
+    if not plan:
+        return None
+
+    allowances = get_remaining_allowances(policy)
+    rel = (relationship or '').strip()
+    old_rel = (existing_relationship or '').strip() if is_update else ''
+
+    label_low = f"{getattr(plan, 'plan_type_group', '') or ''} {getattr(plan, 'name', '') or ''}".lower()
+    is_explicit_single = (
+        int(getattr(plan, 'max_members', 0) or 0) == 1
+        or ('single' in label_low and 'single parent' not in label_low)
+    )
+    has_configured_allowances = (
+        allowances['spouses_allowed'] > 0
+        or allowances['children_allowed'] > 0
+        or allowances['raw_extended_allowed'] > 0
+        or allowances['total_extended_and_spouse_allowed'] > 0
+        or is_explicit_single
+    )
+    if not has_configured_allowances:
+        if rel == 'Spouse' and allowances['spouse_present'] and not (is_update and old_rel == 'Spouse'):
+            return 'A spouse is already recorded on this policy. Use "Edit Spouse" above to update their details.'
+        return None
+
+    if rel == 'Spouse':
+        if allowances['spouses_allowed'] <= 0:
+            return 'This plan does not allow a spouse (0 spouses allowed).'
+        if allowances['spouse_present'] and not (is_update and old_rel == 'Spouse'):
+            return 'A spouse is already recorded on this policy. Use "Edit Spouse" above to update their details.'
+        if (
+            allowances['spouse_counts_as_extended']
+            and allowances['total_extended_and_spouse_allowed'] > 0
+            and not (is_update and old_rel in ('Spouse', 'Extended Family'))
+            and allowances['extended_count'] >= allowances['total_extended_and_spouse_allowed']
+        ):
+            return (
+                f"This plan shares a combined cap of {allowances['total_extended_and_spouse_allowed']} "
+                f"between Spouse and Extended Family (all slots are currently full)."
+            )
+        return None
+
+    if rel == 'Child':
+        if is_update and old_rel == 'Child':
+            return None
+        if allowances['children_allowed'] <= 0:
+            if allowances['extended_remaining'] > 0:
+                return (
+                    'This plan does not include child dependents (0 children allowed). '
+                    'Add them as Extended Family instead if covered under extended rates.'
+                )
+            return 'This plan does not allow child dependents (0 children allowed).'
+        if allowances['children_count'] >= allowances['children_allowed']:
+            if allowances['extended_remaining'] > 0:
+                return None  # Permitted: resolve_dependent_addition overflows to Extended Family
+            return (
+                f"This plan allows a maximum of {allowances['children_allowed']} child dependent(s) "
+                f"and has no remaining Extended Family slots."
+            )
+        return None
+
+    # Extended Family (or any other extended relationship)
+    if is_update and old_rel == 'Extended Family':
+        return None
+    if allowances['extended_allowed'] <= 0:
+        if allowances['spouse_counts_as_extended'] and allowances['spouse_present']:
+            return (
+                f"This plan shares a combined cap of {allowances['total_extended_and_spouse_allowed']} "
+                f"between Spouse and Extended Family (1 slot used by Spouse, 0 extended remaining)."
+            )
+        return 'This plan does not allow extended family dependents (0 extended allowed).'
+    if allowances['extended_count'] >= allowances['extended_allowed']:
+        if allowances['spouse_counts_as_extended'] and allowances['spouse_present']:
+            return (
+                f"This plan shares a combined cap of {allowances['total_extended_and_spouse_allowed']} "
+                f"between Spouse and Extended Family (1 slot used by Spouse, "
+                f"{allowances['extended_allowed']} extended max)."
+            )
+        return f"This plan allows a maximum of {allowances['extended_allowed']} extended family dependent(s)."
+    return None
+
+
 def resolve_dependent_addition(
     policy,
     relationship,

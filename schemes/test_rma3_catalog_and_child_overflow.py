@@ -234,3 +234,143 @@ class RMA3CatalogImportAndChildOverflowTests(TestCase):
         policy.refresh_from_db()
         # Base R83 + R8 (0-17 ext child) + R42 (18-64 ext) = R133.00
         self.assertEqual(policy.premium_amount, Decimal('133.00'))
+
+    def test_policy_detail_enforces_plan_dependent_allowances(self):
+        today = date.today()
+        ms_plan = Plan.objects.create(
+            scheme=self.lggs_scheme,
+            name='CNT MEMBER + SPOUSE - (18 - 64) - R10 000',
+            underwriter='CLIENTELE',
+            main_cover=Decimal('10000.00'),
+            premium=Decimal('90.00'),
+            main_premium=Decimal('90.00'),
+            spouses_allowed=1,
+            children_allowed=0,
+            extended_allowed=0,
+            is_active=True,
+        )
+        mc_plan = Plan.objects.create(
+            scheme=self.lggs_scheme,
+            name='CNT MEMBER + CHILDREN - (18 - 64) - R10 000',
+            underwriter='CLIENTELE',
+            main_cover=Decimal('10000.00'),
+            premium=Decimal('70.00'),
+            main_premium=Decimal('70.00'),
+            spouses_allowed=0,
+            children_allowed=6,
+            extended_allowed=0,
+            is_active=True,
+        )
+
+        # 1. Member & Spouse plan: blocks Child and Extended Family, allows 1 Spouse, blocks 2nd Spouse
+        member_ms = Member.objects.create(
+            first_name='Sipho',
+            last_name='Dlamini',
+            id_number='8502025009081',
+            date_of_birth=date(today.year - 40, 2, 2),
+            phone_number='0821113333',
+        )
+        pol_ms = Policy.objects.create(
+            member=member_ms,
+            scheme=self.lggs_scheme,
+            plan=ms_plan,
+            premium_amount=Decimal('90.00'),
+            cover_amount=Decimal('10000.00'),
+            start_date=today,
+        )
+        self.client.force_login(self.admin_user)
+        detail_url_ms = reverse('members:policy_detail', args=[pol_ms.pk])
+
+        # Child blocked on Member & Spouse
+        self.client.post(detail_url_ms, {
+            'save_dependent': '1',
+            'dep-first_name': 'Junior',
+            'dep-last_name': 'Dlamini',
+            'dep-relationship': 'Child',
+            'dep-gender': 'Male',
+            'dep-date_of_birth': date(today.year - 8, 1, 1).isoformat(),
+        })
+        self.assertEqual(pol_ms.dependents.count(), 0)
+
+        # Extended blocked on Member & Spouse (extended_allowed=0)
+        self.client.post(detail_url_ms, {
+            'save_dependent': '1',
+            'dep-first_name': 'Gogo',
+            'dep-last_name': 'Dlamini',
+            'dep-relationship': 'Extended Family',
+            'dep-gender': 'Female',
+            'dep-date_of_birth': date(today.year - 68, 1, 1).isoformat(),
+        })
+        self.assertEqual(pol_ms.dependents.count(), 0)
+
+        # 1st Spouse allowed, 2nd Spouse blocked
+        self.client.post(detail_url_ms, {
+            'save_dependent': '1',
+            'dep-first_name': 'Nomsa',
+            'dep-last_name': 'Dlamini',
+            'dep-relationship': 'Spouse',
+            'dep-gender': 'Female',
+            'dep-date_of_birth': date(today.year - 38, 3, 3).isoformat(),
+        })
+        member_ms.refresh_from_db()
+        self.assertEqual(member_ms.spouse_first_name, 'Nomsa')
+
+        self.client.post(detail_url_ms, {
+            'save_dependent': '1',
+            'dep-first_name': 'SecondSpouse',
+            'dep-last_name': 'Dlamini',
+            'dep-relationship': 'Spouse',
+            'dep-gender': 'Female',
+            'dep-date_of_birth': date(today.year - 35, 3, 3).isoformat(),
+        })
+        member_ms.refresh_from_db()
+        self.assertEqual(member_ms.spouse_first_name, 'Nomsa')
+
+        # 2. Member + Children plan (spouses_allowed=0, children_allowed=6, extended_allowed=0):
+        #    blocks Spouse and blocks 7th Child
+        member_mc = Member.objects.create(
+            first_name='Zanele',
+            last_name='Nkosi',
+            id_number='8603030009082',
+            date_of_birth=date(today.year - 39, 3, 3),
+            phone_number='0821114444',
+        )
+        pol_mc = Policy.objects.create(
+            member=member_mc,
+            scheme=self.lggs_scheme,
+            plan=mc_plan,
+            premium_amount=Decimal('70.00'),
+            cover_amount=Decimal('10000.00'),
+            start_date=today,
+        )
+        detail_url_mc = reverse('members:policy_detail', args=[pol_mc.pk])
+
+        # Spouse blocked via save_spouse
+        self.client.post(detail_url_mc, {
+            'save_spouse': '1',
+            'spouse-spouse_first_name': 'Bongani',
+            'spouse-spouse_last_name': 'Nkosi',
+            'spouse-spouse_gender': 'Male',
+            'spouse-spouse_date_of_birth': date(today.year - 40, 1, 1).isoformat(),
+        })
+        member_mc.refresh_from_db()
+        self.assertEqual(member_mc.spouse_first_name, '')
+
+        # Add 6 children -> 7th Child blocked since extended_allowed=0
+        for idx in range(6):
+            Dependent.objects.create(
+                policy=pol_mc,
+                first_name=f'Kid{idx + 1}',
+                last_name='Nkosi',
+                relationship='Child',
+                date_of_birth=date(today.year - (4 + idx), 1, 1),
+            )
+        self.client.post(detail_url_mc, {
+            'save_dependent': '1',
+            'dep-first_name': 'KidSeven',
+            'dep-last_name': 'Nkosi',
+            'dep-relationship': 'Child',
+            'dep-gender': 'Female',
+            'dep-date_of_birth': date(today.year - 12, 1, 1).isoformat(),
+        })
+        self.assertEqual(pol_mc.dependents.count(), 6)
