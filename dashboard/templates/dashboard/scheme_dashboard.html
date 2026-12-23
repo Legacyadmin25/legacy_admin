@@ -84,7 +84,7 @@
     <a href="{% url 'members:step1_personal' %}" class="inline-flex items-center rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700">
       <i class="fa-solid fa-plus mr-1.5"></i> Capture Policy
     </a>
-    <a href="{% url 'reports:all_members_report' %}?scheme={{ scheme.pk }}" class="inline-flex items-center rounded-lg bg-slate-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-600">
+    <a href="{% url 'reports:all_members_report' %}?scheme={{ scheme.pk }}&version={% if can_see_internal_margins %}branch{% else %}scheme{% endif %}" class="inline-flex items-center rounded-lg bg-slate-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-600">
       <i class="fa-solid fa-users mr-1.5"></i> All Members Report
     </a>
     <a href="{% url 'reports:payment_allocation_report' %}?scheme={{ scheme.pk }}&cover_month={{ cover_month|date:'Y-m' }}&version={% if can_see_internal_margins %}admin{% else %}scheme{% endif %}" class="inline-flex items-center rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700">
@@ -277,7 +277,7 @@
     {% if scheme_action_tasks.total_policies_with_issues > scheme_action_tasks.tasks|length %}
     <div class="border-t border-slate-800 bg-slate-800/60 px-5 py-2.5 text-xs text-slate-300">
       Showing top {{ scheme_action_tasks.tasks|length }} of {{ scheme_action_tasks.total_policies_with_issues }} policies &mdash; use
-      <a href="{% url 'reports:all_members_report' %}?scheme={{ scheme.pk }}&dq=issues" class="font-semibold text-amber-300 underline hover:text-amber-200">All Members Report (Issues Only)</a>
+      <a href="{% url 'reports:all_members_report' %}?scheme={{ scheme.pk }}&dq=issues&version={% if can_see_internal_margins %}branch{% else %}scheme{% endif %}" class="font-semibold text-amber-300 underline hover:text-amber-200">All Members Report (Issues Only)</a>
       for the full list.
     </div>
     {% endif %}

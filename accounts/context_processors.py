@@ -55,6 +55,8 @@ def user_permissions(request):
         'can_view_reports': has_permission(user, 'view_reports'),
         'can_use_ai_branch_import': can_use_ai_branch_import(user),
         'can_view_all_members_report': can_view_all_members_report(user),
+        'can_view_all_members_branch_report': can_view_all_members_report(user, 'branch'),
+        'can_view_all_members_scheme_report': can_view_all_members_report(user, 'scheme'),
         'can_view_payment_admin_report': can_view_payment_allocation_report(user, 'admin'),
         'can_view_payment_scheme_report': can_view_payment_allocation_report(user, 'scheme'),
         'can_view_amendments_report': can_view_amendments_report(user),

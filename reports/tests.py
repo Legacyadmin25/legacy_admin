@@ -347,6 +347,173 @@ class PaymentAllocationReportTests(TestCase):
         self.assertIn('text/csv', response['Content-Type'])
         self.assertIn('Test Scheme', response.content.decode())
 
+    def test_all_members_scheme_excel_hides_uw_and_branch_profit(self):
+        from members.models import Dependent
+        from settings_app.models import PlanMemberTier
+
+        secret_plan = Plan.objects.create(
+            name='Secret Tier Plan',
+            scheme=self.scheme,
+            underwriter='Confidential UW',
+            premium=Decimal('140.00'),
+            policy_type='cash',
+            main_cover=Decimal('20000.00'),
+            main_uw_cover=Decimal('30000.00'),
+            main_uw_premium=Decimal('45.00'),
+            binder_rate=Decimal('60.00'),
+            wholesale_rate=Decimal('99.00'),
+            admin_fee=Decimal('10.00'),
+            office_fee=Decimal('5.00'),
+            scheme_fee=Decimal('3.00'),
+            manager_fee=Decimal('2.00'),
+            agent_commission=Decimal('15.00'),
+        )
+        PlanMemberTier.objects.create(
+            plan=secret_plan,
+            user_type='Child',
+            age_from=0,
+            age_to=21,
+            cover=Decimal('15000.00'),
+            premium=Decimal('0.00'),
+            underwriter_cover=Decimal('30000.00'),
+            underwriter_premium=Decimal('12.00'),
+            binder_rate=Decimal('18.00'),
+            wholesale_rate=Decimal('0.00'),
+        )
+        self.member.spouse_first_name = 'SpouseOne'
+        self.member.spouse_last_name = 'Doe'
+        self.member.spouse_date_of_birth = date(1988, 2, 2)
+        self.member.save()
+        self.policy.plan = secret_plan
+        self.policy.cover_amount = Decimal('20000.00')
+        self.policy.premium_amount = Decimal('140.00')
+        self.policy.uw_membership_number = 'UW-SECRET-999'
+        self.policy.save()
+        Dependent.objects.create(
+            policy=self.policy,
+            relationship='Child',
+            first_name='KidOne',
+            last_name='Doe',
+            gender='Male',
+            date_of_birth=date(2016, 6, 1),
+        )
+
+        # Scheme-facing Excel export
+        resp_scheme = self.client.get(reverse('reports:all_members_report'), {
+            'scheme': self.scheme.id,
+            'version': 'scheme',
+            'export': 'excel',
+        })
+        self.assertEqual(resp_scheme.status_code, 200)
+        self.assertIn('all-members-report-scheme.xlsx', resp_scheme['Content-Disposition'])
+        wb_scheme = load_workbook(io.BytesIO(resp_scheme.content))
+
+        ws1 = wb_scheme['All Members Report']
+        self.assertEqual(ws1['A3'].value, 'All Members Report (Scheme)')
+        self.assertIn('A3:AD3', {str(r) for r in ws1.merged_cells.ranges})
+        s1_headers = [ws1.cell(row=5, column=c).value for c in range(1, ws1.max_column + 1)]
+        self.assertEqual(len(s1_headers), 30)
+        self.assertIn('Membership Number', s1_headers)
+        self.assertIn('Retail Rate', s1_headers)
+        self.assertIn('Wholesale Rate', s1_headers)
+        self.assertIn('Cover Amount', s1_headers)
+        self.assertNotIn('Underwriter Membership Number', s1_headers)
+        self.assertNotIn('Gross Underwriter Premium', s1_headers)
+        self.assertNotIn('Underwriter Cover', s1_headers)
+
+        s1_main = [ws1.cell(row=6, column=c).value for c in range(1, 31)]
+        self.assertEqual(s1_main[s1_headers.index('Membership Number')], self.policy.membership_number)
+        self.assertEqual(float(s1_main[s1_headers.index('Retail Rate')]), 140.0)
+        self.assertEqual(float(s1_main[s1_headers.index('Wholesale Rate')]), 99.0)
+        self.assertEqual(float(s1_main[s1_headers.index('Cover Amount')]), 20000.0)
+        for r in range(6, ws1.max_row + 1):
+            row_vals = [ws1.cell(row=r, column=c).value for c in range(1, ws1.max_column + 1)]
+            for secret in (45.0, 60.0, 12.0, 18.0, 'Confidential UW', 'UW-SECRET-999'):
+                self.assertNotIn(secret, row_vals)
+
+        ws2 = wb_scheme['Plan Rates & Data Quality']
+        expected_s2_headers = [
+            'Scheme', 'Policy Number', 'Base Policy', 'Policy Status', 'Relationship',
+            'Full Names', 'Surname', 'Age', 'Plan', 'Waiting (m)', 'Lapse (m)',
+            'Retail Rate', 'Wholesale Rate', 'Validation Status', 'Notes',
+        ]
+        s2_headers = [ws2.cell(row=1, column=c).value for c in range(1, ws2.max_column + 1)]
+        self.assertEqual(s2_headers, expected_s2_headers)
+        for forbidden in (
+            'Underwriter', 'UW Premium', 'Legacy Guard Portion', 'Net Margin %',
+            'Admin Fee', 'Scheme Fee', 'Branch Fee', 'Manager Fee', 'Agent Comm.',
+        ):
+            self.assertNotIn(forbidden, s2_headers)
+
+        # Row 2 = Main member, Row 3 = Spouse, Row 4 = Child
+        self.assertEqual(float(ws2.cell(2, s2_headers.index('Retail Rate') + 1).value), 140.0)
+        self.assertEqual(float(ws2.cell(2, s2_headers.index('Wholesale Rate') + 1).value), 99.0)
+        self.assertEqual(ws2.cell(3, 5).value, 'Spouse')
+        self.assertEqual(float(ws2.cell(3, s2_headers.index('Retail Rate') + 1).value), 0.0)
+        self.assertEqual(float(ws2.cell(3, s2_headers.index('Wholesale Rate') + 1).value), 0.0)
+        self.assertEqual(ws2.cell(4, 5).value, 'Child')
+        self.assertEqual(float(ws2.cell(4, s2_headers.index('Retail Rate') + 1).value), 0.0)
+        self.assertEqual(float(ws2.cell(4, s2_headers.index('Wholesale Rate') + 1).value), 0.0)
+        for r in range(2, ws2.max_row + 1):
+            row_vals = [ws2.cell(row=r, column=c).value for c in range(1, ws2.max_column + 1)]
+            for secret in (45.0, 60.0, 12.0, 18.0, 54.0, 'Confidential UW'):
+                self.assertNotIn(secret, row_vals)
+
+        # Branch-facing Excel export keeps full 31-col Sheet 1 and 24-col Sheet 2
+        resp_branch = self.client.get(reverse('reports:all_members_report'), {
+            'scheme': self.scheme.id,
+            'version': 'branch',
+            'export': 'excel',
+        })
+        self.assertEqual(resp_branch.status_code, 200)
+        wb_branch = load_workbook(io.BytesIO(resp_branch.content))
+        ws1_b = wb_branch['All Members Report']
+        ws2_b = wb_branch['Plan Rates & Data Quality']
+        self.assertEqual(ws1_b['A3'].value, 'All Members Report')
+        self.assertEqual(ws1_b.max_column, 31)
+        self.assertEqual(ws2_b.max_column, 24)
+        s2_b_headers = [ws2_b.cell(row=1, column=c).value for c in range(1, 25)]
+        for col_name in ('UW Premium', 'Legacy Guard Portion', 'Net Margin %', 'Admin Fee', 'Branch Fee'):
+            self.assertIn(col_name, s2_b_headers)
+
+    def test_all_members_scheme_csv_and_html_hide_uw_and_margins(self):
+        self.plan.underwriter = 'Confidential UW'
+        self.plan.main_uw_premium = Decimal('45.00')
+        self.plan.binder_rate = Decimal('60.00')
+        self.plan.wholesale_rate = Decimal('99.00')
+        self.plan.premium = Decimal('140.00')
+        self.plan.save()
+
+        resp_csv = self.client.get(reverse('reports:all_members_report'), {
+            'scheme': self.scheme.id,
+            'version': 'scheme',
+            'export': 'csv',
+        })
+        self.assertEqual(resp_csv.status_code, 200)
+        self.assertIn('all-members-report-scheme.csv', resp_csv['Content-Disposition'])
+        csv_text = resp_csv.content.decode('utf-8')
+        self.assertIn('Wholesale Rate', csv_text)
+        self.assertNotIn('Underwriter Premium', csv_text)
+        self.assertNotIn('Underwriter Cover', csv_text)
+        self.assertNotIn('45.0', csv_text)
+
+        resp_html = self.client.get(reverse('reports:all_members_report'), {
+            'scheme': self.scheme.id,
+            'version': 'scheme',
+            'show_policies': '1',
+        })
+        self.assertEqual(resp_html.status_code, 200)
+        self.assertContains(resp_html, 'Potential Retail')
+        self.assertContains(resp_html, 'Potential Wholesale')
+        self.assertContains(resp_html, 'Wholesale: R99.00')
+        self.assertNotContains(resp_html, 'UW Payable')
+        self.assertNotContains(resp_html, 'Retained Fees / Margin')
+        self.assertNotContains(resp_html, 'UW Premium')
+        self.assertNotContains(resp_html, 'Excel (25-Col LGGS Schedule)')
+        self.assertNotContains(resp_html, 'Plan Underwriter')
+        self.assertNotContains(resp_html, 'Confidential UW')
+        self.assertNotContains(resp_html, 'R45.00')
+
     def test_payment_allocation_report_exports_pdf(self):
         payment = Payment.objects.create(
             member=self.member,
@@ -545,6 +712,20 @@ class PaymentAllocationReportTests(TestCase):
         self.assertIn('export=excel', response['Location'])
         self.assertNotIn('lggs_excel', response['Location'])
 
+    def test_report_hub_all_members_scheme_lggs_falls_back_to_excel(self):
+        response = self.client.get(reverse('reports:report_hub'), {
+            'report': 'all_members_scheme',
+            'scheme': self.scheme.id,
+            'export': 'lggs_excel',
+            'generate': '1',
+        })
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(reverse('reports:all_members_report'), response['Location'])
+        self.assertIn('version=scheme', response['Location'])
+        self.assertIn('export=excel', response['Location'])
+        self.assertNotIn('lggs_excel', response['Location'])
+
     def test_report_screens_render_export_above_collapsed_policy_details(self):
         for url in (
             reverse('reports:all_members_report'),
@@ -599,12 +780,26 @@ class ReportPermissionTests(TestCase):
 
         hub_response = self.client.get(reverse('reports:report_hub'))
         all_members_response = self.client.get(reverse('reports:all_members_report'))
+        all_members_scheme_response = self.client.get(reverse('reports:all_members_report'), {'version': 'scheme'})
+        all_members_branch_response = self.client.get(reverse('reports:all_members_report'), {'version': 'branch'})
+        all_members_lggs_response = self.client.get(reverse('reports:all_members_report'), {'export': 'lggs_excel'})
+
+        self.assertEqual(all_members_response.status_code, 200)
+        self.assertEqual(all_members_response.context['report_version'], 'scheme')
+        self.assertEqual(all_members_scheme_response.status_code, 200)
+        self.assertEqual(all_members_branch_response.status_code, 403)
+        self.assertEqual(all_members_lggs_response.status_code, 403)
+
         self.assertContains(all_members_response, reverse('reports:report_hub'))
+        self.assertNotContains(all_members_response, 'UW Payable')
+        self.assertNotContains(all_members_response, 'Retained Fees / Margin')
+        self.assertNotContains(all_members_response, 'LGGS')
         self.assertNotContains(all_members_response, 'Payment Report: Admin')
         self.assertNotContains(all_members_response, 'Payment Report: Scheme')
         self.assertNotContains(all_members_response, 'Amendments Report')
         self.assertContains(hub_response, 'Payment Report: Scheme')
-        self.assertContains(hub_response, 'All Members Report')
+        self.assertContains(hub_response, 'All Members Report: Scheme')
+        self.assertNotContains(hub_response, 'All Members Report: Branch')
         self.assertNotContains(hub_response, 'Payment Report: Admin')
         self.assertNotContains(hub_response, 'Amendments Report')
 
@@ -613,11 +808,17 @@ class ReportPermissionTests(TestCase):
 
         hub_response = self.client.get(reverse('reports:report_hub'))
         all_members_response = self.client.get(reverse('reports:all_members_report'))
+        all_members_branch_response = self.client.get(reverse('reports:all_members_report'), {'version': 'branch'})
+        all_members_scheme_response = self.client.get(reverse('reports:all_members_report'), {'version': 'scheme'})
+        all_members_lggs_response = self.client.get(reverse('reports:all_members_report'), {'export': 'lggs_excel'})
         admin_response = self.client.get(reverse('reports:payment_allocation_report'), {'version': 'admin'})
         scheme_response = self.client.get(reverse('reports:payment_allocation_report'), {'version': 'scheme'})
         amendments_response = self.client.get(reverse('reports:amendments_report'))
 
         self.assertEqual(all_members_response.status_code, 200)
+        self.assertEqual(all_members_branch_response.status_code, 200)
+        self.assertEqual(all_members_scheme_response.status_code, 200)
+        self.assertEqual(all_members_lggs_response.status_code, 200)
         self.assertEqual(admin_response.status_code, 200)
         self.assertEqual(scheme_response.status_code, 200)
         self.assertEqual(amendments_response.status_code, 200)
@@ -625,6 +826,8 @@ class ReportPermissionTests(TestCase):
         self.assertNotContains(all_members_response, 'Payment Report: Admin')
         self.assertNotContains(all_members_response, 'Payment Report: Scheme')
         self.assertNotContains(all_members_response, 'Amendments Report')
+        self.assertContains(hub_response, 'All Members Report: Branch')
+        self.assertContains(hub_response, 'All Members Report: Scheme')
         self.assertContains(hub_response, 'Payment Report: Admin')
         self.assertContains(hub_response, 'Payment Report: Scheme')
         self.assertContains(hub_response, 'Amendments Report')

@@ -280,6 +280,8 @@ def resolve_dependent_tier(plan, relationship, age=None):
                     'cover_amount': Decimal(tier.cover or 0),
                     'uw_premium': Decimal(tier.underwriter_premium or 0),
                     'uw_cover': Decimal(tier.underwriter_cover or 0),
+                    'wholesale_rate': Decimal(getattr(tier, 'wholesale_rate', 0) or 0),
+                    'binder_rate': Decimal(getattr(tier, 'binder_rate', 0) or 0),
                 }
 
     # 2) Fallback to schemes.PlanTier (related_name='plan_tiers')
@@ -292,6 +294,8 @@ def resolve_dependent_tier(plan, relationship, age=None):
                     'cover_amount': Decimal(tier.cover_amount or 0),
                     'uw_premium': Decimal(tier.uw_premium or 0),
                     'uw_cover': Decimal(tier.uw_cover or 0),
+                    'wholesale_rate': Decimal(getattr(tier, 'wholesale_rate', 0) or 0),
+                    'binder_rate': Decimal(getattr(tier, 'binder_rate', 0) or 0),
                 }
 
     return None

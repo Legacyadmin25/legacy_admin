@@ -215,7 +215,42 @@ def export_all_members_report(policies, cover_title):
     return workbook_response(workbook, 'all-members-report.xlsx')
 
 
-def build_all_members_dataset(policies, title='All Members Report'):
+def build_all_members_dataset(policies, title='All Members Report', report_version='branch'):
+    is_scheme_facing = (report_version == 'scheme')
+    if is_scheme_facing:
+        if title == 'All Members Report':
+            title = 'All Members Report (Scheme)'
+        headers = [
+            'Scheme', 'Branch', 'Policy Number', 'Membership Number', 'Client Name', 'ID Number', 'Phone',
+            'Plan', 'Product Type', 'Retail Rate', 'Wholesale Rate', 'Cover Amount',
+            'Payment Method', 'Agent Name', 'Agent Code', 'Dependants', 'Beneficiaries', 'Start Date', 'Cover Date',
+        ]
+        rows = []
+        for policy in policies:
+            rates = get_plan_rate_breakdown(policy.plan, policy)
+            rows.append([
+                policy.scheme.name if policy.scheme else '',
+                policy.member_branch or (policy.scheme.branch.name if policy.scheme and policy.scheme.branch_id else ''),
+                policy.policy_number or policy.unique_policy_number or '',
+                policy.membership_number or '',
+                f"{policy.member.first_name} {policy.member.last_name}",
+                policy.member.id_number or '',
+                policy.member.phone_number or '',
+                policy.plan.name if policy.plan else '',
+                policy.plan.get_policy_type_display() if policy.plan else '',
+                float(rates['retail_premium']),
+                float(rates['wholesale_amount']),
+                float(rates['retail_cover']),
+                policy.get_payment_method_display() if policy.payment_method else '',
+                policy.underwritten_by.full_name if policy.underwritten_by else '',
+                policy.underwritten_by.code if policy.underwritten_by else '',
+                policy.dependents_count,
+                policy.beneficiaries_count,
+                policy.start_date.isoformat() if policy.start_date else '',
+                policy.cover_date.isoformat() if policy.cover_date else '',
+            ])
+        return title, headers, rows
+
     headers = [
         'Scheme', 'Branch', 'Policy Number', 'Membership Number', 'Client Name', 'ID Number', 'Phone',
         'Plan', 'Product Type', 'Retail Rate', 'Cover Amount', 'Underwriter Premium', 'Underwriter Cover',
@@ -262,7 +297,8 @@ def _has_member_spouse(member, dependents):
     return True
 
 
-def build_all_members_workbook(policies, selected_scheme=None, selected_branch=None, selected_sub_branch=None, date_from=None, date_to=None):
+def build_all_members_workbook(policies, selected_scheme=None, selected_branch=None, selected_sub_branch=None, date_from=None, date_to=None, report_version='branch'):
+    is_scheme_facing = (report_version == 'scheme')
     def _excel_safe(value):
         if value is None:
             return ''
@@ -394,22 +430,38 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
         except Exception:
             pass
 
-    worksheet.merge_cells('A3:AE3')
-    title_cell = worksheet['A3']
-    title_cell.value = 'All Members Report'
+    if is_scheme_facing:
+        worksheet.merge_cells('A3:AD3')
+        title_cell = worksheet['A3']
+        title_cell.value = 'All Members Report (Scheme)'
+    else:
+        worksheet.merge_cells('A3:AE3')
+        title_cell = worksheet['A3']
+        title_cell.value = 'All Members Report'
     title_cell.fill = PatternFill(fill_type='solid', fgColor='1F4E78')
     title_cell.font = Font(bold=True, color='FFFFFF', size=12)
     title_cell.alignment = Alignment(horizontal='left', vertical='center')
 
-    headers = [
-        'Scheme', 'Branch', 'Start/Inception Date', 'Cover Date', 'Policy Number',
-        'Underwriter Membership Number', 'Relationship Type', 'Client Name', 'Client Surname',
-        'ID Number', 'Date Of Birth', 'Passport No', 'Gender', 'Phone', 'Email Address',
-        'Street Address', 'City', 'Province', 'Postal Code', 'Plan', 'Plan Code',
-        'Product Type', 'Retail Rate', 'Cover Amount', 'Gross Underwriter Premium',
-        'Underwriter Cover', 'Payment Method', 'Beneficiary Names', 'Beneficiary Surname',
-        'Agent Name', 'Agent Code',
-    ]
+    if is_scheme_facing:
+        headers = [
+            'Scheme', 'Branch', 'Start/Inception Date', 'Cover Date', 'Policy Number',
+            'Membership Number', 'Relationship Type', 'Client Name', 'Client Surname',
+            'ID Number', 'Date Of Birth', 'Passport No', 'Gender', 'Phone', 'Email Address',
+            'Street Address', 'City', 'Province', 'Postal Code', 'Plan', 'Plan Code',
+            'Product Type', 'Retail Rate', 'Wholesale Rate', 'Cover Amount',
+            'Payment Method', 'Beneficiary Names', 'Beneficiary Surname',
+            'Agent Name', 'Agent Code',
+        ]
+    else:
+        headers = [
+            'Scheme', 'Branch', 'Start/Inception Date', 'Cover Date', 'Policy Number',
+            'Underwriter Membership Number', 'Relationship Type', 'Client Name', 'Client Surname',
+            'ID Number', 'Date Of Birth', 'Passport No', 'Gender', 'Phone', 'Email Address',
+            'Street Address', 'City', 'Province', 'Postal Code', 'Plan', 'Plan Code',
+            'Product Type', 'Retail Rate', 'Cover Amount', 'Gross Underwriter Premium',
+            'Underwriter Cover', 'Payment Method', 'Beneficiary Names', 'Beneficiary Surname',
+            'Agent Name', 'Agent Code',
+        ]
 
     header_fill = PatternFill(fill_type='solid', fgColor='D9EAF7')
     header_font = Font(bold=True)
@@ -439,14 +491,17 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
         start_or_inception = policy.start_date or policy.inception_date
         cover_date = policy.cover_date
         policy_num = policy.policy_number or policy.unique_policy_number or ''
+        membership_num = policy.membership_number or ''
         uw_membership_num = policy.uw_membership_number or ''
+        rates = get_plan_rate_breakdown(plan, policy)
         plan_name = plan.name if plan else ''
         plan_code = plan.insurer_plan_code if plan else ''
         product_type = plan.get_policy_type_display() if plan else ''
-        retail_rate = float(plan.premium if plan else (policy.premium_amount or 0))
-        cover_amount = float(plan.main_cover if plan else (policy.cover_amount or 0))
-        gross_uw_premium = float(plan.main_uw_premium if plan else 0)
-        uw_cover = float(plan.insurer_uw_cover if plan else 0)
+        retail_rate = float(rates['retail_premium'])
+        wholesale_rate = float(rates['wholesale_amount'])
+        cover_amount = float(rates['retail_cover'])
+        gross_uw_premium = float(rates['underwriter_premium'])
+        uw_cover = float(rates['underwriter_cover'])
         payment_method = policy.get_payment_method_display() if policy.payment_method else ''
         agent_name = agent.full_name if agent else ''
         agent_code = agent.code if agent else ''
@@ -457,39 +512,73 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
         elif branch and branch.province:
             province_value = branch.province
 
-        main_row = [
-            scheme_label,
-            branch_label,
-            start_or_inception,
-            cover_date,
-            policy_num,
-            uw_membership_num,
-            'A Main member',
-            member.first_name if member else '',
-            member.last_name if member else '',
-            (member.id_number or '') if member else '',
-            member.date_of_birth if member else None,
-            (member.passport_number or '') if member else '',
-            (member.gender or '') if member else '',
-            (member.phone_number or '') if member else '',
-            (member.email or '') if member else '',
-            (member.physical_address_line_1 or '') if member else '',
-            (member.physical_address_city or '') if member else '',
-            province_value,
-            (member.physical_address_postal_code or '') if member else '',
-            plan_name,
-            plan_code,
-            product_type,
-            retail_rate,
-            cover_amount,
-            gross_uw_premium,
-            uw_cover,
-            payment_method,
-            beneficiary_names,
-            beneficiary_surnames,
-            agent_name,
-            agent_code,
-        ]
+        if is_scheme_facing:
+            main_row = [
+                scheme_label,
+                branch_label,
+                start_or_inception,
+                cover_date,
+                policy_num,
+                membership_num,
+                'A Main member',
+                member.first_name if member else '',
+                member.last_name if member else '',
+                (member.id_number or '') if member else '',
+                member.date_of_birth if member else None,
+                (member.passport_number or '') if member else '',
+                (member.gender or '') if member else '',
+                (member.phone_number or '') if member else '',
+                (member.email or '') if member else '',
+                (member.physical_address_line_1 or '') if member else '',
+                (member.physical_address_city or '') if member else '',
+                province_value,
+                (member.physical_address_postal_code or '') if member else '',
+                plan_name,
+                plan_code,
+                product_type,
+                retail_rate,
+                wholesale_rate,
+                cover_amount,
+                payment_method,
+                beneficiary_names,
+                beneficiary_surnames,
+                agent_name,
+                agent_code,
+            ]
+        else:
+            main_row = [
+                scheme_label,
+                branch_label,
+                start_or_inception,
+                cover_date,
+                policy_num,
+                uw_membership_num,
+                'A Main member',
+                member.first_name if member else '',
+                member.last_name if member else '',
+                (member.id_number or '') if member else '',
+                member.date_of_birth if member else None,
+                (member.passport_number or '') if member else '',
+                (member.gender or '') if member else '',
+                (member.phone_number or '') if member else '',
+                (member.email or '') if member else '',
+                (member.physical_address_line_1 or '') if member else '',
+                (member.physical_address_city or '') if member else '',
+                province_value,
+                (member.physical_address_postal_code or '') if member else '',
+                plan_name,
+                plan_code,
+                product_type,
+                retail_rate,
+                cover_amount,
+                gross_uw_premium,
+                uw_cover,
+                payment_method,
+                beneficiary_names,
+                beneficiary_surnames,
+                agent_name,
+                agent_code,
+            ]
         for col_idx, val in enumerate(main_row, start=1):
             worksheet.cell(row=row_idx, column=col_idx, value=_excel_safe(val))
         row_idx += 1
@@ -499,42 +588,77 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
             sp_age = calculate_age(member.spouse_date_of_birth)
             sp_tier = resolve_dependent_tier(plan, 'Spouse', sp_age)
             sp_retail = float(sp_tier['retail_premium']) if sp_tier else retail_rate
+            sp_wholesale = float(sp_tier['wholesale_rate']) if sp_tier else wholesale_rate
             sp_cover = float(sp_tier['cover_amount']) if sp_tier else cover_amount
             sp_uw_prem = float(sp_tier['uw_premium']) if sp_tier else gross_uw_premium
             sp_uw_cov = float(sp_tier['uw_cover']) if sp_tier else uw_cover
-            spouse_row = [
-                scheme_label,
-                branch_label,
-                start_or_inception,
-                cover_date,
-                policy_num,
-                uw_membership_num,
-                'Spouse',
-                member.spouse_first_name or '',
-                member.spouse_last_name or '',
-                member.spouse_id_number or '',
-                member.spouse_date_of_birth,
-                member.spouse_passport_number or '',
-                member.spouse_gender or '',
-                member.spouse_phone_number or '',
-                member.spouse_email or '',
-                '',
-                '',
-                province_value,
-                '',
-                plan_name,
-                plan_code,
-                product_type,
-                sp_retail,
-                sp_cover,
-                sp_uw_prem,
-                sp_uw_cov,
-                payment_method,
-                beneficiary_names,
-                beneficiary_surnames,
-                agent_name,
-                agent_code,
-            ]
+            if is_scheme_facing:
+                spouse_row = [
+                    scheme_label,
+                    branch_label,
+                    start_or_inception,
+                    cover_date,
+                    policy_num,
+                    membership_num,
+                    'Spouse',
+                    member.spouse_first_name or '',
+                    member.spouse_last_name or '',
+                    member.spouse_id_number or '',
+                    member.spouse_date_of_birth,
+                    member.spouse_passport_number or '',
+                    member.spouse_gender or '',
+                    member.spouse_phone_number or '',
+                    member.spouse_email or '',
+                    '',
+                    '',
+                    province_value,
+                    '',
+                    plan_name,
+                    plan_code,
+                    product_type,
+                    sp_retail,
+                    sp_wholesale,
+                    sp_cover,
+                    payment_method,
+                    beneficiary_names,
+                    beneficiary_surnames,
+                    agent_name,
+                    agent_code,
+                ]
+            else:
+                spouse_row = [
+                    scheme_label,
+                    branch_label,
+                    start_or_inception,
+                    cover_date,
+                    policy_num,
+                    uw_membership_num,
+                    'Spouse',
+                    member.spouse_first_name or '',
+                    member.spouse_last_name or '',
+                    member.spouse_id_number or '',
+                    member.spouse_date_of_birth,
+                    member.spouse_passport_number or '',
+                    member.spouse_gender or '',
+                    member.spouse_phone_number or '',
+                    member.spouse_email or '',
+                    '',
+                    '',
+                    province_value,
+                    '',
+                    plan_name,
+                    plan_code,
+                    product_type,
+                    sp_retail,
+                    sp_cover,
+                    sp_uw_prem,
+                    sp_uw_cov,
+                    payment_method,
+                    beneficiary_names,
+                    beneficiary_surnames,
+                    agent_name,
+                    agent_code,
+                ]
             for col_idx, val in enumerate(spouse_row, start=1):
                 worksheet.cell(row=row_idx, column=col_idx, value=_excel_safe(val))
             row_idx += 1
@@ -543,42 +667,77 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
             dep_age = calculate_age(dep.date_of_birth)
             dep_tier = resolve_dependent_tier(plan, dep.relationship, dep_age)
             dep_retail = float(dep_tier['retail_premium']) if dep_tier else retail_rate
+            dep_wholesale = float(dep_tier['wholesale_rate']) if dep_tier else wholesale_rate
             dep_cover = float(dep_tier['cover_amount']) if dep_tier else cover_amount
             dep_uw_prem = float(dep_tier['uw_premium']) if dep_tier else gross_uw_premium
             dep_uw_cov = float(dep_tier['uw_cover']) if dep_tier else uw_cover
-            dep_row = [
-                scheme_label,
-                branch_label,
-                start_or_inception,
-                cover_date,
-                policy_num,
-                uw_membership_num,
-                dep.relationship or 'Extended',
-                dep.first_name or '',
-                dep.last_name or '',
-                dep.id_number or '',
-                dep.date_of_birth,
-                '',
-                dep.gender or '',
-                '',
-                '',
-                '',
-                '',
-                province_value,
-                '',
-                plan_name,
-                plan_code,
-                product_type,
-                dep_retail,
-                dep_cover,
-                dep_uw_prem,
-                dep_uw_cov,
-                payment_method,
-                beneficiary_names,
-                beneficiary_surnames,
-                agent_name,
-                agent_code,
-            ]
+            if is_scheme_facing:
+                dep_row = [
+                    scheme_label,
+                    branch_label,
+                    start_or_inception,
+                    cover_date,
+                    policy_num,
+                    membership_num,
+                    dep.relationship or 'Extended',
+                    dep.first_name or '',
+                    dep.last_name or '',
+                    dep.id_number or '',
+                    dep.date_of_birth,
+                    '',
+                    dep.gender or '',
+                    '',
+                    '',
+                    '',
+                    '',
+                    province_value,
+                    '',
+                    plan_name,
+                    plan_code,
+                    product_type,
+                    dep_retail,
+                    dep_wholesale,
+                    dep_cover,
+                    payment_method,
+                    beneficiary_names,
+                    beneficiary_surnames,
+                    agent_name,
+                    agent_code,
+                ]
+            else:
+                dep_row = [
+                    scheme_label,
+                    branch_label,
+                    start_or_inception,
+                    cover_date,
+                    policy_num,
+                    uw_membership_num,
+                    dep.relationship or 'Extended',
+                    dep.first_name or '',
+                    dep.last_name or '',
+                    dep.id_number or '',
+                    dep.date_of_birth,
+                    '',
+                    dep.gender or '',
+                    '',
+                    '',
+                    '',
+                    '',
+                    province_value,
+                    '',
+                    plan_name,
+                    plan_code,
+                    product_type,
+                    dep_retail,
+                    dep_cover,
+                    dep_uw_prem,
+                    dep_uw_cov,
+                    payment_method,
+                    beneficiary_names,
+                    beneficiary_surnames,
+                    agent_name,
+                    agent_code,
+                ]
             for col_idx, val in enumerate(dep_row, start=1):
                 worksheet.cell(row=row_idx, column=col_idx, value=_excel_safe(val))
             row_idx += 1
@@ -594,15 +753,22 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
 
     worksheet.freeze_panes = 'A6'
 
-    # Sheet 2: Plan Rates, Fee Distribution & Data Quality (Col Y Validation)
+    # Sheet 2: Plan Rates & Data Quality (Col Y Validation)
     ws_dq = workbook.create_sheet(title='Plan Rates & Data Quality')
-    dq_headers = [
-        'Scheme', 'Policy Number', 'Base Policy', 'Policy Status', 'Relationship',
-        'Full Names', 'Surname', 'Age', 'Underwriter', 'Plan', 'Waiting (m)', 'Lapse (m)',
-        'Retail Rate', 'Wholesale Rate', 'UW Premium', 'Legacy Guard Portion', 'Net Margin %',
-        'Admin Fee', 'Scheme Fee', 'Branch Fee', 'Manager Fee', 'Agent Comm.',
-        'Validation Status', 'Notes',
-    ]
+    if is_scheme_facing:
+        dq_headers = [
+            'Scheme', 'Policy Number', 'Base Policy', 'Policy Status', 'Relationship',
+            'Full Names', 'Surname', 'Age', 'Plan', 'Waiting (m)', 'Lapse (m)',
+            'Retail Rate', 'Wholesale Rate', 'Validation Status', 'Notes',
+        ]
+    else:
+        dq_headers = [
+            'Scheme', 'Policy Number', 'Base Policy', 'Policy Status', 'Relationship',
+            'Full Names', 'Surname', 'Age', 'Underwriter', 'Plan', 'Waiting (m)', 'Lapse (m)',
+            'Retail Rate', 'Wholesale Rate', 'UW Premium', 'Legacy Guard Portion', 'Net Margin %',
+            'Admin Fee', 'Scheme Fee', 'Branch Fee', 'Manager Fee', 'Agent Comm.',
+            'Validation Status', 'Notes',
+        ]
     for col_idx, h in enumerate(dq_headers, start=1):
         c = ws_dq.cell(row=1, column=col_idx, value=h)
         c.fill = header_fill
@@ -623,32 +789,51 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
             dob=member.date_of_birth if member else None,
             plan_name=plan.name if plan else '',
         )
-        main_dq = [
-            policy.scheme.name if policy.scheme else '',
-            policy.effective_policy_number,
-            policy.base_policy_number or policy.effective_policy_number,
-            policy.get_status_display(),
-            'Main member',
-            member.first_name if member else '',
-            member.last_name if member else '',
-            main_age if main_age is not None else '',
-            rates['underwriter'],
-            plan.name if plan else '',
-            rates['waiting_period'],
-            rates['lapse_period'],
-            float(rates['retail_premium']),
-            float(rates['wholesale_amount']),
-            float(rates['underwriter_premium']),
-            float(rates['legacy_guard_portion']),
-            float(rates['net_margin_pct']),
-            float(rates['admin_fee']),
-            float(rates['scheme_fee']),
-            float(rates['branch_fee']),
-            float(rates['manager_fee']),
-            float(rates['agent_commission']),
-            dq_status,
-            dq_notes,
-        ]
+        if is_scheme_facing:
+            main_dq = [
+                policy.scheme.name if policy.scheme else '',
+                policy.effective_policy_number,
+                policy.base_policy_number or policy.effective_policy_number,
+                policy.get_status_display(),
+                'Main member',
+                member.first_name if member else '',
+                member.last_name if member else '',
+                main_age if main_age is not None else '',
+                plan.name if plan else '',
+                rates['waiting_period'],
+                rates['lapse_period'],
+                float(rates['retail_premium']),
+                float(rates['wholesale_amount']),
+                dq_status,
+                dq_notes,
+            ]
+        else:
+            main_dq = [
+                policy.scheme.name if policy.scheme else '',
+                policy.effective_policy_number,
+                policy.base_policy_number or policy.effective_policy_number,
+                policy.get_status_display(),
+                'Main member',
+                member.first_name if member else '',
+                member.last_name if member else '',
+                main_age if main_age is not None else '',
+                rates['underwriter'],
+                plan.name if plan else '',
+                rates['waiting_period'],
+                rates['lapse_period'],
+                float(rates['retail_premium']),
+                float(rates['wholesale_amount']),
+                float(rates['underwriter_premium']),
+                float(rates['legacy_guard_portion']),
+                float(rates['net_margin_pct']),
+                float(rates['admin_fee']),
+                float(rates['scheme_fee']),
+                float(rates['branch_fee']),
+                float(rates['manager_fee']),
+                float(rates['agent_commission']),
+                dq_status,
+                dq_notes,
+            ]
         for col_idx, val in enumerate(main_dq, start=1):
             ws_dq.cell(row=dq_row_idx, column=col_idx, value=_excel_safe(val))
         dq_row_idx += 1
@@ -666,28 +851,47 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
                 dob=member.spouse_date_of_birth,
                 plan_name=plan.name if plan else '',
             )
-            sp_dq = [
-                policy.scheme.name if policy.scheme else '',
-                policy.effective_policy_number,
-                policy.base_policy_number or policy.effective_policy_number,
-                policy.get_status_display(),
-                'Spouse',
-                member.spouse_first_name or '',
-                member.spouse_last_name or '',
-                sp_age if sp_age is not None else '',
-                rates['underwriter'],
-                plan.name if plan else '',
-                rates['waiting_period'],
-                rates['lapse_period'],
-                float(sp_tier['retail_premium']) if sp_tier else 0.0,
-                0.0,
-                float(sp_tier['uw_premium']) if sp_tier else 0.0,
-                0.0,
-                0.0,
-                0.0, 0.0, 0.0, 0.0, 0.0,
-                sp_dq_status,
-                sp_dq_notes,
-            ]
+            if is_scheme_facing:
+                sp_dq = [
+                    policy.scheme.name if policy.scheme else '',
+                    policy.effective_policy_number,
+                    policy.base_policy_number or policy.effective_policy_number,
+                    policy.get_status_display(),
+                    'Spouse',
+                    member.spouse_first_name or '',
+                    member.spouse_last_name or '',
+                    sp_age if sp_age is not None else '',
+                    plan.name if plan else '',
+                    rates['waiting_period'],
+                    rates['lapse_period'],
+                    float(sp_tier['retail_premium']) if sp_tier else 0.0,
+                    float(sp_tier['wholesale_rate']) if sp_tier else 0.0,
+                    sp_dq_status,
+                    sp_dq_notes,
+                ]
+            else:
+                sp_dq = [
+                    policy.scheme.name if policy.scheme else '',
+                    policy.effective_policy_number,
+                    policy.base_policy_number or policy.effective_policy_number,
+                    policy.get_status_display(),
+                    'Spouse',
+                    member.spouse_first_name or '',
+                    member.spouse_last_name or '',
+                    sp_age if sp_age is not None else '',
+                    rates['underwriter'],
+                    plan.name if plan else '',
+                    rates['waiting_period'],
+                    rates['lapse_period'],
+                    float(sp_tier['retail_premium']) if sp_tier else 0.0,
+                    float(sp_tier['wholesale_rate']) if sp_tier else 0.0,
+                    float(sp_tier['uw_premium']) if sp_tier else 0.0,
+                    0.0,
+                    0.0,
+                    0.0, 0.0, 0.0, 0.0, 0.0,
+                    sp_dq_status,
+                    sp_dq_notes,
+                ]
             for col_idx, val in enumerate(sp_dq, start=1):
                 ws_dq.cell(row=dq_row_idx, column=col_idx, value=_excel_safe(val))
             dq_row_idx += 1
@@ -703,31 +907,59 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
                 dob=dep.date_of_birth,
                 plan_name=plan.name if plan else '',
             )
-            dep_dq = [
-                policy.scheme.name if policy.scheme else '',
-                policy.effective_policy_number,
-                policy.base_policy_number or policy.effective_policy_number,
-                policy.get_status_display(),
-                dep.relationship,
-                dep.first_name,
-                dep.last_name,
-                dep_age if dep_age is not None else '',
-                rates['underwriter'],
-                plan.name if plan else '',
-                rates['waiting_period'],
-                rates['lapse_period'],
-                float(dep_tier['retail_premium']) if dep_tier else 0.0,
-                0.0,
-                float(dep_tier['uw_premium']) if dep_tier else 0.0,
-                0.0,
-                0.0,
-                0.0, 0.0, 0.0, 0.0, 0.0,
-                dep_dq_status,
-                dep_dq_notes,
-            ]
+            if is_scheme_facing:
+                dep_dq = [
+                    policy.scheme.name if policy.scheme else '',
+                    policy.effective_policy_number,
+                    policy.base_policy_number or policy.effective_policy_number,
+                    policy.get_status_display(),
+                    dep.relationship,
+                    dep.first_name,
+                    dep.last_name,
+                    dep_age if dep_age is not None else '',
+                    plan.name if plan else '',
+                    rates['waiting_period'],
+                    rates['lapse_period'],
+                    float(dep_tier['retail_premium']) if dep_tier else 0.0,
+                    float(dep_tier['wholesale_rate']) if dep_tier else 0.0,
+                    dep_dq_status,
+                    dep_dq_notes,
+                ]
+            else:
+                dep_dq = [
+                    policy.scheme.name if policy.scheme else '',
+                    policy.effective_policy_number,
+                    policy.base_policy_number or policy.effective_policy_number,
+                    policy.get_status_display(),
+                    dep.relationship,
+                    dep.first_name,
+                    dep.last_name,
+                    dep_age if dep_age is not None else '',
+                    rates['underwriter'],
+                    plan.name if plan else '',
+                    rates['waiting_period'],
+                    rates['lapse_period'],
+                    float(dep_tier['retail_premium']) if dep_tier else 0.0,
+                    float(dep_tier['wholesale_rate']) if dep_tier else 0.0,
+                    float(dep_tier['uw_premium']) if dep_tier else 0.0,
+                    0.0,
+                    0.0,
+                    0.0, 0.0, 0.0, 0.0, 0.0,
+                    dep_dq_status,
+                    dep_dq_notes,
+                ]
             for col_idx, val in enumerate(dep_dq, start=1):
                 ws_dq.cell(row=dq_row_idx, column=col_idx, value=_excel_safe(val))
             dq_row_idx += 1
+
+    for col_idx in range(1, len(dq_headers) + 1):
+        col_letter = get_column_letter(col_idx)
+        max_length = len(str(dq_headers[col_idx - 1]))
+        for r in range(1, dq_row_idx):
+            cell_val = ws_dq.cell(row=r, column=col_idx).value
+            if cell_val is not None:
+                max_length = max(max_length, len(str(cell_val)))
+        ws_dq.column_dimensions[col_letter].width = min(max_length + 2, 32)
 
     ws_dq.freeze_panes = 'A2'
     return workbook
@@ -1183,9 +1415,9 @@ def collect_amendment_entries(filter_scheme='', filter_branch='', filter_sub_bra
     return entries
 
 
-def require_all_members_access(user):
-    if not can_view_all_members_report(user):
-        raise PermissionDenied('You do not have access to the all members report.')
+def require_all_members_access(user, report_version='scheme'):
+    if not can_view_all_members_report(user, report_version):
+        raise PermissionDenied('You do not have access to this all members report version.')
 
 
 def require_payment_allocation_access(user, report_version):
@@ -1239,11 +1471,17 @@ def get_available_sub_branches(user, filter_scheme='', filter_branch=''):
 def get_available_report_options(user):
     options = []
 
-    if can_view_all_members_report(user):
+    if can_view_all_members_report(user, 'branch'):
         options.append({
             'key': 'all_members',
-            'label': 'All Members Report',
-            'description': 'Grouped member and policy schedule with plan rates, tier cover, and data-quality validation.',
+            'label': 'All Members Report: Branch',
+            'description': 'Branch-facing member and policy schedule with plan rates, underwriter premiums, fees, margins, and data-quality validation.',
+        })
+    if can_view_all_members_report(user, 'scheme'):
+        options.append({
+            'key': 'all_members_scheme',
+            'label': 'All Members Report: Scheme',
+            'description': 'Scheme-facing member and policy schedule with retail and wholesale rates only.',
         })
     if can_view_payment_allocation_report(user, 'admin'):
         options.append({
@@ -1289,6 +1527,18 @@ def build_report_redirect(report_key, request):
             'underwriter': request.GET.get('underwriter', '').strip(),
             'status': request.GET.get('status', '').strip(),
             'search': request.GET.get('search', '').strip(),
+            'version': 'branch',
+        }
+        base_url = reverse('reports:all_members_report')
+    elif report_key == 'all_members_scheme':
+        params = {
+            'branch': request.GET.get('branch', '').strip(),
+            'sub_branch': request.GET.get('sub_branch', '').strip(),
+            'scheme': request.GET.get('scheme', '').strip(),
+            'agent': request.GET.get('agent', '').strip(),
+            'status': request.GET.get('status', '').strip(),
+            'search': request.GET.get('search', '').strip(),
+            'version': 'scheme',
         }
         base_url = reverse('reports:all_members_report')
     elif report_key == 'payment_admin':
@@ -1367,17 +1617,24 @@ def build_hub_url(report_key, params):
 
 @login_required
 def all_members_report(request):
-    require_all_members_access(request.user)
+    requested_version = request.GET.get('version', '').strip().lower()
+    if requested_version in ('branch', 'scheme'):
+        report_version = requested_version
+    elif can_view_all_members_report(request.user, 'branch'):
+        report_version = 'branch'
+    else:
+        report_version = 'scheme'
+    require_all_members_access(request.user, report_version)
     schemes = filter_by_user_scope(Scheme.objects.select_related('branch').order_by('name'), request.user, Scheme)
     branches = get_user_branches(request.user).order_by('name')
     agents = filter_by_user_scope(Agent.objects.select_related('scheme').order_by('full_name'), request.user, Agent)
-    underwriters = get_available_underwriters(request.user)
+    underwriters = get_available_underwriters(request.user) if report_version != 'scheme' else []
     filter_scheme = request.GET.get('scheme', '').strip()
     filter_branch = request.GET.get('branch', '').strip()
     filter_sub_branch = request.GET.get('sub_branch', '').strip()
     sub_branches = get_available_sub_branches(request.user, filter_scheme=filter_scheme, filter_branch=filter_branch)
     filter_agent = request.GET.get('agent', '').strip()
-    filter_underwriter = request.GET.get('underwriter', '').strip()
+    filter_underwriter = '' if report_version == 'scheme' else request.GET.get('underwriter', '').strip()
     filter_status = request.GET.get('status', '').strip()
     filter_dq = request.GET.get('dq', '').strip()
     search_term = request.GET.get('search', '').strip()
@@ -1440,16 +1697,20 @@ def all_members_report(request):
                 selected_sub_branch=filter_sub_branch or None,
                 date_from=date_from or None,
                 date_to=date_to or None,
+                report_version=report_version,
             )
-            return workbook_response(workbook, 'all-members-report.xlsx')
+            filename = 'all-members-report-scheme.xlsx' if report_version == 'scheme' else 'all-members-report.xlsx'
+            return workbook_response(workbook, filename)
         if export_format == 'lggs_excel':
+            require_all_members_access(request.user, 'branch')
             workbook = build_lggs_schedule_workbook(export_policies)
             return workbook_response(workbook, 'lggs-master-policy-schedule.xlsx')
-        title, headers, rows = build_all_members_dataset(export_policies)
+        title, headers, rows = build_all_members_dataset(export_policies, report_version=report_version)
+        suffix = '-scheme' if report_version == 'scheme' else ''
         if export_format == 'csv':
-            return csv_response(headers, rows, 'all-members-report.csv')
+            return csv_response(headers, rows, f'all-members-report{suffix}.csv')
         if export_format == 'pdf':
-            return pdf_response(title, headers, rows, 'all-members-report.pdf')
+            return pdf_response(title, headers, rows, f'all-members-report{suffix}.pdf')
 
     show_policies = request.GET.get('show_policies', '').strip() == '1'
     total_policies_count = policies.count()
@@ -1570,7 +1831,9 @@ def all_members_report(request):
         'selected_branch': selected_branch,
         'date_from': date_from,
         'date_to': date_to,
-        'report_hub_url': build_hub_url('all_members', {
+        'report_version': report_version,
+        'can_view_branch_version': can_view_all_members_report(request.user, 'branch'),
+        'report_hub_url': build_hub_url('all_members_scheme' if report_version == 'scheme' else 'all_members', {
             'branch': filter_branch,
             'sub_branch': filter_sub_branch,
             'scheme': filter_scheme,

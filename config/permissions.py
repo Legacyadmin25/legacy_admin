@@ -122,9 +122,11 @@ def can_manage_agent_signup_links(user, agent=None):
     return False
 
 
-def can_view_all_members_report(user):
+def can_view_all_members_report(user, report_version=None):
     if user.is_superuser:
         return True
+    if report_version == 'branch':
+        return user_has_role(user, 'Administrator', 'Branch Owner')
     return user_has_role(user, 'Administrator', 'Branch Owner', 'Scheme Manager')
 
 
