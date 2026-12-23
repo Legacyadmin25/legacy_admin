@@ -312,12 +312,13 @@
                       <div class="text-xs uppercase tracking-wide text-gray-500">Plan Rates</div>
                       <div class="text-sm text-gray-700">Retail: R{{ policy.rate_info.retail_premium|floatformat:2 }} &middot; Cover: R{{ policy.rate_info.retail_cover|floatformat:2 }}</div>
                       <div class="text-sm text-gray-700">Wholesale: R{{ policy.rate_info.wholesale_amount|floatformat:2 }} &middot; UW Cover: R{{ policy.rate_info.underwriter_cover|floatformat:2 }}</div>
+                      <div class="text-xs text-gray-500">Agent Comm.: R{{ policy.rate_info.agent_commission|floatformat:2 }}</div>
                     {% else %}
                       <div class="text-xs uppercase tracking-wide text-gray-500">Plan Rates & Fees</div>
                       <div class="text-sm text-gray-700">Retail: R{{ policy.rate_info.retail_premium|floatformat:2 }} &middot; Cover: R{{ policy.rate_info.retail_cover|floatformat:2 }}</div>
                       <div class="text-sm text-gray-700">UW Premium: R{{ policy.rate_info.underwriter_premium|floatformat:2 }} &middot; UW Cover: R{{ policy.rate_info.underwriter_cover|floatformat:2 }}</div>
                       <div class="text-sm text-gray-700">Wholesale: R{{ policy.rate_info.wholesale_amount|floatformat:2 }} &middot; Margin: R{{ policy.rate_info.legacy_guard_portion|floatformat:2 }} ({{ policy.rate_info.net_margin_pct }}%)</div>
-                      <div class="text-xs text-gray-500">Admin R{{ policy.rate_info.admin_fee|floatformat:2 }} &middot; Scheme R{{ policy.rate_info.scheme_fee|floatformat:2 }} &middot; Branch R{{ policy.rate_info.branch_fee|floatformat:2 }}</div>
+                      <div class="text-xs text-gray-500">Admin R{{ policy.rate_info.admin_fee|floatformat:2 }} &middot; Scheme R{{ policy.rate_info.scheme_fee|floatformat:2 }} &middot; Branch R{{ policy.rate_info.branch_fee|floatformat:2 }} &middot; Agent Comm. R{{ policy.rate_info.agent_commission|floatformat:2 }}</div>
                     {% endif %}
                   </div>
                   <div>

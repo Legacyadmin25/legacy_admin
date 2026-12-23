@@ -223,7 +223,7 @@ def build_all_members_dataset(policies, title='All Members Report', report_versi
         headers = [
             'Scheme', 'Branch', 'Policy Number', 'Membership Number', 'Client Name', 'ID Number', 'Phone',
             'Plan', 'Product Type', 'Retail Rate', 'Wholesale Rate', 'Cover Amount', 'Underwriter Cover',
-            'Payment Method', 'Agent Name', 'Agent Code', 'Dependants', 'Beneficiaries', 'Start Date', 'Cover Date',
+            'Payment Method', 'Agent Name', 'Agent Code', 'Agent Commission', 'Dependants', 'Beneficiaries', 'Start Date', 'Cover Date',
         ]
         rows = []
         for policy in policies:
@@ -245,6 +245,7 @@ def build_all_members_dataset(policies, title='All Members Report', report_versi
                 policy.get_payment_method_display() if policy.payment_method else '',
                 policy.underwritten_by.full_name if policy.underwritten_by else '',
                 policy.underwritten_by.code if policy.underwritten_by else '',
+                float(rates['agent_commission']),
                 policy.dependents_count,
                 policy.beneficiaries_count,
                 policy.start_date.isoformat() if policy.start_date else '',
@@ -255,10 +256,12 @@ def build_all_members_dataset(policies, title='All Members Report', report_versi
     headers = [
         'Scheme', 'Branch', 'Policy Number', 'Membership Number', 'Client Name', 'ID Number', 'Phone',
         'Plan', 'Product Type', 'Retail Rate', 'Cover Amount', 'Underwriter Premium', 'Underwriter Cover',
-        'Payment Method', 'Agent Name', 'Agent Code', 'Dependants', 'Beneficiaries', 'Start Date', 'Cover Date'
+        'Payment Method', 'Agent Name', 'Agent Code', 'Agent Commission', 'Dependants', 'Beneficiaries', 'Start Date', 'Cover Date'
     ]
-    rows = [
-        [
+    rows = []
+    for policy in policies:
+        rates = get_plan_rate_breakdown(policy.plan, policy)
+        rows.append([
             policy.scheme.name if policy.scheme else '',
             policy.member_branch or (policy.scheme.branch.name if policy.scheme and policy.scheme.branch_id else ''),
             policy.policy_number or policy.unique_policy_number or '',
@@ -275,13 +278,12 @@ def build_all_members_dataset(policies, title='All Members Report', report_versi
             policy.get_payment_method_display() if policy.payment_method else '',
             policy.underwritten_by.full_name if policy.underwritten_by else '',
             policy.underwritten_by.code if policy.underwritten_by else '',
+            float(rates['agent_commission']),
             policy.dependents_count,
             policy.beneficiaries_count,
             policy.start_date.isoformat() if policy.start_date else '',
             policy.cover_date.isoformat() if policy.cover_date else '',
-        ]
-        for policy in policies
-    ]
+        ])
     return title, headers, rows
 
 
@@ -432,11 +434,11 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
             pass
 
     if is_scheme_facing:
-        worksheet.merge_cells('A3:AE3')
+        worksheet.merge_cells('A3:AF3')
         title_cell = worksheet['A3']
         title_cell.value = 'All Members Report (Scheme)'
     else:
-        worksheet.merge_cells('A3:AE3')
+        worksheet.merge_cells('A3:AF3')
         title_cell = worksheet['A3']
         title_cell.value = 'All Members Report'
     title_cell.fill = PatternFill(fill_type='solid', fgColor='1F4E78')
@@ -451,7 +453,7 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
             'Street Address', 'City', 'Province', 'Postal Code', 'Plan', 'Plan Code',
             'Product Type', 'Retail Rate', 'Wholesale Rate', 'Cover Amount', 'Underwriter Cover',
             'Payment Method', 'Beneficiary Names', 'Beneficiary Surname',
-            'Agent Name', 'Agent Code',
+            'Agent Name', 'Agent Code', 'Agent Commission',
         ]
     else:
         headers = [
@@ -461,7 +463,7 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
             'Street Address', 'City', 'Province', 'Postal Code', 'Plan', 'Plan Code',
             'Product Type', 'Retail Rate', 'Cover Amount', 'Gross Underwriter Premium',
             'Underwriter Cover', 'Payment Method', 'Beneficiary Names', 'Beneficiary Surname',
-            'Agent Name', 'Agent Code',
+            'Agent Name', 'Agent Code', 'Agent Commission',
         ]
 
     header_fill = PatternFill(fill_type='solid', fgColor='D9EAF7')
@@ -506,6 +508,7 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
         payment_method = policy.get_payment_method_display() if policy.payment_method else ''
         agent_name = agent.full_name if agent else ''
         agent_code = agent.code if agent else ''
+        agent_commission = float(rates['agent_commission'])
 
         province_value = ''
         if scheme and scheme.province:
@@ -546,6 +549,7 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
                 beneficiary_surnames,
                 agent_name,
                 agent_code,
+                agent_commission,
             ]
         else:
             main_row = [
@@ -580,6 +584,7 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
                 beneficiary_surnames,
                 agent_name,
                 agent_code,
+                agent_commission,
             ]
         for col_idx, val in enumerate(main_row, start=1):
             worksheet.cell(row=row_idx, column=col_idx, value=_excel_safe(val))
@@ -627,6 +632,7 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
                     beneficiary_surnames,
                     agent_name,
                     agent_code,
+                    0.0,
                 ]
             else:
                 spouse_row = [
@@ -661,6 +667,7 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
                     beneficiary_surnames,
                     agent_name,
                     agent_code,
+                    0.0,
                 ]
             for col_idx, val in enumerate(spouse_row, start=1):
                 worksheet.cell(row=row_idx, column=col_idx, value=_excel_safe(val))
@@ -707,6 +714,7 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
                     beneficiary_surnames,
                     agent_name,
                     agent_code,
+                    0.0,
                 ]
             else:
                 dep_row = [
@@ -741,6 +749,7 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
                     beneficiary_surnames,
                     agent_name,
                     agent_code,
+                    0.0,
                 ]
             for col_idx, val in enumerate(dep_row, start=1):
                 worksheet.cell(row=row_idx, column=col_idx, value=_excel_safe(val))
@@ -763,7 +772,7 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
         dq_headers = [
             'Scheme', 'Policy Number', 'Base Policy', 'Policy Status', 'Relationship',
             'Full Names', 'Surname', 'Age', 'Plan', 'Waiting (m)', 'Lapse (m)',
-            'Retail Rate', 'Wholesale Rate', 'Validation Status', 'Notes',
+            'Retail Rate', 'Wholesale Rate', 'Agent Comm.', 'Validation Status', 'Notes',
         ]
     else:
         dq_headers = [
@@ -808,6 +817,7 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
                 rates['lapse_period'],
                 float(rates['retail_premium']),
                 float(rates['wholesale_amount']),
+                float(rates['agent_commission']),
                 dq_status,
                 dq_notes,
             ]
@@ -870,6 +880,7 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
                     rates['lapse_period'],
                     float(sp_tier['retail_premium']) if sp_tier else 0.0,
                     float(sp_tier['wholesale_rate']) if sp_tier else 0.0,
+                    0.0,
                     sp_dq_status,
                     sp_dq_notes,
                 ]
@@ -926,6 +937,7 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
                     rates['lapse_period'],
                     float(dep_tier['retail_premium']) if dep_tier else 0.0,
                     float(dep_tier['wholesale_rate']) if dep_tier else 0.0,
+                    0.0,
                     dep_dq_status,
                     dep_dq_notes,
                 ]

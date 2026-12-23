@@ -215,7 +215,7 @@ class PaymentAllocationReportTests(TestCase):
         worksheet = workbook.active
 
         merged_ranges = {str(cell_range) for cell_range in worksheet.merged_cells.ranges}
-        self.assertTrue({'A1:F1', 'G1:H1', 'A3:AE3'}.issubset(merged_ranges))
+        self.assertTrue({'A1:F1', 'G1:H1', 'A3:AF3'}.issubset(merged_ranges))
 
         self.assertEqual(worksheet['A3'].value, 'All Members Report')
 
@@ -226,10 +226,10 @@ class PaymentAllocationReportTests(TestCase):
             'Street Address', 'City', 'Province', 'Postal Code', 'Plan', 'Plan Code',
             'Product Type', 'Retail Rate', 'Cover Amount', 'Gross Underwriter Premium',
             'Underwriter Cover', 'Payment Method', 'Beneficiary Names', 'Beneficiary Surname',
-            'Agent Name', 'Agent Code',
+            'Agent Name', 'Agent Code', 'Agent Commission',
         ]
-        actual_headers = [worksheet.cell(row=5, column=col).value for col in range(1, 32)]
-        self.assertEqual(len(actual_headers), 31)
+        actual_headers = [worksheet.cell(row=5, column=col).value for col in range(1, 33)]
+        self.assertEqual(len(actual_headers), 32)
         self.assertEqual(actual_headers, expected_headers)
 
         self.assertEqual(worksheet['A6'].value, 'Test Scheme')
@@ -410,18 +410,19 @@ class PaymentAllocationReportTests(TestCase):
 
         ws1 = wb_scheme['All Members Report']
         self.assertEqual(ws1['A3'].value, 'All Members Report (Scheme)')
-        self.assertIn('A3:AE3', {str(r) for r in ws1.merged_cells.ranges})
+        self.assertIn('A3:AF3', {str(r) for r in ws1.merged_cells.ranges})
         s1_headers = [ws1.cell(row=5, column=c).value for c in range(1, ws1.max_column + 1)]
-        self.assertEqual(len(s1_headers), 31)
+        self.assertEqual(len(s1_headers), 32)
         self.assertIn('Membership Number', s1_headers)
         self.assertIn('Retail Rate', s1_headers)
         self.assertIn('Wholesale Rate', s1_headers)
         self.assertIn('Cover Amount', s1_headers)
         self.assertIn('Underwriter Cover', s1_headers)
+        self.assertIn('Agent Commission', s1_headers)
         self.assertNotIn('Underwriter Membership Number', s1_headers)
         self.assertNotIn('Gross Underwriter Premium', s1_headers)
 
-        s1_main = [ws1.cell(row=6, column=c).value for c in range(1, 32)]
+        s1_main = [ws1.cell(row=6, column=c).value for c in range(1, 33)]
         self.assertEqual(s1_main[s1_headers.index('Membership Number')], self.policy.membership_number)
         self.assertEqual(float(s1_main[s1_headers.index('Retail Rate')]), 140.0)
         self.assertEqual(float(s1_main[s1_headers.index('Wholesale Rate')]), 99.0)
@@ -436,13 +437,13 @@ class PaymentAllocationReportTests(TestCase):
         expected_s2_headers = [
             'Scheme', 'Policy Number', 'Base Policy', 'Policy Status', 'Relationship',
             'Full Names', 'Surname', 'Age', 'Plan', 'Waiting (m)', 'Lapse (m)',
-            'Retail Rate', 'Wholesale Rate', 'Validation Status', 'Notes',
+            'Retail Rate', 'Wholesale Rate', 'Agent Comm.', 'Validation Status', 'Notes',
         ]
         s2_headers = [ws2.cell(row=1, column=c).value for c in range(1, ws2.max_column + 1)]
         self.assertEqual(s2_headers, expected_s2_headers)
         for forbidden in (
             'Underwriter', 'UW Premium', 'Legacy Guard Portion', 'Net Margin %',
-            'Admin Fee', 'Scheme Fee', 'Branch Fee', 'Manager Fee', 'Agent Comm.',
+            'Admin Fee', 'Scheme Fee', 'Branch Fee', 'Manager Fee',
         ):
             self.assertNotIn(forbidden, s2_headers)
 
@@ -471,7 +472,7 @@ class PaymentAllocationReportTests(TestCase):
         ws1_b = wb_branch['All Members Report']
         ws2_b = wb_branch['Plan Rates & Data Quality']
         self.assertEqual(ws1_b['A3'].value, 'All Members Report')
-        self.assertEqual(ws1_b.max_column, 31)
+        self.assertEqual(ws1_b.max_column, 32)
         self.assertEqual(ws2_b.max_column, 24)
         s2_b_headers = [ws2_b.cell(row=1, column=c).value for c in range(1, 25)]
         for col_name in ('UW Premium', 'Legacy Guard Portion', 'Net Margin %', 'Admin Fee', 'Branch Fee'):
@@ -495,6 +496,7 @@ class PaymentAllocationReportTests(TestCase):
         csv_text = resp_csv.content.decode('utf-8')
         self.assertIn('Wholesale Rate', csv_text)
         self.assertIn('Underwriter Cover', csv_text)
+        self.assertIn('Agent Commission', csv_text)
         self.assertNotIn('Underwriter Premium', csv_text)
         self.assertNotIn('45.0', csv_text)
 
