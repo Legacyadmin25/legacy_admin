@@ -447,6 +447,14 @@
         </li>
         {% endif %}
 
+        <!-- Training Videos Link -->
+        <div class="mt-4 px-2">
+          <a href="{% url 'dashboard:training_videos' %}" class="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-sm font-semibold text-slate-200 transition hover:bg-white/10 hover:text-white" aria-label="Training Videos">
+            <i class="fa-brands fa-youtube text-red-400"></i>
+            <span>Training Videos</span>
+          </a>
+        </div>
+
         <!-- Install App Button (shown when installable on mobile/desktop or iOS Safari) -->
         <div id="pwa-install-wrap" class="mt-4 px-2 hidden">
           <button type="button" id="pwa-install-btn" class="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-sky-400/30 bg-sky-500/15 px-4 py-2.5 text-sm font-semibold text-sky-100 transition hover:bg-sky-500/25">

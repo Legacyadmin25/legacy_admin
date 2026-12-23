@@ -493,3 +493,57 @@ class UserImportLog(models.Model):
 
     def __str__(self):
         return f"{self.uploaded_by} on {self.uploaded_at.strftime('%Y-%m-%d %H:%M')}"
+
+
+class TrainingVideo(models.Model):
+    """Role-scoped YouTube training videos displayed inside Legacy Core's Training Academy."""
+    AUDIENCE_CHOICES = [
+        ('all', 'All Users'),
+        ('scheme', 'Scheme Managers & Staff'),
+        ('agent', 'Agents & Field Sales'),
+        ('branch', 'Branch Owners'),
+        ('admin', 'Administrators Only'),
+    ]
+
+    slug = models.SlugField(max_length=80, unique=True)
+    title = models.CharField(max_length=200)
+    description = models.TextField(blank=True, default='')
+    audience = models.CharField(max_length=20, choices=AUDIENCE_CHOICES, default='scheme', db_index=True)
+    youtube_url = models.URLField(max_length=500, blank=True, default='')
+    duration_label = models.CharField(max_length=30, blank=True, default='')
+    chapters = models.TextField(blank=True, default='', help_text='One topic per line, e.g. 0:00 Login & Dashboard')
+    sort_order = models.PositiveIntegerField(default=10)
+    is_active = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['sort_order', 'id']
+        verbose_name = 'Training Video'
+        verbose_name_plural = 'Training Videos'
+
+    def __str__(self):
+        return f"{self.title} ({self.get_audience_display()})"
+
+    @property
+    def youtube_video_id(self):
+        import re
+        url = (self.youtube_url or '').strip()
+        if not url:
+            return ''
+        patterns = (
+            r'(?:youtube\.com/watch\?v=|youtu\.be/|youtube\.com/embed/|youtube-nocookie\.com/embed/|youtube\.com/shorts/)([A-Za-z0-9_-]{11})',
+        )
+        for pat in patterns:
+            m = re.search(pat, url)
+            if m:
+                return m.group(1)
+        return ''
+
+    @property
+    def youtube_embed_url(self):
+        vid = self.youtube_video_id
+        return f'https://www.youtube-nocookie.com/embed/{vid}?rel=0' if vid else ''
+
+    @property
+    def chapter_lines(self):
+        return [ln.strip() for ln in (self.chapters or '').splitlines() if ln.strip()]

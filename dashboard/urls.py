@@ -7,6 +7,7 @@ from .views import (
     export_dashboard_excel,
     admin_dashboard,
 )
+from .views_training import training_videos_view
 
 app_name = 'dashboard'
 
@@ -18,4 +19,5 @@ urlpatterns = [
     path('scheme/<int:scheme_id>/', scheme_dashboard, name='scheme_dashboard'),
     path('export/pdf/', export_dashboard_pdf, name='dashboard_export_pdf'),
     path('export/excel/', export_dashboard_excel, name='dashboard_export_excel'),
+    path('training/', training_videos_view, name='training_videos'),
 ]
