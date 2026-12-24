@@ -16,6 +16,11 @@ urlpatterns = [
     path('manifest.json', manifest_json, name='pwa_manifest'),
     path('sw.js', service_worker_js, name='pwa_service_worker'),
 
+    # Public Legal Pages (Privacy Policy, Terms of Service, Data Deletion — required by Meta & POPIA)
+    path('privacy/', TemplateView.as_view(template_name='legal/privacy_policy.html'), name='privacy_policy'),
+    path('terms/', TemplateView.as_view(template_name='legal/terms_of_service.html'), name='terms_of_service'),
+    path('data-deletion/', TemplateView.as_view(template_name='legal/data_deletion.html'), name='data_deletion'),
+
     # Health checks and monitoring
     path('health/', health_check, name='health_check'),
     path('health/readiness/', readiness_probe, name='readiness_probe'),
