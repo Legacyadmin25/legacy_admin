@@ -401,5 +401,8 @@ META_WA_DEFAULT_COUNTRY_CODE = env('META_WA_DEFAULT_COUNTRY_CODE', '27').strip()
 META_WA_TIMEOUT_SECONDS = env_int('META_WA_TIMEOUT_SECONDS', 15)
 # Strictly opt-in: stays dormant and hidden until META_WA_ENABLED=True is set.
 META_WA_ENABLED = env_bool('META_WA_ENABLED', False)
+# Granular opt-in switches for automated transactional triggers (OFF until pricing is finalized)
+META_WA_AUTO_SEND_POLICY_PDF = env_bool('META_WA_AUTO_SEND_POLICY_PDF', False)
+META_WA_AUTO_SEND_PAYMENT_RECEIPT = env_bool('META_WA_AUTO_SEND_PAYMENT_RECEIPT', False)
 
 

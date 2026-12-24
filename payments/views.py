@@ -183,6 +183,18 @@ def policy_payment(request):
                                 # Auto-send email if member has email
                                 if member.email:
                                     send_receipt_email(receipt, member.email)
+
+                            if payment.status == 'COMPLETED':
+                                try:
+                                    from whatsapp_gateway.services import maybe_send_payment_receipt_whatsapp
+
+                                    maybe_send_payment_receipt_whatsapp(
+                                        payment,
+                                        reference=payment.reference_number or (receipt.receipt_number if receipt else ''),
+                                        billing_cycle=coverage_month.strftime('%Y-%m'),
+                                    )
+                                except Exception:
+                                    pass
                             
                             # Update policy status based on payment
                             update_policy_status(policy)

@@ -653,3 +653,65 @@ def send_lapse_warning(
         category='utility',
         billing_cycle=billing_cycle,
     )
+
+
+# ─── Gated Automated Trigger Helpers ─────────────────────────────────────────
+
+def maybe_send_policy_issued_whatsapp(policy) -> Optional[WhatsAppMessageLog]:
+    """
+    Send the issued policy PDF via WhatsApp when `META_WA_AUTO_SEND_POLICY_PDF=True`.
+    Fault-tolerant and deduplicated per policy so confirmation never fails.
+    """
+    if not getattr(settings, 'META_WA_AUTO_SEND_POLICY_PDF', False):
+        return None
+    if not is_whatsapp_configured():
+        return None
+    if not policy or not getattr(policy, 'document', None):
+        return None
+
+    already_sent = WhatsAppMessageLog.objects.filter(
+        policy=policy,
+        template_name=TEMPLATE_POLICY_ISSUED_PDF,
+        status__in=['queued', 'sent', 'delivered', 'read'],
+    ).exists()
+    if already_sent:
+        return None
+
+    try:
+        with policy.document.open('rb') as fh:
+            pdf_bytes = fh.read()
+        if not pdf_bytes:
+            return None
+        return send_policy_document(policy, pdf_bytes)
+    except Exception as exc:
+        logger.warning('Could not auto-send policy PDF WhatsApp for policy %s: %s', getattr(policy, 'pk', None), exc)
+        return None
+
+
+def maybe_send_payment_receipt_whatsapp(
+    payment,
+    reference: str = '',
+    billing_cycle: str = '',
+) -> Optional[WhatsAppMessageLog]:
+    """
+    Send a payment confirmation via WhatsApp when `META_WA_AUTO_SEND_PAYMENT_RECEIPT=True`
+    and the payment status is `COMPLETED`. Fault-tolerant so payment recording never fails.
+    """
+    if not getattr(settings, 'META_WA_AUTO_SEND_PAYMENT_RECEIPT', False):
+        return None
+    if not is_whatsapp_configured():
+        return None
+    if not payment or getattr(payment, 'status', '') != 'COMPLETED' or not getattr(payment, 'policy_id', None):
+        return None
+
+    resolved_ref = (reference or getattr(payment, 'reference_number', '') or f'PMT-{payment.pk}').strip()
+    try:
+        return send_payment_received(
+            payment.policy,
+            amount=payment.amount,
+            reference=resolved_ref,
+            billing_cycle=billing_cycle,
+        )
+    except Exception as exc:
+        logger.warning('Could not auto-send payment receipt WhatsApp for payment %s: %s', getattr(payment, 'pk', None), exc)
+        return None

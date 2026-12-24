@@ -960,6 +960,13 @@ def step8_policy_summary(request, policy):
                 except Exception as exc:
                     logger.warning('Could not send confirmation email for policy %s: %s', policy.pk, exc)
 
+            try:
+                from whatsapp_gateway.services import maybe_send_policy_issued_whatsapp
+
+                maybe_send_policy_issued_whatsapp(policy)
+            except Exception as exc:
+                logger.warning('Could not trigger policy PDF WhatsApp for policy %s: %s', policy.pk, exc)
+
             request.session.pop('policy_id', None)
             return redirect('members:step9_policy_confirmation', pk=policy.pk)
     else:

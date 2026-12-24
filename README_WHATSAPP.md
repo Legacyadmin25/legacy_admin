@@ -18,6 +18,8 @@ Configure these in cPanel / `.env` (see `.env.example`):
 | `META_WA_API_VERSION` | Meta Graph API version | `v21.0` |
 | `META_WA_DEFAULT_COUNTRY_CODE` | Default country calling code (digits only) | `27` |
 | `META_WA_ENABLED` | Master switch (auto-enabled when Phone ID + Token set) | Auto |
+| `META_WA_AUTO_SEND_POLICY_PDF` | Auto-send `policy_issued_pdf` on Step 8 → Step 9 confirmation | `False` |
+| `META_WA_AUTO_SEND_PAYMENT_RECEIPT` | Auto-send `payment_received` on completed payment capture | `False` |
 
 ---
 

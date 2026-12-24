@@ -6,6 +6,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
+from django.core.files.base import ContentFile
 from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.urls import reverse
@@ -22,6 +23,8 @@ from whatsapp_gateway.services import (
     TEMPLATE_PAYMENT_RECEIVED,
     TEMPLATE_POLICY_ISSUED_PDF,
     mark_phone_opted_out,
+    maybe_send_payment_receipt_whatsapp,
+    maybe_send_policy_issued_whatsapp,
     normalize_sa_phone,
     record_whatsapp_opt_in,
     send_arrear_reminder,
@@ -427,3 +430,72 @@ class WhatsAppGatewayTests(TestCase):
         call_command('send_whatsapp_reminders', '--as-of', '2026-05-06', stdout=out_live2)
         self.assertEqual(mock_post.call_count, 2)
         self.assertIn('dedup_skipped=2', out_live2.getvalue())
+
+    # ─── Gated automated triggers (OFF by default) ───────────────────────────
+
+    @patch('whatsapp_gateway.services.requests.post')
+    def test_auto_send_policy_pdf_gated_and_deduplicated(self, mock_post):
+        self.policy.document.save('pol.pdf', ContentFile(b'%PDF-1.4 test'), save=True)
+        self.addCleanup(lambda: self.policy.document.delete(save=False))
+
+        # Off by default -> no network call
+        with override_settings(META_WA_AUTO_SEND_POLICY_PDF=False):
+            self.assertIsNone(maybe_send_policy_issued_whatsapp(self.policy))
+            mock_post.assert_not_called()
+
+        # Enabled -> uploads PDF and sends once; second call is deduplicated
+        mock_post.side_effect = [
+            _mock_response(ok=True, json_data={'id': 'MEDIA_AUTO_1'}),
+            _mock_response(ok=True, json_data={'messages': [{'id': 'wamid.AUTO_PDF_1'}]}),
+        ]
+        with override_settings(META_WA_AUTO_SEND_POLICY_PDF=True):
+            log = maybe_send_policy_issued_whatsapp(self.policy)
+            self.assertIsNotNone(log)
+            self.assertEqual(log.status, 'sent')
+            self.assertEqual(log.template_name, TEMPLATE_POLICY_ISSUED_PDF)
+            self.assertEqual(mock_post.call_count, 2)
+
+            self.assertIsNone(maybe_send_policy_issued_whatsapp(self.policy))
+            self.assertEqual(mock_post.call_count, 2)
+
+    @patch('whatsapp_gateway.services.requests.post')
+    def test_auto_send_payment_receipt_gated_by_flag_and_status(self, mock_post):
+        pmt_pending = Payment.objects.create(
+            member=self.member,
+            policy=self.policy,
+            amount=Decimal('150.00'),
+            date=date(2026, 5, 2),
+            payment_method='EFT',
+            status='PENDING',
+            reference_number='REF-PEND-1',
+        )
+        pmt_completed = Payment.objects.create(
+            member=self.member,
+            policy=self.policy,
+            amount=Decimal('150.00'),
+            date=date(2026, 5, 2),
+            payment_method='EFT',
+            status='COMPLETED',
+            reference_number='REF-COMP-1',
+        )
+
+        # Off by default -> no network call
+        with override_settings(META_WA_AUTO_SEND_PAYMENT_RECEIPT=False):
+            self.assertIsNone(maybe_send_payment_receipt_whatsapp(pmt_completed, billing_cycle='2026-05'))
+            mock_post.assert_not_called()
+
+        # Enabled -> PENDING skipped; COMPLETED sends payment_received
+        mock_post.return_value = _mock_response(
+            ok=True,
+            json_data={'messages': [{'id': 'wamid.AUTO_PMT_1'}]},
+        )
+        with override_settings(META_WA_AUTO_SEND_PAYMENT_RECEIPT=True):
+            self.assertIsNone(maybe_send_payment_receipt_whatsapp(pmt_pending, billing_cycle='2026-05'))
+            mock_post.assert_not_called()
+
+            log = maybe_send_payment_receipt_whatsapp(pmt_completed, billing_cycle='2026-05')
+            self.assertIsNotNone(log)
+            self.assertEqual(log.status, 'sent')
+            self.assertEqual(log.template_name, TEMPLATE_PAYMENT_RECEIVED)
+            self.assertEqual(log.billing_cycle, '2026-05')
+            self.assertEqual(mock_post.call_count, 1)
