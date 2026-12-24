@@ -129,6 +129,8 @@ def _send_policy_otp(policy, otp_verification):
         scheme_name=scheme_name,
         plan_name=plan_name,
         premium_amount=policy.premium_amount,
+        policy=policy,
+        scheme=policy.scheme if policy.scheme_id else None,
     )
 
     if sms_log.status.upper() in ('SENT', 'TEST'):
@@ -782,8 +784,21 @@ def step6_payment_options(request, policy):
     if policy.pk:
         ensure_valid_easypay_number(policy, save=True)
 
+    allowed_methods = (
+        policy.scheme.get_allowed_payment_methods()
+        if policy.scheme_id and policy.scheme
+        else ['EASYPAY', 'DEBIT_ORDER', 'EFT', 'PAYFAST']
+    )
+    easypay_ready = is_easypay_configured(policy.scheme) and ('EASYPAY' in allowed_methods)
+    if easypay_ready:
+        default_payment_method = 'EASYPAY'
+    elif 'EFT' in allowed_methods:
+        default_payment_method = 'EFT'
+    else:
+        default_payment_method = allowed_methods[0]
+
     if request.method == 'POST':
-        form = PaymentOptionsForm(request.POST, instance=policy)
+        form = PaymentOptionsForm(request.POST, instance=policy, allowed_methods=allowed_methods)
         if form.is_valid():
             policy = form.save(commit=False)
             if policy.payment_method == 'DEBIT_ORDER' and policy.bank_id and not policy.branch_code:
@@ -792,13 +807,17 @@ def step6_payment_options(request, policy):
             ensure_valid_easypay_number(policy, save=True)
             return redirect('members:step7_otp_verification', pk=policy.pk)
     else:
-        form = PaymentOptionsForm(instance=policy)
+        form = PaymentOptionsForm(instance=policy, allowed_methods=allowed_methods)
+
+    current_method = policy.payment_method if policy.payment_method in allowed_methods else default_payment_method
 
     context = _base_wizard_context(request, policy, 6)
     context.update({
         'form': form,
         'banks': Bank.objects.all().order_by('name'),
         'easypay_configured': is_easypay_configured(policy.scheme),
+        'allowed_payment_methods': allowed_methods,
+        'default_payment_method': current_method,
         'monthly_premium': pricing['total_premium'],
         'annual_premium': pricing['annual_premium'],
         'first_payment_date': policy.inception_date or timezone.now().date(),

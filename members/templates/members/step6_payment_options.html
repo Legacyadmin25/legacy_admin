@@ -43,9 +43,9 @@
       <form method="POST" action="{% url 'members:step6_payment_options' pk=policy.pk %}" id="payment-form">
         {% csrf_token %}
 
-        {% with default_pm=easypay_configured|yesno:'EASYPAY,EFT' %}
-        {% with selected_method=form.payment_method.value|default:policy.payment_method|default:default_pm %}
+        {% with selected_method=form.payment_method.value|default:default_payment_method %}
         <div class="space-y-3 mb-6">
+          {% if 'EASYPAY' in allowed_payment_methods %}
           <label class="flex items-center p-4 border rounded-lg cursor-pointer hover:border-blue-500">
             <input type="radio" id="pm_easypay" name="payment_method" value="EASYPAY"
                    class="h-4 w-4 text-blue-600 border-gray-300"
@@ -66,7 +66,9 @@
               {% endif %}
             </div>
           </label>
+          {% endif %}
 
+          {% if 'DEBIT_ORDER' in allowed_payment_methods %}
           <label class="flex items-center p-4 border rounded-lg cursor-pointer hover:border-blue-500">
             <input type="radio" id="pm_debit_order" name="payment_method" value="DEBIT_ORDER"
                    class="h-4 w-4 text-blue-600 border-gray-300"
@@ -79,7 +81,9 @@
               <i class="fas fa-university text-lg text-gray-500"></i>
             </div>
           </label>
+          {% endif %}
 
+          {% if 'EFT' in allowed_payment_methods %}
           <label class="flex items-center p-4 border rounded-lg cursor-pointer hover:border-blue-500">
             <input type="radio" id="pm_eft" name="payment_method" value="EFT"
                    class="h-4 w-4 text-blue-600 border-gray-300"
@@ -92,7 +96,9 @@
               <i class="fas fa-exchange-alt text-lg text-gray-500"></i>
             </div>
           </label>
+          {% endif %}
 
+          {% if 'PAYFAST' in allowed_payment_methods %}
           <label class="flex items-center p-4 border rounded-lg cursor-pointer hover:border-emerald-500">
             <input type="radio" id="pm_payfast" name="payment_method" value="PAYFAST"
                    class="h-4 w-4 text-emerald-600 border-gray-300"
@@ -105,8 +111,8 @@
               <span class="text-xs font-mono px-2 py-1 rounded bg-emerald-100 text-emerald-800">PAYFAST</span>
             </div>
           </label>
+          {% endif %}
         </div>
-        {% endwith %}
         {% endwith %}
 
         <!-- EasyPay Section -->

@@ -464,12 +464,26 @@ class PaymentOptionsForm(forms.ModelForm):
     bank = forms.ModelChoiceField(queryset=Bank.objects.all().order_by('name'), required=False)
 
     def __init__(self, *args, **kwargs):
+        self.allowed_methods = kwargs.pop('allowed_methods', None)
         super().__init__(*args, **kwargs)
         configure_bank_choice_field(self.fields['bank'])
+        if self.allowed_methods is None and getattr(self.instance, 'scheme_id', None):
+            try:
+                self.allowed_methods = self.instance.scheme.get_allowed_payment_methods()
+            except Exception:
+                self.allowed_methods = None
+        if self.allowed_methods:
+            self.fields['payment_method'].choices = [
+                (code, label)
+                for code, label in self.fields['payment_method'].choices
+                if code in self.allowed_methods
+            ]
 
     def clean(self):
         cleaned = super().clean()
         pm = cleaned.get('payment_method')
+        if self.allowed_methods and pm and pm not in self.allowed_methods:
+            self.add_error('payment_method', _('This payment method is disabled for the selected scheme.'))
         bank = cleaned.get('bank')
         if bank and not (cleaned.get('branch_code') or '').strip():
             cleaned['branch_code'] = bank.branch_code

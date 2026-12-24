@@ -1,0 +1,223 @@
+{% extends "base.html" %}
+{% load humanize %}
+
+{% block title %}SMS Usage Tracker — Legacy Core{% endblock %}
+
+{% block content %}
+<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+  <!-- Header -->
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div>
+      <h1 class="text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
+        <i class="fa-solid fa-chart-column text-blue-600"></i>
+        SMS Usage Tracker
+      </h1>
+      <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">
+        Track total SMS messages sent per Branch and per Scheme for billing and delivery monitoring.
+      </p>
+    </div>
+    <div class="flex flex-wrap items-center gap-2">
+      <a href="?preset=this_month" class="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50">
+        This Month
+      </a>
+      <a href="?preset=last_30" class="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50">
+        Last 30 Days
+      </a>
+      <a href="{% url 'communications:sms_usage_tracker' %}" class="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50">
+        All Time
+      </a>
+      <a href="?date_from={{ date_from|urlencode }}&date_to={{ date_to|urlencode }}&branch={{ filter_branch|urlencode }}&scheme={{ filter_scheme|urlencode }}&status={{ filter_status|urlencode }}&export=csv"
+         class="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700">
+        <i class="fa-solid fa-file-csv"></i> Export CSV
+      </a>
+    </div>
+  </div>
+
+  <!-- Filter Bar -->
+  <form method="get" class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 grid grid-cols-1 md:grid-cols-6 gap-3 items-end">
+    <div>
+      <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Date From</label>
+      <input type="date" name="date_from" value="{{ date_from }}" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
+    </div>
+    <div>
+      <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Date To</label>
+      <input type="date" name="date_to" value="{{ date_to }}" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
+    </div>
+    <div>
+      <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Branch</label>
+      <select name="branch" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
+        <option value="">All Branches</option>
+        {% for b in branches %}
+          <option value="{{ b.id }}" {% if filter_branch == b.id|stringformat:'s' %}selected{% endif %}>{{ b.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Scheme</label>
+      <select name="scheme" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
+        <option value="">All Schemes</option>
+        {% for s in schemes %}
+          <option value="{{ s.id }}" {% if filter_scheme == s.id|stringformat:'s' %}selected{% endif %}>{{ s.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Status</label>
+      <select name="status" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
+        <option value="">All Statuses</option>
+        <option value="SENT" {% if filter_status == 'SENT' %}selected{% endif %}>Sent</option>
+        <option value="FAILED" {% if filter_status == 'FAILED' %}selected{% endif %}>Failed</option>
+        <option value="TEST" {% if filter_status == 'TEST' %}selected{% endif %}>Test Mode</option>
+      </select>
+    </div>
+    <div class="flex gap-2">
+      <button type="submit" class="flex-1 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700">Filter</button>
+      <a href="{% url 'communications:sms_usage_tracker' %}" class="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-sm font-medium text-slate-600 dark:text-slate-300">Reset</a>
+    </div>
+  </form>
+
+  <!-- Summary KPI Cards -->
+  <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+      <div class="text-xs uppercase tracking-wide text-slate-500">Total SMS Logged</div>
+      <div class="text-2xl font-bold text-slate-900 dark:text-white mt-1">{{ summary.total|default:0|intcomma }}</div>
+    </div>
+    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+      <div class="text-xs uppercase tracking-wide text-emerald-600">Delivered / Sent</div>
+      <div class="text-2xl font-bold text-emerald-600 mt-1">{{ summary.sent|default:0|intcomma }}</div>
+    </div>
+    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+      <div class="text-xs uppercase tracking-wide text-rose-600">Failed</div>
+      <div class="text-2xl font-bold text-rose-600 mt-1">{{ summary.failed|default:0|intcomma }}</div>
+    </div>
+    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+      <div class="text-xs uppercase tracking-wide text-amber-600">Test Mode</div>
+      <div class="text-2xl font-bold text-amber-600 mt-1">{{ summary.test|default:0|intcomma }}</div>
+    </div>
+  </div>
+
+  <!-- Breakdown Tables -->
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <!-- By Branch -->
+    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+      <div class="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <h2 class="font-semibold text-slate-900 dark:text-white">SMS Sent by Branch</h2>
+        <span class="text-xs text-slate-500">{{ branch_rows|length }} branch{{ branch_rows|length|pluralize:"es" }}</span>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="min-w-full text-sm">
+          <thead class="bg-slate-50 dark:bg-slate-800/60 text-xs uppercase text-slate-500">
+            <tr>
+              <th class="px-4 py-2.5 text-left">Branch</th>
+              <th class="px-3 py-2.5 text-right">Schemes</th>
+              <th class="px-3 py-2.5 text-right">Total</th>
+              <th class="px-3 py-2.5 text-right text-emerald-600">Sent</th>
+              <th class="px-3 py-2.5 text-right text-rose-600">Failed</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
+            {% for row in branch_rows %}
+            <tr>
+              <td class="px-4 py-2.5 font-medium text-slate-900 dark:text-slate-100">
+                {{ row.branch__name|default:"Unassigned / System" }}
+              </td>
+              <td class="px-3 py-2.5 text-right text-slate-500">{{ row.schemes_active }}</td>
+              <td class="px-3 py-2.5 text-right font-semibold">{{ row.total|intcomma }}</td>
+              <td class="px-3 py-2.5 text-right text-emerald-600">{{ row.sent|intcomma }}</td>
+              <td class="px-3 py-2.5 text-right text-rose-600">{{ row.failed|intcomma }}</td>
+            </tr>
+            {% empty %}
+            <tr>
+              <td colspan="5" class="px-4 py-6 text-center text-slate-500">No SMS records found for the selected filters.</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- By Scheme -->
+    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+      <div class="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <h2 class="font-semibold text-slate-900 dark:text-white">SMS Sent by Scheme</h2>
+        <span class="text-xs text-slate-500">{{ scheme_rows|length }} scheme{{ scheme_rows|length|pluralize }}</span>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="min-w-full text-sm">
+          <thead class="bg-slate-50 dark:bg-slate-800/60 text-xs uppercase text-slate-500">
+            <tr>
+              <th class="px-4 py-2.5 text-left">Scheme</th>
+              <th class="px-3 py-2.5 text-left">Branch</th>
+              <th class="px-3 py-2.5 text-right">Total</th>
+              <th class="px-3 py-2.5 text-right text-emerald-600">Sent</th>
+              <th class="px-3 py-2.5 text-right text-rose-600">Failed</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
+            {% for row in scheme_rows %}
+            <tr>
+              <td class="px-4 py-2.5 font-medium text-slate-900 dark:text-slate-100">
+                {{ row.scheme__name|default:"Unassigned / General" }}
+              </td>
+              <td class="px-3 py-2.5 text-slate-500">{{ row.branch__name|default:"-" }}</td>
+              <td class="px-3 py-2.5 text-right font-semibold">{{ row.total|intcomma }}</td>
+              <td class="px-3 py-2.5 text-right text-emerald-600">{{ row.sent|intcomma }}</td>
+              <td class="px-3 py-2.5 text-right text-rose-600">{{ row.failed|intcomma }}</td>
+            </tr>
+            {% empty %}
+            <tr>
+              <td colspan="5" class="px-4 py-6 text-center text-slate-500">No SMS records found for the selected filters.</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Recent SMS Activity -->
+  <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+    <div class="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+      <h2 class="font-semibold text-slate-900 dark:text-white">Recent SMS Activity (Latest 50)</h2>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="min-w-full text-sm">
+        <thead class="bg-slate-50 dark:bg-slate-800/60 text-xs uppercase text-slate-500">
+          <tr>
+            <th class="px-4 py-2.5 text-left">Date &amp; Time</th>
+            <th class="px-3 py-2.5 text-left">Branch</th>
+            <th class="px-3 py-2.5 text-left">Scheme</th>
+            <th class="px-3 py-2.5 text-left">Phone</th>
+            <th class="px-3 py-2.5 text-left">Status</th>
+            <th class="px-4 py-2.5 text-left">Message</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
+          {% for log in recent_logs %}
+          <tr>
+            <td class="px-4 py-2.5 whitespace-nowrap text-slate-500">{{ log.sent_at|date:"Y-m-d H:i" }}</td>
+            <td class="px-3 py-2.5 text-slate-700 dark:text-slate-300">{{ log.branch.name|default:"-" }}</td>
+            <td class="px-3 py-2.5 text-slate-700 dark:text-slate-300">{{ log.scheme.name|default:"-" }}</td>
+            <td class="px-3 py-2.5 font-mono text-xs">{{ log.phone_number }}</td>
+            <td class="px-3 py-2.5">
+              {% if log.status == 'SENT' %}
+                <span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">SENT</span>
+              {% elif log.status == 'TEST' %}
+                <span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">TEST</span>
+              {% else %}
+                <span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-rose-100 text-rose-800">{{ log.status }}</span>
+              {% endif %}
+            </td>
+            <td class="px-4 py-2.5 text-xs text-slate-600 dark:text-slate-400 max-w-md truncate" title="{{ log.message }}">{{ log.message }}</td>
+          </tr>
+          {% empty %}
+          <tr>
+            <td colspan="6" class="px-4 py-6 text-center text-slate-500">No SMS messages recorded yet.</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

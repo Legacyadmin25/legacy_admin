@@ -161,6 +161,44 @@
       </div>
     </div>
 
+    <!-- Allowed Payment Methods -->
+    <div class="bg-white p-6 rounded shadow space-y-4">
+      <div>
+        <h2 class="text-xl font-semibold">Allowed Payment Methods</h2>
+        <p class="text-sm text-gray-500 mt-1">Switch off any payment methods you do not want available during policy capture and online signups for this scheme.</p>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <label class="flex items-center gap-3 p-3 border rounded-lg cursor-pointer hover:bg-gray-50">
+          {{ form.allow_eft }}
+          <div>
+            <span class="font-medium block">EFT (Bank Transfer)</span>
+            <span class="text-xs text-gray-500">Manual bank transfer using policy reference</span>
+          </div>
+        </label>
+        <label class="flex items-center gap-3 p-3 border rounded-lg cursor-pointer hover:bg-gray-50">
+          {{ form.allow_easypay }}
+          <div>
+            <span class="font-medium block">EasyPay</span>
+            <span class="text-xs text-gray-500">Pay at Pick n Pay, Shoprite, Checkers &amp; retailers</span>
+          </div>
+        </label>
+        <label class="flex items-center gap-3 p-3 border rounded-lg cursor-pointer hover:bg-gray-50">
+          {{ form.allow_debit_order }}
+          <div>
+            <span class="font-medium block">Debit Order</span>
+            <span class="text-xs text-gray-500">Monthly bank account debit order instruction</span>
+          </div>
+        </label>
+        <label class="flex items-center gap-3 p-3 border rounded-lg cursor-pointer hover:bg-gray-50">
+          {{ form.allow_payfast }}
+          <div>
+            <span class="font-medium block">PayFast Recurring Card</span>
+            <span class="text-xs text-gray-500">Automatic monthly Visa / Mastercard card deduction</span>
+          </div>
+        </label>
+      </div>
+    </div>
+
     <!-- Application Settings -->
     <div class="bg-white p-6 rounded shadow space-y-4">
       <h2 class="text-xl font-semibold">Application Settings</h2>

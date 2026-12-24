@@ -66,7 +66,38 @@ class Scheme(models.Model):
         default=False,
         help_text="If enabled, Scheme / Parlour Managers can directly update their client-facing retail selling prices (at or above Wholesale Cost) with audit logging, without waiting for Branch Owner approval.",
     )
+    allow_eft = models.BooleanField(
+        default=True,
+        verbose_name="Allow EFT Payments",
+        help_text="Allow EFT (Bank Transfer) as a payment option during policy capture for this scheme.",
+    )
+    allow_easypay = models.BooleanField(
+        default=True,
+        verbose_name="Allow EasyPay Payments",
+        help_text="Allow EasyPay retail payments as a payment option during policy capture for this scheme.",
+    )
+    allow_debit_order = models.BooleanField(
+        default=True,
+        verbose_name="Allow Debit Order Payments",
+        help_text="Allow Debit Order as a payment option during policy capture for this scheme.",
+    )
+    allow_payfast = models.BooleanField(
+        default=True,
+        verbose_name="Allow PayFast Recurring Card",
+        help_text="Allow PayFast Recurring Card as a payment option during policy capture for this scheme.",
+    )
     active = models.BooleanField(default=True)
+
+    def get_allowed_payment_methods(self):
+        """Return enabled Policy.payment_method codes for this scheme."""
+        mapping = [
+            ('EASYPAY', self.allow_easypay),
+            ('DEBIT_ORDER', self.allow_debit_order),
+            ('EFT', self.allow_eft),
+            ('PAYFAST', self.allow_payfast),
+        ]
+        allowed = [code for code, enabled in mapping if enabled]
+        return allowed or ['EFT']
 
     # EasyPay integration — gated by FEATURE_FLAGS['EASYPAY_INTEGRATION']
     # Each scheme receives a unique biller code from EasyPay.

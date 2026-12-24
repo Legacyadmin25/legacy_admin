@@ -69,7 +69,16 @@ def get_bulksms_auth():
     return None
 
 
-def send_bulksms(to: str, message: str, test_mode: bool = False) -> SMSLog:
+def send_bulksms(
+    to: str,
+    message: str,
+    test_mode: bool = False,
+    *,
+    policy=None,
+    scheme=None,
+    branch=None,
+    sent_by=None,
+) -> SMSLog:
     """
     Sends an SMS via BulkSMS API (JSON v1).
     
@@ -77,6 +86,10 @@ def send_bulksms(to: str, message: str, test_mode: bool = False) -> SMSLog:
         to: Phone number (e.g., "+27712345678")
         message: SMS message text
         test_mode: If True, logs to console instead of sending (development)
+        policy: Optional linked Policy instance
+        scheme: Optional linked Scheme instance (inferred from policy if omitted)
+        branch: Optional linked Branch instance (inferred from scheme/sent_by if omitted)
+        sent_by: Optional User who triggered the SMS
     
     Returns:
         SMSLog instance with status
@@ -88,6 +101,10 @@ def send_bulksms(to: str, message: str, test_mode: bool = False) -> SMSLog:
     if test_mode or os.getenv('OTP_TEST_MODE') == 'True':
         logger.info(f"[TEST MODE] SMS to {to}: {message}")
         sms_log = SMSLog.objects.create(
+            policy=policy,
+            scheme=scheme,
+            branch=branch,
+            sent_by=sent_by,
             phone_number=to,
             message=message,
             status="TEST",
@@ -100,6 +117,10 @@ def send_bulksms(to: str, message: str, test_mode: bool = False) -> SMSLog:
     if not auth_config:
         logger.error("BulkSMS credentials not configured")
         sms_log = SMSLog.objects.create(
+            policy=policy,
+            scheme=scheme,
+            branch=branch,
+            sent_by=sent_by,
             phone_number=to,
             message=message,
             status="FAILED",
@@ -167,6 +188,10 @@ def send_bulksms(to: str, message: str, test_mode: bool = False) -> SMSLog:
     
     # Create SMS log record
     sms_log = SMSLog.objects.create(
+        policy=policy,
+        scheme=scheme,
+        branch=branch,
+        sent_by=sent_by,
         phone_number=to,
         message=message,
         status=status,
@@ -175,12 +200,12 @@ def send_bulksms(to: str, message: str, test_mode: bool = False) -> SMSLog:
     return sms_log
 
 
-def send_bulk_sms(to: str, message: str) -> SMSLog:
+def send_bulk_sms(to: str, message: str, **kwargs) -> SMSLog:
     """
     Legacy function name - delegates to send_bulksms()
     Kept for backward compatibility
     """
-    return send_bulksms(to, message)
+    return send_bulksms(to, message, **kwargs)
 
 
 def send_otp_sms(
@@ -189,6 +214,10 @@ def send_otp_sms(
     scheme_name: str = None,
     plan_name: str = None,
     premium_amount=None,
+    policy=None,
+    scheme=None,
+    branch=None,
+    sent_by=None,
 ) -> SMSLog:
     """
     Send OTP verification SMS confirming a funeral policy/product application.
@@ -222,7 +251,7 @@ def send_otp_sms(
             f"Confirm you are taking a funeral product. "
             f"Your OTP is: {otp_code}. Valid 15 min. Do not share this code."
         )
-    return send_bulksms(to, message)
+    return send_bulksms(to, message, policy=policy, scheme=scheme, branch=branch, sent_by=sent_by)
 
 
 # Backward compatibility - allow old import path
