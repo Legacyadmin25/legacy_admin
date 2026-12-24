@@ -124,6 +124,7 @@ INSTALLED_APPS = [
     'claims',
     'branches',
     'members.communications',
+    'whatsapp_gateway',
     'audit',  # For audit logging
 ]
 
@@ -387,4 +388,20 @@ AUDIT_SENSITIVE_MODELS = [
 
 # Audit log retention (days) - old logs beyond this period can be archived
 AUDIT_LOG_RETENTION_DAYS = 365  # Keep 1 year of audit logs
+
+# ─── Meta WhatsApp Cloud API (v21.0+) ─────────────────────────────────────────
+# Strictly transactional (Authentication OTPs & Utility policy notifications).
+META_WA_PHONE_NUMBER_ID = env('META_WA_PHONE_NUMBER_ID', '').strip()
+META_WA_WABA_ID = env('META_WA_WABA_ID', '').strip()
+META_WA_ACCESS_TOKEN = env('META_WA_ACCESS_TOKEN', '').strip()
+META_WA_APP_SECRET = env('META_WA_APP_SECRET', '').strip()
+META_WA_VERIFY_TOKEN = env('META_WA_VERIFY_TOKEN', '').strip()
+META_WA_API_VERSION = env('META_WA_API_VERSION', 'v21.0').strip() or 'v21.0'
+META_WA_DEFAULT_COUNTRY_CODE = env('META_WA_DEFAULT_COUNTRY_CODE', '27').strip() or '27'
+META_WA_TIMEOUT_SECONDS = env_int('META_WA_TIMEOUT_SECONDS', 15)
+META_WA_ENABLED = env_bool(
+    'META_WA_ENABLED',
+    bool(META_WA_PHONE_NUMBER_ID and META_WA_ACCESS_TOKEN),
+)
+
 

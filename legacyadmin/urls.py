@@ -45,6 +45,9 @@ urlpatterns = [
     # Public Enrollment (No auth required)
     path('apply/', include(('members.urls_public_enrollment', 'public_enrollment'), namespace='public_enrollment')),
 
+    # Meta WhatsApp Cloud API Webhook (CSRF-exempt, HMAC-SHA256 verified)
+    path('webhooks/whatsapp/', include(('whatsapp_gateway.urls', 'whatsapp_gateway'), namespace='whatsapp_gateway')),
+
     # Other apps
     path('settings/', include(('settings_app.urls', 'settings'), namespace='settings')),
     path('members/communications/', include(('members.communications.urls', 'communications'), namespace='communications')),

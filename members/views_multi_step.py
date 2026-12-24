@@ -96,12 +96,33 @@ def _otp_has_expired(otp_verification):
 
 
 def _send_policy_otp(policy, otp_verification):
-    """Generate a new OTP, send via SMS, and fall back to email if SMS fails.
-    Returns (success: bool, sms_log, otp_code: str).
+    """Generate a new OTP, send via Meta WhatsApp Cloud API (if configured),
+    falling back to SMS and then email.
+    Returns (success: bool, delivery_log, otp_code: str).
     """
     otp_code = otp_verification.generate_new_code()
     scheme_name = policy.scheme.name if policy.scheme_id else None
     plan_name = policy.plan.name if policy.plan_id else None
+
+    # 1. Try Meta WhatsApp Cloud API (Authentication template `otp_verify`) when enabled
+    try:
+        from whatsapp_gateway.services import is_whatsapp_configured, send_otp as send_whatsapp_otp
+
+        if is_whatsapp_configured():
+            wa_phone = (policy.member.whatsapp_number or policy.member.phone_number or '').strip()
+            if wa_phone:
+                wa_log = send_whatsapp_otp(
+                    wa_phone,
+                    otp_code,
+                    policy=policy,
+                    scheme_name=scheme_name or '',
+                )
+                if wa_log.status == 'sent':
+                    return True, wa_log, otp_code
+    except Exception:
+        pass
+
+    # 2. Fallback to existing SMS + Email delivery
     sms_log = send_otp_sms(
         policy.member.phone_number,
         otp_code,
@@ -813,6 +834,20 @@ def step7_otp_verification(request, policy):
             elif otp_verification.check_code(form.cleaned_data['otp_code']):
                 policy.otp_confirmed = True
                 policy.save(update_fields=['otp_confirmed', 'updated_at'])
+                try:
+                    from whatsapp_gateway.services import record_whatsapp_opt_in
+
+                    opt_phone = (policy.member.whatsapp_number or policy.member.phone_number or '').strip()
+                    if opt_phone:
+                        record_whatsapp_opt_in(
+                            member=policy.member,
+                            phone=opt_phone,
+                            scheme=policy.scheme if policy.scheme_id else None,
+                            source='otp_application',
+                            otp_verified=True,
+                        )
+                except Exception:
+                    pass
                 return redirect('members:step8_policy_summary', pk=policy.pk)
             else:
                 messages.error(request, 'Invalid or expired OTP code. Please try again.')
