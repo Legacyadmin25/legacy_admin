@@ -834,20 +834,21 @@ def step7_otp_verification(request, policy):
             elif otp_verification.check_code(form.cleaned_data['otp_code']):
                 policy.otp_confirmed = True
                 policy.save(update_fields=['otp_confirmed', 'updated_at'])
-                try:
-                    from whatsapp_gateway.services import record_whatsapp_opt_in
+                if getattr(settings, 'META_WA_ENABLED', False):
+                    try:
+                        from whatsapp_gateway.services import record_whatsapp_opt_in
 
-                    opt_phone = (policy.member.whatsapp_number or policy.member.phone_number or '').strip()
-                    if opt_phone:
-                        record_whatsapp_opt_in(
-                            member=policy.member,
-                            phone=opt_phone,
-                            scheme=policy.scheme if policy.scheme_id else None,
-                            source='otp_application',
-                            otp_verified=True,
-                        )
-                except Exception:
-                    pass
+                        opt_phone = (policy.member.whatsapp_number or policy.member.phone_number or '').strip()
+                        if opt_phone:
+                            record_whatsapp_opt_in(
+                                member=policy.member,
+                                phone=opt_phone,
+                                scheme=policy.scheme if policy.scheme_id else None,
+                                source='otp_application',
+                                otp_verified=True,
+                            )
+                    except Exception:
+                        pass
                 return redirect('members:step8_policy_summary', pk=policy.pk)
             else:
                 messages.error(request, 'Invalid or expired OTP code. Please try again.')

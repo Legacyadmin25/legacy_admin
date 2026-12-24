@@ -128,6 +128,9 @@ def _process_inbound_message(message: dict) -> None:
 @require_http_methods(['GET', 'POST'])
 def whatsapp_webhook(request):
     """Meta WhatsApp Cloud API webhook endpoint (`/webhooks/whatsapp/`)."""
+    if not getattr(settings, 'META_WA_ENABLED', False):
+        return HttpResponse('Not Found', content_type='text/plain', status=404)
+
     if request.method == 'GET':
         mode = request.GET.get('hub.mode', '')
         verify_token = request.GET.get('hub.verify_token', '')

@@ -204,6 +204,18 @@ class WhatsAppGatewayTests(TestCase):
         })
         self.assertEqual(resp_bad.status_code, 403)
 
+    @override_settings(META_WA_ENABLED=False)
+    def test_webhook_hidden_when_disabled(self):
+        url = reverse('whatsapp_gateway:webhook')
+        resp_get = self.client.get(url, {
+            'hub.mode': 'subscribe',
+            'hub.verify_token': 'verify-token-legacycore',
+            'hub.challenge': 'CHALLENGE_987',
+        })
+        self.assertEqual(resp_get.status_code, 404)
+        resp_post = self.client.post(url, data='{}', content_type='application/json')
+        self.assertEqual(resp_post.status_code, 404)
+
     def test_webhook_post_rejects_invalid_signature(self):
         url = reverse('whatsapp_gateway:webhook')
         resp = self.client.post(

@@ -1,11 +1,19 @@
+from django.conf import settings
 from django.contrib import admin
 from django.utils.html import format_html
 
 from .models import WhatsAppMessageLog, WhatsAppOptInLog
 
 
+class _WhatsAppFeatureGateAdminMixin:
+    def has_module_permission(self, request):
+        if not getattr(settings, 'META_WA_ENABLED', False):
+            return False
+        return super().has_module_permission(request)
+
+
 @admin.register(WhatsAppOptInLog)
-class WhatsAppOptInLogAdmin(admin.ModelAdmin):
+class WhatsAppOptInLogAdmin(_WhatsAppFeatureGateAdminMixin, admin.ModelAdmin):
     list_display = (
         'phone_e164',
         'member',
@@ -25,7 +33,7 @@ class WhatsAppOptInLogAdmin(admin.ModelAdmin):
 
 
 @admin.register(WhatsAppMessageLog)
-class WhatsAppMessageLogAdmin(admin.ModelAdmin):
+class WhatsAppMessageLogAdmin(_WhatsAppFeatureGateAdminMixin, admin.ModelAdmin):
     list_display = (
         'created_at',
         'template_name',
