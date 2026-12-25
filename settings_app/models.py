@@ -1,6 +1,7 @@
 # settings_app/models.py
 
 import re
+from decimal import Decimal
 
 from django.conf import settings
 from django.db import models
@@ -547,3 +548,136 @@ class TrainingVideo(models.Model):
     @property
     def chapter_lines(self):
         return [ln.strip() for ln in (self.chapters or '').splitlines() if ln.strip()]
+
+
+class SystemBillingSettings(models.Model):
+    """Singleton configuration for LegacyCore monthly scheme system billing & banking details."""
+
+    monthly_system_fee = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal('250.00'),
+        help_text='Default monthly platform fee charged per active scheme (ZAR).',
+    )
+    sms_unit_rate = models.DecimalField(
+        max_digits=8,
+        decimal_places=4,
+        default=Decimal('0.50'),
+        help_text='Rate charged per SENT SMS message (ZAR).',
+    )
+    whatsapp_auth_unit_rate = models.DecimalField(
+        max_digits=8,
+        decimal_places=4,
+        default=Decimal('0.35'),
+        help_text='Rate charged per Meta WhatsApp Authentication (OTP) message (ZAR).',
+    )
+    whatsapp_utility_unit_rate = models.DecimalField(
+        max_digits=8,
+        decimal_places=4,
+        default=Decimal('0.15'),
+        help_text='Rate charged per Meta WhatsApp Utility notification (ZAR).',
+    )
+    due_day_of_month = models.PositiveSmallIntegerField(
+        default=7,
+        help_text='Day of each billing month when payment is due (1-31).',
+    )
+    show_dashboard_banner = models.BooleanField(
+        default=True,
+        help_text='Show the System Payment Due banner on Scheme Dashboards when an invoice is unpaid.',
+    )
+
+    company_name = models.CharField(max_length=200, default='LegacyBit Technologies (Pty) Ltd')
+    company_registration = models.CharField(max_length=100, blank=True, default='')
+    vat_number = models.CharField(max_length=100, blank=True, default='')
+    billing_email = models.EmailField(blank=True, default='info@legacybit.co.za')
+    billing_phone = models.CharField(max_length=50, blank=True, default='')
+
+    bank_name = models.CharField(max_length=100, blank=True, default='')
+    account_holder = models.CharField(max_length=150, blank=True, default='LegacyBit Technologies (Pty) Ltd')
+    account_number = models.CharField(max_length=50, blank=True, default='')
+    branch_code = models.CharField(max_length=30, blank=True, default='')
+    account_type = models.CharField(max_length=50, blank=True, default='Business Cheque')
+    invoice_notes = models.TextField(
+        blank=True,
+        default='Please use your Invoice Number as the EFT payment reference and email proof of payment to info@legacybit.co.za.',
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'System Billing Settings'
+        verbose_name_plural = 'System Billing Settings'
+
+    def __str__(self):
+        return f'System Billing Settings (R{self.monthly_system_fee}/mo, R{self.sms_unit_rate}/SMS)'
+
+    @classmethod
+    def get_solo(cls):
+        obj, _ = cls.objects.get_or_create(pk=1)
+        return obj
+
+
+class SchemeBillingInvoice(models.Model):
+    """Monthly platform invoice for a funeral scheme combining base fee + SMS/WhatsApp usage."""
+
+    STATUS_CHOICES = [
+        ('UNPAID', 'Unpaid'),
+        ('PAID', 'Paid'),
+        ('WAIVED', 'Waived'),
+    ]
+
+    scheme = models.ForeignKey(
+        'schemes.Scheme',
+        on_delete=models.CASCADE,
+        related_name='billing_invoices',
+    )
+    billing_month = models.DateField(help_text='First day of the billed calendar month (YYYY-MM-01).')
+    invoice_number = models.CharField(max_length=40, unique=True)
+    due_date = models.DateField()
+
+    base_system_fee = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('250.00'))
+
+    sms_count = models.PositiveIntegerField(default=0)
+    sms_unit_rate = models.DecimalField(max_digits=8, decimal_places=4, default=Decimal('0.50'))
+    sms_total = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'))
+
+    whatsapp_auth_count = models.PositiveIntegerField(default=0)
+    whatsapp_auth_unit_rate = models.DecimalField(max_digits=8, decimal_places=4, default=Decimal('0.35'))
+    whatsapp_auth_total = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'))
+
+    whatsapp_utility_count = models.PositiveIntegerField(default=0)
+    whatsapp_utility_unit_rate = models.DecimalField(max_digits=8, decimal_places=4, default=Decimal('0.15'))
+    whatsapp_utility_total = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'))
+
+    total_amount = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('250.00'))
+
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default='UNPAID', db_index=True)
+    paid_at = models.DateTimeField(null=True, blank=True)
+    payment_reference = models.CharField(max_length=100, blank=True, default='')
+    emailed_at = models.DateTimeField(null=True, blank=True)
+    marked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='marked_scheme_invoices',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = [('scheme', 'billing_month')]
+        ordering = ['-billing_month', 'scheme__name']
+        verbose_name = 'Scheme Billing Invoice'
+        verbose_name_plural = 'Scheme Billing Invoices'
+
+    def __str__(self):
+        return f'{self.invoice_number} — {self.scheme.name} ({self.status})'
+
+    @property
+    def whatsapp_total(self):
+        return (self.whatsapp_auth_total or Decimal('0.00')) + (self.whatsapp_utility_total or Decimal('0.00'))
+
+    @property
+    def usage_total(self):
+        return (self.sms_total or Decimal('0.00')) + self.whatsapp_total
+

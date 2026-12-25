@@ -104,6 +104,58 @@
     </a>
   </div>
 
+  {% if billing_banner_invoice %}
+  <!-- System Payment Due / Overdue Banner -->
+  <section class="rounded-xl border p-5 shadow-sm {% if billing_banner_overdue %}border-rose-500/50 bg-rose-950/50 text-rose-50{% else %}border-amber-500/50 bg-amber-950/40 text-amber-50{% endif %}">
+    <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div class="space-y-1.5 flex-1">
+        <div class="flex flex-wrap items-center gap-2">
+          <h2 class="text-base font-bold flex items-center gap-2 {% if billing_banner_overdue %}text-rose-200{% else %}text-amber-200{% endif %}">
+            <i class="fa-solid fa-file-invoice-dollar"></i>
+            {% if billing_banner_overdue %}System Payment Overdue{% else %}System Payment Due{% endif %}
+            &mdash; {{ billing_banner_invoice.billing_month|date:"F Y" }}
+          </h2>
+          <span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold {% if billing_banner_overdue %}bg-rose-500/30 text-rose-100 border border-rose-400/40{% else %}bg-amber-500/30 text-amber-100 border border-amber-400/40{% endif %}">
+            Due {{ billing_banner_invoice.due_date|date:"d M Y" }}
+          </span>
+          <span class="inline-flex items-center rounded-full bg-slate-900/60 border border-white/15 px-2.5 py-0.5 text-xs font-bold text-white">
+            R{{ billing_banner_invoice.total_amount|floatformat:2 }}
+          </span>
+        </div>
+        <p class="text-xs text-slate-200">
+          Breakdown: System Fee <strong>R{{ billing_banner_invoice.base_system_fee|floatformat:2 }}</strong>
+          + SMS ({{ billing_banner_invoice.sms_count }}) <strong>R{{ billing_banner_invoice.sms_total|floatformat:2 }}</strong>
+          + WhatsApp (OTP {{ billing_banner_invoice.whatsapp_auth_count }} / Util {{ billing_banner_invoice.whatsapp_utility_count }}) <strong>R{{ billing_banner_invoice.whatsapp_total|floatformat:2 }}</strong>
+        </p>
+        {% if billing_settings and billing_settings.account_number %}
+        <div class="mt-2 rounded-lg bg-slate-950/50 border border-white/10 px-3.5 py-2 text-xs text-slate-200 flex flex-wrap gap-x-5 gap-y-1">
+          <span><span class="text-slate-400">Bank:</span> <strong>{{ billing_settings.bank_name|default:"-" }}</strong></span>
+          <span><span class="text-slate-400">Account Holder:</span> <strong>{{ billing_settings.account_holder|default:billing_settings.company_name }}</strong></span>
+          <span><span class="text-slate-400">Account No:</span> <strong class="font-mono">{{ billing_settings.account_number }}</strong></span>
+          <span><span class="text-slate-400">Branch Code:</span> <strong class="font-mono">{{ billing_settings.branch_code|default:"-" }}</strong></span>
+          <span><span class="text-slate-400">Type:</span> <strong>{{ billing_settings.account_type|default:"-" }}</strong></span>
+          <span><span class="text-slate-400">Reference:</span> <strong class="font-mono text-white">{{ billing_banner_invoice.invoice_number }}</strong></span>
+        </div>
+        {% else %}
+        <p class="text-xs text-slate-300">Payment Reference: <strong class="font-mono text-white">{{ billing_banner_invoice.invoice_number }}</strong></p>
+        {% endif %}
+      </div>
+      <div class="flex flex-wrap items-center gap-2 shrink-0">
+        <a href="{% url 'dashboard:scheme_invoice_pdf' billing_banner_invoice.pk %}"
+           class="inline-flex items-center gap-1.5 rounded-lg bg-white text-slate-900 px-3.5 py-2 text-xs font-bold hover:bg-slate-100">
+          <i class="fa-solid fa-file-pdf text-rose-600"></i> Download Invoice PDF
+        </a>
+        {% if is_billing_admin %}
+        <a href="{% url 'dashboard:scheme_billing_hub' %}?month={{ billing_banner_invoice.billing_month|date:'Y-m' }}"
+           class="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 border border-white/20 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-700">
+          <i class="fa-solid fa-gear"></i> Manage in Billing Hub
+        </a>
+        {% endif %}
+      </div>
+    </div>
+  </section>
+  {% endif %}
+
   {% if scheme_signup_url %}
   <!-- Client Online Signup Link (DIY) -->
   <section class="rounded-xl border border-emerald-500/40 bg-emerald-950/40 p-5 text-slate-100 shadow-sm">

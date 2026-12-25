@@ -1,0 +1,260 @@
+{% extends "base.html" %}
+{% load humanize %}
+
+{% block title %}Scheme System Billing — Legacy Core{% endblock %}
+
+{% block content %}
+<div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+  {% if messages %}
+    <div class="space-y-2">
+      {% for message in messages %}
+        <div class="rounded-xl border px-4 py-3 text-sm {% if 'error' in message.tags %}border-rose-400/40 bg-rose-950/60 text-rose-100{% elif 'info' in message.tags %}border-blue-400/40 bg-blue-950/60 text-blue-100{% else %}border-emerald-400/40 bg-emerald-950/60 text-emerald-100{% endif %}">
+          {{ message }}
+        </div>
+      {% endfor %}
+    </div>
+  {% endif %}
+
+  <!-- Header -->
+  <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+    <div>
+      <h1 class="text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
+        <i class="fa-solid fa-file-invoice-dollar text-emerald-500"></i>
+        Scheme System Billing &amp; Monthly Invoices
+      </h1>
+      <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">
+        Configure LegacyCore monthly fees, SMS/WhatsApp unit rates, bank details, and issue PDF invoices to schemes.
+      </p>
+    </div>
+    <div class="flex flex-wrap items-center gap-2">
+      <form method="get" class="flex items-center gap-2">
+        <input type="month" name="month" value="{{ month_param }}" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
+        <button type="submit" class="rounded-lg bg-slate-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-slate-600">View Month</button>
+      </form>
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="generate_month">
+        <input type="hidden" name="billing_month" value="{{ month_param }}">
+        <button type="submit" class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700">
+          <i class="fa-solid fa-wand-magic-sparkles mr-1.5"></i> Generate / Refresh {{ billing_month|date:"M Y" }} Invoices
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Summary KPIs -->
+  <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+      <div class="text-xs uppercase tracking-wide text-slate-500">Total Billed ({{ billing_month|date:"M Y" }})</div>
+      <div class="text-2xl font-bold text-slate-900 dark:text-white mt-1">R{{ summary.billed|floatformat:2|intcomma }}</div>
+    </div>
+    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+      <div class="text-xs uppercase tracking-wide text-emerald-600">Collected (Paid)</div>
+      <div class="text-2xl font-bold text-emerald-600 mt-1">R{{ summary.paid|floatformat:2|intcomma }}</div>
+    </div>
+    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+      <div class="text-xs uppercase tracking-wide text-amber-600">Outstanding (Unpaid)</div>
+      <div class="text-2xl font-bold text-amber-600 mt-1">R{{ summary.outstanding|floatformat:2|intcomma }}</div>
+    </div>
+    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+      <div class="text-xs uppercase tracking-wide text-blue-600">SMS + WhatsApp Usage</div>
+      <div class="text-2xl font-bold text-blue-600 mt-1">R{{ summary.usage_total|floatformat:2|intcomma }}</div>
+    </div>
+  </div>
+
+  <!-- Collapsible Billing Rates & Bank Details -->
+  <details class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden" {% if not billing.account_number %}open{% endif %}>
+    <summary class="cursor-pointer select-none px-5 py-3.5 font-semibold text-slate-900 dark:text-white flex items-center justify-between hover:bg-slate-50 dark:hover:bg-slate-800/60">
+      <span><i class="fa-solid fa-building-columns mr-2 text-blue-500"></i> Billing Rates &amp; EFT Bank Details (R{{ billing.monthly_system_fee|floatformat:2 }}/mo &middot; R{{ billing.sms_unit_rate|floatformat:2 }}/SMS &middot; Due Day {{ billing.due_day_of_month }})</span>
+      <span class="text-xs font-normal text-slate-500">Click to edit</span>
+    </summary>
+    <form method="post" class="p-5 border-t border-slate-200 dark:border-slate-800 space-y-5">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="save_settings">
+      <input type="hidden" name="billing_month" value="{{ month_param }}">
+
+      <div class="grid grid-cols-1 md:grid-cols-5 gap-4">
+        <div>
+          <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Monthly System Fee (R)</label>
+          <input type="number" step="0.01" name="monthly_system_fee" value="{{ billing.monthly_system_fee }}" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">SMS Rate (R / SMS)</label>
+          <input type="number" step="0.0001" name="sms_unit_rate" value="{{ billing.sms_unit_rate }}" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">WhatsApp Auth OTP (R)</label>
+          <input type="number" step="0.0001" name="whatsapp_auth_unit_rate" value="{{ billing.whatsapp_auth_unit_rate }}" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">WhatsApp Utility (R)</label>
+          <input type="number" step="0.0001" name="whatsapp_utility_unit_rate" value="{{ billing.whatsapp_utility_unit_rate }}" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Due Day of Month</label>
+          <input type="number" min="1" max="31" name="due_day_of_month" value="{{ billing.due_day_of_month }}" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div>
+          <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Company Name</label>
+          <input type="text" name="company_name" value="{{ billing.company_name }}" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Registration No</label>
+          <input type="text" name="company_registration" value="{{ billing.company_registration }}" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">VAT Number (optional)</label>
+          <input type="text" name="vat_number" value="{{ billing.vat_number }}" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Billing Email</label>
+          <input type="email" name="billing_email" value="{{ billing.billing_email }}" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Billing Phone</label>
+          <input type="text" name="billing_phone" value="{{ billing.billing_phone }}" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Bank Name</label>
+          <input type="text" name="bank_name" value="{{ billing.bank_name }}" placeholder="e.g. FNB / Standard Bank" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Account Holder</label>
+          <input type="text" name="account_holder" value="{{ billing.account_holder }}" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Account Number</label>
+          <input type="text" name="account_number" value="{{ billing.account_number }}" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Branch Code</label>
+            <input type="text" name="branch_code" value="{{ billing.branch_code }}" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Account Type</label>
+            <input type="text" name="account_type" value="{{ billing.account_type }}" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Invoice Payment Notes</label>
+        <textarea name="invoice_notes" rows="2" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">{{ billing.invoice_notes }}</textarea>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <label class="inline-flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
+          <input type="checkbox" name="show_dashboard_banner" {% if billing.show_dashboard_banner %}checked{% endif %} class="rounded border-slate-300">
+          Show "System Payment Due" banner on Scheme Dashboards when unpaid
+        </label>
+        <button type="submit" class="rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-700">
+          Save Billing Settings
+        </button>
+      </div>
+    </form>
+  </details>
+
+  <!-- Invoices Table -->
+  <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+    <div class="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+      <h2 class="font-semibold text-slate-900 dark:text-white">Scheme Invoices — {{ billing_month|date:"F Y" }}</h2>
+      <span class="text-xs text-slate-500">{{ invoices|length }} invoice{{ invoices|length|pluralize }}</span>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="min-w-full text-sm">
+        <thead class="bg-slate-50 dark:bg-slate-800/60 text-xs uppercase text-slate-500">
+          <tr>
+            <th class="px-4 py-2.5 text-left">Invoice #</th>
+            <th class="px-3 py-2.5 text-left">Scheme</th>
+            <th class="px-3 py-2.5 text-right">System</th>
+            <th class="px-3 py-2.5 text-right">SMS</th>
+            <th class="px-3 py-2.5 text-right">WA (OTP / Util)</th>
+            <th class="px-3 py-2.5 text-right">Total Due</th>
+            <th class="px-3 py-2.5 text-left">Due</th>
+            <th class="px-3 py-2.5 text-left">Status</th>
+            <th class="px-4 py-2.5 text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
+          {% for inv in invoices %}
+          <tr>
+            <td class="px-4 py-2.5 font-mono text-xs font-semibold">{{ inv.invoice_number }}</td>
+            <td class="px-3 py-2.5">
+              <div class="font-medium text-slate-900 dark:text-slate-100">{{ inv.scheme.name }}</div>
+              <div class="text-xs text-slate-500">{{ inv.scheme.branch.name|default:"-" }}{% if inv.emailed_at %} &middot; Emailed {{ inv.emailed_at|date:"d M" }}{% endif %}</div>
+            </td>
+            <td class="px-3 py-2.5 text-right">R{{ inv.base_system_fee|floatformat:2 }}</td>
+            <td class="px-3 py-2.5 text-right">
+              R{{ inv.sms_total|floatformat:2 }}
+              <div class="text-[11px] text-slate-500">{{ inv.sms_count }} SMS</div>
+            </td>
+            <td class="px-3 py-2.5 text-right">
+              R{{ inv.whatsapp_total|floatformat:2 }}
+              <div class="text-[11px] text-slate-500">{{ inv.whatsapp_auth_count }} / {{ inv.whatsapp_utility_count }}</div>
+            </td>
+            <td class="px-3 py-2.5 text-right font-bold text-slate-900 dark:text-white">R{{ inv.total_amount|floatformat:2 }}</td>
+            <td class="px-3 py-2.5 whitespace-nowrap text-xs text-slate-500">{{ inv.due_date|date:"d M Y" }}</td>
+            <td class="px-3 py-2.5">
+              {% if inv.status == 'PAID' %}
+                <span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">PAID</span>
+              {% elif inv.status == 'WAIVED' %}
+                <span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-200 text-slate-700">WAIVED</span>
+              {% else %}
+                <span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">UNPAID</span>
+              {% endif %}
+            </td>
+            <td class="px-4 py-2.5 text-right whitespace-nowrap">
+              <div class="inline-flex items-center gap-1.5">
+                <a href="{% url 'dashboard:scheme_invoice_pdf' inv.pk %}" class="px-2.5 py-1 text-xs font-semibold rounded bg-slate-700 text-white hover:bg-slate-600" title="Download PDF">
+                  <i class="fa-solid fa-file-pdf"></i> PDF
+                </a>
+                <form method="post" class="inline">
+                  {% csrf_token %}
+                  <input type="hidden" name="billing_month" value="{{ month_param }}">
+                  <input type="hidden" name="invoice_id" value="{{ inv.pk }}">
+                  <input type="hidden" name="action" value="email_invoice">
+                  <button type="submit" class="px-2.5 py-1 text-xs font-semibold rounded bg-blue-600 text-white hover:bg-blue-700" title="Email Invoice PDF">
+                    <i class="fa-solid fa-envelope"></i>
+                  </button>
+                </form>
+                {% if inv.status != 'PAID' %}
+                <form method="post" class="inline">
+                  {% csrf_token %}
+                  <input type="hidden" name="billing_month" value="{{ month_param }}">
+                  <input type="hidden" name="invoice_id" value="{{ inv.pk }}">
+                  <input type="hidden" name="action" value="mark_paid">
+                  <button type="submit" class="px-2.5 py-1 text-xs font-semibold rounded bg-emerald-600 text-white hover:bg-emerald-700">
+                    Mark Paid
+                  </button>
+                </form>
+                {% else %}
+                <form method="post" class="inline">
+                  {% csrf_token %}
+                  <input type="hidden" name="billing_month" value="{{ month_param }}">
+                  <input type="hidden" name="invoice_id" value="{{ inv.pk }}">
+                  <input type="hidden" name="action" value="mark_unpaid">
+                  <button type="submit" class="px-2.5 py-1 text-xs font-semibold rounded border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100">
+                    Undo
+                  </button>
+                </form>
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+          {% empty %}
+          <tr>
+            <td colspan="9" class="px-4 py-8 text-center text-slate-500">
+              No invoices generated for {{ billing_month|date:"F Y" }} yet. Click <strong>Generate / Refresh {{ billing_month|date:"M Y" }} Invoices</strong> above.
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

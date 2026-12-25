@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Invoice {{ invoice.invoice_number }}</title>
+  <style>
+    @page { size: A4; margin: 18mm 16mm; }
+    body { font-family: Arial, Helvetica, sans-serif; color: #1e293b; font-size: 11px; line-height: 1.5; margin: 0; }
+    .header { display: flex; justify-content: space-between; border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 20px; }
+    .brand { font-size: 20px; font-weight: 700; color: #0f172a; }
+    .brand-sub { font-size: 10px; color: #475569; margin-top: 2px; }
+    .inv-meta { text-align: right; }
+    .inv-title { font-size: 18px; font-weight: 700; color: #1e3a8a; letter-spacing: 0.04em; }
+    .status-pill { display: inline-block; margin-top: 4px; padding: 2px 10px; border-radius: 999px; font-size: 10px; font-weight: 700; }
+    .status-PAID { background: #d1fae5; color: #065f46; }
+    .status-UNPAID { background: #fef3c7; color: #92400e; }
+    .status-WAIVED { background: #e2e8f0; color: #334155; }
+    .two-col { display: flex; justify-content: space-between; gap: 20px; margin-bottom: 20px; }
+    .box { flex: 1; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 10px 12px; }
+    .box-title { font-size: 9px; text-transform: uppercase; letter-spacing: 0.06em; color: #64748b; font-weight: 700; margin-bottom: 4px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; margin-bottom: 20px; }
+    th { background: #0f172a; color: #ffffff; text-align: left; padding: 8px 10px; font-size: 10px; text-transform: uppercase; }
+    th.num, td.num { text-align: right; }
+    td { border-bottom: 1px solid #e2e8f0; padding: 9px 10px; }
+    .total-row td { background: #f1f5f9; font-size: 13px; font-weight: 700; color: #0f172a; border-top: 2px solid #0f172a; border-bottom: none; }
+    .bank-box { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 6px; padding: 12px 14px; margin-top: 14px; }
+    .bank-grid { width: 100%; border-collapse: collapse; margin: 6px 0 0 0; }
+    .bank-grid td { border: none; padding: 3px 6px 3px 0; font-size: 11px; }
+    .notes { margin-top: 14px; font-size: 10px; color: #475569; }
+    .footer { margin-top: 32px; padding-top: 10px; border-top: 1px solid #cbd5e1; font-size: 9px; color: #64748b; text-align: center; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <div class="brand">{{ billing.company_name }}</div>
+      <div class="brand-sub">
+        LegacyCore Policy Administration Platform
+        {% if billing.company_registration %} &middot; Reg: {{ billing.company_registration }}{% endif %}
+        {% if billing.vat_number %} &middot; VAT: {{ billing.vat_number }}{% endif %}
+      </div>
+      <div class="brand-sub">
+        {% if billing.billing_email %}{{ billing.billing_email }}{% endif %}
+        {% if billing.billing_phone %} &middot; {{ billing.billing_phone }}{% endif %}
+      </div>
+    </div>
+    <div class="inv-meta">
+      <div class="inv-title">INVOICE</div>
+      <div><strong>No:</strong> {{ invoice.invoice_number }}</div>
+      <div><strong>Period:</strong> {{ invoice.billing_month|date:"F Y" }}</div>
+      <div><strong>Due Date:</strong> {{ invoice.due_date|date:"d F Y" }}</div>
+      <div><span class="status-pill status-{{ invoice.status }}">{{ invoice.get_status_display|upper }}</span></div>
+    </div>
+  </div>
+
+  <div class="two-col">
+    <div class="box">
+      <div class="box-title">Bill To</div>
+      <div><strong>{{ invoice.scheme.name }}</strong></div>
+      {% if invoice.scheme.owner_full_name %}<div>Attn: {{ invoice.scheme.owner_full_name }}</div>{% endif %}
+      {% if invoice.scheme.branch %}<div>Branch: {{ invoice.scheme.branch.name }}</div>{% endif %}
+      {% if invoice.scheme.email %}<div>Email: {{ invoice.scheme.email }}</div>{% endif %}
+      {% if invoice.scheme.phone %}<div>Tel: {{ invoice.scheme.phone }}</div>{% endif %}
+    </div>
+    <div class="box">
+      <div class="box-title">Invoice Summary</div>
+      <div><strong>Billing Month:</strong> {{ invoice.billing_month|date:"F Y" }}</div>
+      <div><strong>Payment Due:</strong> {{ invoice.due_date|date:"d F Y" }}</div>
+      <div><strong>Reference:</strong> {{ invoice.invoice_number }}</div>
+      {% if invoice.status == 'PAID' and invoice.paid_at %}
+      <div><strong>Paid On:</strong> {{ invoice.paid_at|date:"d F Y" }}</div>
+      {% endif %}
+    </div>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>Description</th>
+        <th class="num">Qty</th>
+        <th class="num">Unit Rate (ZAR)</th>
+        <th class="num">Amount (ZAR)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>LegacyCore Monthly System Fee</strong><br><span style="color:#64748b;font-size:10px;">Platform hosting, policy administration &amp; reporting ({{ invoice.billing_month|date:"F Y" }})</span></td>
+        <td class="num">1</td>
+        <td class="num">R{{ invoice.base_system_fee|floatformat:2 }}</td>
+        <td class="num">R{{ invoice.base_system_fee|floatformat:2 }}</td>
+      </tr>
+      <tr>
+        <td><strong>SMS Notifications</strong><br><span style="color:#64748b;font-size:10px;">Delivered BulkSMS messages (OTPs &amp; policy alerts)</span></td>
+        <td class="num">{{ invoice.sms_count }}</td>
+        <td class="num">R{{ invoice.sms_unit_rate|floatformat:2 }}</td>
+        <td class="num">R{{ invoice.sms_total|floatformat:2 }}</td>
+      </tr>
+      <tr>
+        <td><strong>WhatsApp Authentication (OTP)</strong><br><span style="color:#64748b;font-size:10px;">Meta WhatsApp Cloud API verification codes</span></td>
+        <td class="num">{{ invoice.whatsapp_auth_count }}</td>
+        <td class="num">R{{ invoice.whatsapp_auth_unit_rate|floatformat:2 }}</td>
+        <td class="num">R{{ invoice.whatsapp_auth_total|floatformat:2 }}</td>
+      </tr>
+      <tr>
+        <td><strong>WhatsApp Utility Notifications</strong><br><span style="color:#64748b;font-size:10px;">Policy PDF schedules, payment receipts &amp; reminders</span></td>
+        <td class="num">{{ invoice.whatsapp_utility_count }}</td>
+        <td class="num">R{{ invoice.whatsapp_utility_unit_rate|floatformat:2 }}</td>
+        <td class="num">R{{ invoice.whatsapp_utility_total|floatformat:2 }}</td>
+      </tr>
+      <tr class="total-row">
+        <td colspan="3" style="text-align:right;">Total Due (ZAR)</td>
+        <td class="num">R{{ invoice.total_amount|floatformat:2 }}</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="bank-box">
+    <div class="box-title" style="color:#1e3a8a;">EFT Banking Details</div>
+    <table class="bank-grid">
+      <tr>
+        <td><strong>Bank:</strong> {{ billing.bank_name|default:"To be confirmed" }}</td>
+        <td><strong>Account Holder:</strong> {{ billing.account_holder|default:billing.company_name }}</td>
+      </tr>
+      <tr>
+        <td><strong>Account Number:</strong> {{ billing.account_number|default:"To be confirmed" }}</td>
+        <td><strong>Branch Code:</strong> {{ billing.branch_code|default:"To be confirmed" }}</td>
+      </tr>
+      <tr>
+        <td><strong>Account Type:</strong> {{ billing.account_type|default:"Business Cheque" }}</td>
+        <td><strong>Payment Reference:</strong> <strong style="color:#1e3a8a;">{{ invoice.invoice_number }}</strong></td>
+      </tr>
+    </table>
+  </div>
+
+  {% if billing.invoice_notes %}
+  <div class="notes">{{ billing.invoice_notes }}</div>
+  {% endif %}
+
+  <div class="footer">
+    Generated electronically by LegacyCore &middot; {{ billing.company_name }}
+  </div>
+</body>
+</html>

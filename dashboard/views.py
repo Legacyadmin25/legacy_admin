@@ -423,6 +423,24 @@ def scheme_dashboard(request, scheme_id):
     )
     scheme_action_tasks = build_scheme_action_tasks(policies_qs, limit=25)
 
+    billing_banner_invoice = None
+    billing_banner_overdue = False
+    billing_settings = None
+    try:
+        from settings_app.models import SchemeBillingInvoice, SystemBillingSettings
+
+        billing_settings = SystemBillingSettings.get_solo()
+        if billing_settings.show_dashboard_banner and (not scheme.branch or scheme.branch.code != 'DEMO'):
+            unpaid_qs = SchemeBillingInvoice.objects.filter(scheme=scheme, status='UNPAID')
+            billing_banner_invoice = (
+                unpaid_qs.filter(billing_month=cover_month).first()
+                or unpaid_qs.order_by('-billing_month').first()
+            )
+            if billing_banner_invoice:
+                billing_banner_overdue = timezone.localdate() > billing_banner_invoice.due_date
+    except Exception:
+        billing_banner_invoice = None
+
     return render(request, 'dashboard/scheme_dashboard.html', {
         'scheme': scheme,
         'accessible_schemes': accessible_schemes,
@@ -444,6 +462,10 @@ def scheme_dashboard(request, scheme_id):
         'can_see_net_risk': can_see_net_risk,
         'can_see_binder': can_see_binder,
         'can_see_internal_margins': can_see_binder,
+        'billing_settings': billing_settings,
+        'billing_banner_invoice': billing_banner_invoice,
+        'billing_banner_overdue': billing_banner_overdue,
+        'is_billing_admin': bool(user.is_superuser or user_has_role(user, 'Administrator')),
     })
 
 
