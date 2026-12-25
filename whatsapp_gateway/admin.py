@@ -39,6 +39,7 @@ class WhatsAppMessageLogAdmin(_WhatsAppFeatureGateAdminMixin, admin.ModelAdmin):
         'template_name',
         'category',
         'client_phone',
+        'branch',
         'scheme_name',
         'policy',
         'status_badge',
@@ -46,10 +47,10 @@ class WhatsAppMessageLogAdmin(_WhatsAppFeatureGateAdminMixin, admin.ModelAdmin):
         'wamid_short',
         'error_code',
     )
-    list_filter = ('status', 'category', 'template_name', 'billing_cycle')
+    list_filter = ('status', 'category', 'template_name', 'billing_cycle', 'branch', 'scheme')
     search_fields = ('wamid', 'client_phone', 'scheme_name', 'policy__policy_number', 'error_code', 'error_message')
     readonly_fields = ('created_at', 'updated_at', 'payload_json')
-    raw_id_fields = ('policy',)
+    raw_id_fields = ('policy', 'branch', 'scheme')
     date_hierarchy = 'created_at'
 
     @admin.display(description='Status', ordering='status')

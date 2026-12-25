@@ -499,3 +499,64 @@ class WhatsAppGatewayTests(TestCase):
             self.assertEqual(log.template_name, TEMPLATE_PAYMENT_RECEIVED)
             self.assertEqual(log.billing_cycle, '2026-05')
             self.assertEqual(mock_post.call_count, 1)
+
+    def test_whatsapp_usage_tracker_aggregates_and_scopes_by_branch_and_scheme(self):
+        from django.contrib.auth import get_user_model
+        from django.contrib.auth.models import Group
+
+        User = get_user_model()
+        branch_b = Branch.objects.create(name='Branch Beta', code='TB02', bank=self.bank)
+        scheme_b = Scheme.objects.create(name='Scheme Beta', branch=branch_b)
+
+        # Log A auto-populates scheme & branch from policy
+        log_a = WhatsAppMessageLog.objects.create(
+            wamid='wamid.TRK_A',
+            policy=self.policy,
+            client_phone='27821234567',
+            template_name=TEMPLATE_OTP_VERIFY,
+            category='authentication',
+            status='sent',
+        )
+        self.assertEqual(log_a.scheme_id, self.scheme.pk)
+        self.assertEqual(log_a.branch_id, self.branch.pk)
+
+        WhatsAppMessageLog.objects.create(
+            wamid='wamid.TRK_B',
+            scheme=scheme_b,
+            client_phone='27839876543',
+            template_name=TEMPLATE_PAYMENT_RECEIVED,
+            category='utility',
+            status='delivered',
+        )
+
+        admin_user = User.objects.create_superuser('wa_admin', 'wa_admin@test.local', 'Pass1234!')
+        bo_group, _ = Group.objects.get_or_create(name='Branch Owner')
+        bo_user = User.objects.create_user('wa_bo_a', 'wa_bo_a@test.local', 'Pass1234!')
+        bo_user.branch = self.branch
+        bo_user.save()
+        bo_user.groups.add(bo_group)
+
+        tracker_url = reverse('communications:whatsapp_usage_tracker')
+
+        # Superuser sees both branches & schemes + CSV export
+        self.client.force_login(admin_user)
+        resp_admin = self.client.get(tracker_url)
+        self.assertEqual(resp_admin.status_code, 200)
+        self.assertContains(resp_admin, 'Test Branch')
+        self.assertContains(resp_admin, 'Branch Beta')
+        self.assertContains(resp_admin, 'Ubuntu Funeral Parlour')
+        self.assertContains(resp_admin, 'Scheme Beta')
+
+        resp_csv = self.client.get(tracker_url, {'export': 'csv'})
+        self.assertEqual(resp_csv.status_code, 200)
+        csv_text = resp_csv.content.decode('utf-8')
+        self.assertIn('Auth (OTP)', csv_text)
+        self.assertIn('Test Branch', csv_text)
+        self.assertIn('Branch Beta', csv_text)
+
+        # Branch Owner A only sees Test Branch / Ubuntu Funeral Parlour
+        self.client.force_login(bo_user)
+        resp_bo = self.client.get(tracker_url)
+        self.assertEqual(resp_bo.status_code, 200)
+        self.assertContains(resp_bo, 'Test Branch')
+        self.assertNotContains(resp_bo, 'Branch Beta')

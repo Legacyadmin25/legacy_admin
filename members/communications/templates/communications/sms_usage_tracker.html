@@ -15,6 +15,14 @@
       <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">
         Track total SMS messages sent per Branch and per Scheme for billing and delivery monitoring.
       </p>
+      <div class="inline-flex rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5 mt-3">
+        <a href="{% url 'communications:sms_usage_tracker' %}" class="px-3 py-1 text-xs font-semibold rounded-md bg-white dark:bg-slate-900 text-blue-600 shadow-sm">
+          <i class="fa-solid fa-sms mr-1"></i> SMS Usage
+        </a>
+        <a href="{% url 'communications:whatsapp_usage_tracker' %}" class="px-3 py-1 text-xs font-semibold rounded-md text-slate-600 dark:text-slate-300 hover:text-emerald-600">
+          <i class="fa-brands fa-whatsapp mr-1"></i> WhatsApp Usage
+        </a>
+      </div>
     </div>
     <div class="flex flex-wrap items-center gap-2">
       <a href="?preset=this_month" class="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50">

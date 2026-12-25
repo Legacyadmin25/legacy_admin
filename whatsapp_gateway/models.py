@@ -103,6 +103,20 @@ class WhatsAppMessageLog(models.Model):
         blank=True,
         related_name='whatsapp_messages',
     )
+    scheme = models.ForeignKey(
+        'schemes.Scheme',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='whatsapp_messages',
+    )
+    branch = models.ForeignKey(
+        'branches.Branch',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='whatsapp_messages',
+    )
     client_phone = models.CharField(
         max_length=20,
         db_index=True,
@@ -142,7 +156,26 @@ class WhatsAppMessageLog(models.Model):
         indexes = [
             models.Index(fields=['policy', 'template_name', 'billing_cycle']),
             models.Index(fields=['status', 'created_at']),
+            models.Index(fields=['branch', 'created_at']),
+            models.Index(fields=['scheme', 'created_at']),
         ]
+
+    def save(self, *args, **kwargs):
+        if not self.scheme_id and self.policy_id:
+            try:
+                if self.policy.scheme_id:
+                    self.scheme_id = self.policy.scheme_id
+            except Exception:
+                pass
+        if self.scheme_id:
+            try:
+                if not self.branch_id and self.scheme.branch_id:
+                    self.branch_id = self.scheme.branch_id
+                if not self.scheme_name and self.scheme.name:
+                    self.scheme_name = self.scheme.name
+            except Exception:
+                pass
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f'{self.template_name} -> {self.client_phone} [{self.status}]'
