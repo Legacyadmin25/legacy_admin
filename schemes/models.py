@@ -86,6 +86,11 @@ class Scheme(models.Model):
         verbose_name="Allow PayFast Recurring Card",
         help_text="Allow PayFast Recurring Card as a payment option during policy capture for this scheme.",
     )
+    billing_paid_by_branch = models.BooleanField(
+        default=False,
+        verbose_name="Branch Pays System Fee",
+        help_text="If enabled, this scheme is excluded from direct monthly LegacyCore system invoices and payment-due banners because its Branch covers the fee.",
+    )
     active = models.BooleanField(default=True)
 
     def get_allowed_payment_methods(self):

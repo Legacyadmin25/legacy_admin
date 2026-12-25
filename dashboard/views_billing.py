@@ -8,7 +8,9 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 
+from branches.models import Branch
 from config.permissions import get_user_schemes, user_has_role
+from schemes.models import Scheme
 from settings_app.models import SchemeBillingInvoice, SystemBillingSettings
 
 from .services_billing import (
@@ -76,10 +78,80 @@ def scheme_billing_hub(request):
 
         if action == 'generate_month':
             stats = generate_monthly_invoices_for_all_schemes(billing_month)
+            excluded_note = (
+                f", {stats['excluded_branch_paid']} excluded (branch pays)"
+                if stats['excluded_branch_paid'] > 0
+                else ''
+            )
             messages.success(
                 request,
                 f"Invoices generated for {billing_month:%B %Y}: "
-                f"{stats['created']} created, {stats['updated']} refreshed, {stats['skipped_paid']} already paid/waived.",
+                f"{stats['created']} created, {stats['updated']} refreshed, "
+                f"{stats['skipped_paid']} already paid/waived{excluded_note}.",
+            )
+            return redirect(f'{request.path}?month={month_param}')
+
+        if action == 'exclude_scheme':
+            scheme_id = request.POST.get('scheme_id')
+            invoice_id = request.POST.get('invoice_id')
+            scheme = None
+            if scheme_id:
+                scheme = get_object_or_404(Scheme, pk=scheme_id)
+            elif invoice_id:
+                inv = get_object_or_404(SchemeBillingInvoice.objects.select_related('scheme'), pk=invoice_id)
+                scheme = inv.scheme
+            if scheme:
+                scheme.billing_paid_by_branch = True
+                scheme.save(update_fields=['billing_paid_by_branch'])
+                deleted_count, _ = SchemeBillingInvoice.objects.filter(
+                    scheme=scheme, billing_month=billing_month, status='UNPAID'
+                ).delete()
+                messages.success(
+                    request,
+                    f'{scheme.name} marked as Branch Pays (excluded from direct scheme billing). '
+                    f'Removed {deleted_count} unpaid invoice(s) for {billing_month:%B %Y}.',
+                )
+            return redirect(f'{request.path}?month={month_param}')
+
+        if action == 'include_scheme':
+            scheme = get_object_or_404(Scheme, pk=request.POST.get('scheme_id'))
+            scheme.billing_paid_by_branch = False
+            scheme.save(update_fields=['billing_paid_by_branch'])
+            messages.success(
+                request,
+                f'{scheme.name} re-enabled for direct scheme billing.',
+            )
+            return redirect(f'{request.path}?month={month_param}')
+
+        if action == 'exclude_branch':
+            branch = get_object_or_404(Branch, pk=request.POST.get('branch_id'))
+            updated_count = Scheme.objects.filter(branch=branch, active=True).update(billing_paid_by_branch=True)
+            deleted_count, _ = SchemeBillingInvoice.objects.filter(
+                scheme__branch=branch, billing_month=billing_month, status='UNPAID'
+            ).delete()
+            messages.success(
+                request,
+                f'{branch.name}: excluded {updated_count} active scheme(s) (Branch Pays) '
+                f'and removed {deleted_count} unpaid invoice(s) for {billing_month:%B %Y}.',
+            )
+            return redirect(f'{request.path}?month={month_param}')
+
+        if action == 'include_branch':
+            branch = get_object_or_404(Branch, pk=request.POST.get('branch_id'))
+            updated_count = Scheme.objects.filter(branch=branch, active=True).update(billing_paid_by_branch=False)
+            messages.success(
+                request,
+                f'{branch.name}: re-enabled direct scheme billing for {updated_count} active scheme(s).',
+            )
+            return redirect(f'{request.path}?month={month_param}')
+
+        if action == 'clear_unpaid_month':
+            deleted_count, _ = SchemeBillingInvoice.objects.filter(
+                billing_month=billing_month, status='UNPAID'
+            ).delete()
+            messages.info(
+                request,
+                f'Cleared {deleted_count} unpaid invoice(s) for {billing_month:%B %Y}. Paid and waived invoices were kept untouched.',
             )
             return redirect(f'{request.path}?month={month_param}')
 
@@ -128,6 +200,31 @@ def scheme_billing_hub(request):
         wa_util_total=Sum('whatsapp_utility_total'),
     )
     usage_total = (totals['sms_total'] or zero) + (totals['wa_auth_total'] or zero) + (totals['wa_util_total'] or zero)
+    unpaid_count = invoices.filter(status='UNPAID').count()
+
+    active_schemes = list(
+        Scheme.objects.select_related('branch')
+        .filter(active=True)
+        .exclude(branch__code='DEMO')
+        .order_by('branch__name', 'name')
+    )
+    excluded_schemes = [s for s in active_schemes if s.billing_paid_by_branch]
+    included_schemes = [s for s in active_schemes if not s.billing_paid_by_branch]
+
+    branch_map = {}
+    for s in active_schemes:
+        if not s.branch_id:
+            continue
+        row = branch_map.setdefault(
+            s.branch_id,
+            {'branch': s.branch, 'total': 0, 'excluded': 0, 'included': 0},
+        )
+        row['total'] += 1
+        if s.billing_paid_by_branch:
+            row['excluded'] += 1
+        else:
+            row['included'] += 1
+    branch_billing_rows = sorted(branch_map.values(), key=lambda r: r['branch'].name.lower())
 
     return render(
         request,
@@ -137,6 +234,10 @@ def scheme_billing_hub(request):
             'billing_month': billing_month,
             'month_param': month_param,
             'invoices': invoices,
+            'unpaid_count': unpaid_count,
+            'excluded_schemes': excluded_schemes,
+            'included_schemes': included_schemes,
+            'branch_billing_rows': branch_billing_rows,
             'summary': {
                 'billed': totals['billed'] or zero,
                 'paid': totals['paid'] or zero,

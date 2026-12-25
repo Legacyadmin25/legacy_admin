@@ -139,3 +139,96 @@ class SchemeSystemBillingTests(TestCase):
         self.client.force_login(self.sm_a)
         dash_paid = self.client.get(dash_url)
         self.assertNotContains(dash_paid, '62001234567')
+
+    def test_branch_pays_exclusion_and_clear_unpaid_month(self):
+        hub_url = reverse('dashboard:scheme_billing_hub')
+        month_param = self.billing_month.strftime('%Y-%m')
+
+        # 1. Generate invoices for scheme_a and scheme_b
+        stats = generate_monthly_invoices_for_all_schemes(self.billing_month)
+        self.assertEqual(stats['created'], 2)
+        self.assertEqual(stats['excluded_branch_paid'], 0)
+
+        # 2. Exclude scheme_a -> flag set, unpaid invoice deleted, scheme_b remains
+        self.client.force_login(self.admin)
+        resp = self.client.post(hub_url, {
+            'action': 'exclude_scheme',
+            'scheme_id': self.scheme_a.pk,
+            'billing_month': month_param,
+        })
+        self.assertEqual(resp.status_code, 302)
+        self.scheme_a.refresh_from_db()
+        self.assertTrue(self.scheme_a.billing_paid_by_branch)
+        self.assertFalse(SchemeBillingInvoice.objects.filter(scheme=self.scheme_a, billing_month=self.billing_month).exists())
+        self.assertTrue(SchemeBillingInvoice.objects.filter(scheme=self.scheme_b, billing_month=self.billing_month).exists())
+
+        # 3. Re-running generation skips excluded scheme_a
+        stats2 = generate_monthly_invoices_for_all_schemes(self.billing_month)
+        self.assertEqual(stats2['excluded_branch_paid'], 1)
+        self.assertFalse(SchemeBillingInvoice.objects.filter(scheme=self.scheme_a, billing_month=self.billing_month).exists())
+
+        # 4. Even if an unpaid invoice exists while billing_paid_by_branch=True, dashboard hides banner
+        temp_inv = SchemeBillingInvoice.objects.create(
+            scheme=self.scheme_a,
+            billing_month=self.billing_month,
+            invoice_number='LC-TEMP-EXCL',
+            due_date=self.billing_month.replace(day=7),
+            base_system_fee=Decimal('250.00'),
+            total_amount=Decimal('250.00'),
+            status='UNPAID',
+        )
+        self.client.force_login(self.sm_a)
+        dash_url = reverse('dashboard:scheme_dashboard', args=[self.scheme_a.pk])
+        dash_resp = self.client.get(dash_url)
+        self.assertEqual(dash_resp.status_code, 200)
+        self.assertNotContains(dash_resp, '62001234567')
+        self.assertNotContains(dash_resp, 'LC-TEMP-EXCL')
+        temp_inv.delete()
+
+        # 5. Re-enable scheme_a
+        self.client.force_login(self.admin)
+        self.client.post(hub_url, {
+            'action': 'include_scheme',
+            'scheme_id': self.scheme_a.pk,
+            'billing_month': month_param,
+        })
+        self.scheme_a.refresh_from_db()
+        self.assertFalse(self.scheme_a.billing_paid_by_branch)
+
+        # 6. Generate both again, then exclude entire branch
+        generate_monthly_invoices_for_all_schemes(self.billing_month)
+        self.assertEqual(SchemeBillingInvoice.objects.filter(billing_month=self.billing_month).count(), 2)
+        self.client.post(hub_url, {
+            'action': 'exclude_branch',
+            'branch_id': self.branch.pk,
+            'billing_month': month_param,
+        })
+        self.scheme_a.refresh_from_db()
+        self.scheme_b.refresh_from_db()
+        self.assertTrue(self.scheme_a.billing_paid_by_branch)
+        self.assertTrue(self.scheme_b.billing_paid_by_branch)
+        self.assertEqual(SchemeBillingInvoice.objects.filter(billing_month=self.billing_month, status='UNPAID').count(), 0)
+
+        # 7. Re-enable entire branch
+        self.client.post(hub_url, {
+            'action': 'include_branch',
+            'branch_id': self.branch.pk,
+            'billing_month': month_param,
+        })
+        self.scheme_a.refresh_from_db()
+        self.scheme_b.refresh_from_db()
+        self.assertFalse(self.scheme_a.billing_paid_by_branch)
+        self.assertFalse(self.scheme_b.billing_paid_by_branch)
+
+        # 8. Generate both, mark scheme_a PAID, clear unpaid month -> scheme_b deleted, scheme_a preserved
+        generate_monthly_invoices_for_all_schemes(self.billing_month)
+        inv_a = SchemeBillingInvoice.objects.get(scheme=self.scheme_a, billing_month=self.billing_month)
+        inv_a.status = 'PAID'
+        inv_a.save(update_fields=['status'])
+
+        self.client.post(hub_url, {
+            'action': 'clear_unpaid_month',
+            'billing_month': month_param,
+        })
+        self.assertTrue(SchemeBillingInvoice.objects.filter(scheme=self.scheme_a, billing_month=self.billing_month, status='PAID').exists())
+        self.assertFalse(SchemeBillingInvoice.objects.filter(scheme=self.scheme_b, billing_month=self.billing_month).exists())

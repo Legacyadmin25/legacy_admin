@@ -39,6 +39,16 @@
           <i class="fa-solid fa-wand-magic-sparkles mr-1.5"></i> Generate / Refresh {{ billing_month|date:"M Y" }} Invoices
         </button>
       </form>
+      {% if unpaid_count > 0 %}
+      <form method="post" onsubmit="return confirm('Delete all {{ unpaid_count }} UNPAID invoice(s) for {{ billing_month|date:"F Y" }}? Paid and waived invoices will be kept untouched.');">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="clear_unpaid_month">
+        <input type="hidden" name="billing_month" value="{{ month_param }}">
+        <button type="submit" class="rounded-lg border border-rose-500/40 bg-rose-50 dark:bg-rose-950/40 px-3.5 py-2 text-sm font-semibold text-rose-700 dark:text-rose-200 hover:bg-rose-100 dark:hover:bg-rose-900/50">
+          <i class="fa-solid fa-trash-can mr-1"></i> Clear Unpaid ({{ unpaid_count }})
+        </button>
+      </form>
+      {% endif %}
     </div>
   </div>
 
@@ -158,6 +168,105 @@
     </form>
   </details>
 
+  <!-- Branch-Paid Scheme Exclusions -->
+  <details class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden" {% if excluded_schemes %}open{% endif %}>
+    <summary class="cursor-pointer select-none px-5 py-3.5 font-semibold text-slate-900 dark:text-white flex items-center justify-between hover:bg-slate-50 dark:hover:bg-slate-800/60">
+      <span>
+        <i class="fa-solid fa-building-shield mr-2 text-amber-500"></i>
+        Branch-Paid Scheme Exclusions ({{ excluded_schemes|length }} excluded)
+      </span>
+      <span class="text-xs font-normal text-slate-500">Skip schemes whose Branch covers the fee</span>
+    </summary>
+    <div class="p-5 border-t border-slate-200 dark:border-slate-800 space-y-5">
+      {% if branch_billing_rows %}
+      <div>
+        <h3 class="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-2">By Branch (Quick Bulk Toggle)</h3>
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+          {% for row in branch_billing_rows %}
+          <div class="rounded-lg border border-slate-200 dark:border-slate-700 p-3 flex items-center justify-between gap-2">
+            <div>
+              <div class="font-medium text-sm text-slate-900 dark:text-white">{{ row.branch.name }}</div>
+              <div class="text-xs text-slate-500">{{ row.excluded }} / {{ row.total }} excluded</div>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              {% if row.included > 0 %}
+              <form method="post" onsubmit="return confirm('Exclude all active schemes in {{ row.branch.name|escapejs }} as Branch Pays and remove their UNPAID {{ billing_month|date:"F Y" }} invoices?');">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="exclude_branch">
+                <input type="hidden" name="billing_month" value="{{ month_param }}">
+                <input type="hidden" name="branch_id" value="{{ row.branch.pk }}">
+                <button type="submit" class="px-2.5 py-1 text-xs font-semibold rounded bg-amber-600 text-white hover:bg-amber-700">
+                  Branch Pays All
+                </button>
+              </form>
+              {% endif %}
+              {% if row.excluded > 0 %}
+              <form method="post">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="include_branch">
+                <input type="hidden" name="billing_month" value="{{ month_param }}">
+                <input type="hidden" name="branch_id" value="{{ row.branch.pk }}">
+                <button type="submit" class="px-2.5 py-1 text-xs font-semibold rounded border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800">
+                  Direct Bill All
+                </button>
+              </form>
+              {% endif %}
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+
+      {% if included_schemes %}
+      <div>
+        <h3 class="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-2">Exclude Single Scheme</h3>
+        <form method="post" class="flex flex-wrap items-center gap-2">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="exclude_scheme">
+          <input type="hidden" name="billing_month" value="{{ month_param }}">
+          <select name="scheme_id" required class="min-w-[260px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
+            <option value="">Select scheme...</option>
+            {% for s in included_schemes %}
+            <option value="{{ s.pk }}">{{ s.name }}{% if s.branch %} ({{ s.branch.name }}){% endif %}</option>
+            {% endfor %}
+          </select>
+          <button type="submit" class="rounded-lg bg-amber-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-amber-700">
+            Exclude Scheme (Branch Pays)
+          </button>
+        </form>
+      </div>
+      {% endif %}
+
+      <div>
+        <h3 class="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-2">Currently Excluded Schemes</h3>
+        {% if excluded_schemes %}
+        <div class="divide-y divide-slate-100 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-700">
+          {% for s in excluded_schemes %}
+          <div class="px-3.5 py-2.5 flex items-center justify-between gap-2 text-sm">
+            <div>
+              <span class="font-medium text-slate-900 dark:text-white">{{ s.name }}</span>
+              <span class="text-xs text-slate-500 ml-1">{{ s.branch.name|default:"-" }}</span>
+            </div>
+            <form method="post">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="include_scheme">
+              <input type="hidden" name="billing_month" value="{{ month_param }}">
+              <input type="hidden" name="scheme_id" value="{{ s.pk }}">
+              <button type="submit" class="px-2.5 py-1 text-xs font-semibold rounded border border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40">
+                Re-enable Direct Billing
+              </button>
+            </form>
+          </div>
+          {% endfor %}
+        </div>
+        {% else %}
+        <p class="text-sm text-slate-500">No schemes are currently excluded. All active non-DEMO schemes will be invoiced directly.</p>
+        {% endif %}
+      </div>
+    </div>
+  </details>
+
   <!-- Invoices Table -->
   <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
     <div class="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
@@ -221,6 +330,18 @@
                     <i class="fa-solid fa-envelope"></i>
                   </button>
                 </form>
+                {% if inv.status == 'UNPAID' %}
+                <form method="post" class="inline" onsubmit="return confirm('Mark {{ inv.scheme.name|escapejs }} as Branch Pays? This excludes it from direct scheme billing and removes this unpaid invoice.');">
+                  {% csrf_token %}
+                  <input type="hidden" name="billing_month" value="{{ month_param }}">
+                  <input type="hidden" name="invoice_id" value="{{ inv.pk }}">
+                  <input type="hidden" name="scheme_id" value="{{ inv.scheme_id }}">
+                  <input type="hidden" name="action" value="exclude_scheme">
+                  <button type="submit" class="px-2.5 py-1 text-xs font-semibold rounded bg-amber-600 text-white hover:bg-amber-700" title="Branch pays for this scheme — exclude from direct invoicing">
+                    Branch Pays
+                  </button>
+                </form>
+                {% endif %}
                 {% if inv.status != 'PAID' %}
                 <form method="post" class="inline">
                   {% csrf_token %}

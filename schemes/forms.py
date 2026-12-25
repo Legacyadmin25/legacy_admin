@@ -14,7 +14,7 @@ class SchemeForm(forms.ModelForm):
             'address', 'city', 'province', 'postal_code',
             'allow_auto_policy_number', 'bypass_otp', 'allow_direct_retail_pricing',
             'allow_eft', 'allow_easypay', 'allow_debit_order', 'allow_payfast',
-            'active',
+            'billing_paid_by_branch', 'active',
             'phone', 'email',
         ]
         widgets = {
@@ -26,6 +26,7 @@ class SchemeForm(forms.ModelForm):
             'allow_easypay': forms.CheckboxInput(attrs={'class': 'form-checkbox h-5 w-5 text-blue-600'}),
             'allow_debit_order': forms.CheckboxInput(attrs={'class': 'form-checkbox h-5 w-5 text-blue-600'}),
             'allow_payfast': forms.CheckboxInput(attrs={'class': 'form-checkbox h-5 w-5 text-emerald-600'}),
+            'billing_paid_by_branch': forms.CheckboxInput(attrs={'class': 'form-checkbox h-5 w-5 text-amber-600'}),
             'active': forms.CheckboxInput(attrs={'class': 'form-checkbox h-5 w-5 text-blue-600'}),
             'bank': forms.Select(attrs={'class': 'w-full px-4 py-2 border rounded bank-select'}),
             'branch_code': forms.TextInput(attrs={'class': 'w-full px-4 py-2 border rounded bg-gray-100', 'readonly': True}),

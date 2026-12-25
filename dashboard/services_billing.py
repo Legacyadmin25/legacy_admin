@@ -178,13 +178,14 @@ def generate_monthly_invoices_for_all_schemes(billing_month: date) -> dict:
     """Generate/refresh invoices for all active non-DEMO schemes for the billing month."""
     month_start = normalize_billing_month(billing_month)
     cfg = SystemBillingSettings.get_solo()
-    schemes = (
+    base_qs = (
         Scheme.objects.select_related('branch')
         .filter(active=True)
         .exclude(branch__code='DEMO')
-        .order_by('name')
     )
-    stats = {'created': 0, 'updated': 0, 'skipped_paid': 0}
+    excluded_branch_paid = base_qs.filter(billing_paid_by_branch=True).count()
+    schemes = base_qs.filter(billing_paid_by_branch=False).order_by('name')
+    stats = {'created': 0, 'updated': 0, 'skipped_paid': 0, 'excluded_branch_paid': excluded_branch_paid}
     for scheme in schemes:
         existing_status = (
             SchemeBillingInvoice.objects.filter(scheme=scheme, billing_month=month_start)

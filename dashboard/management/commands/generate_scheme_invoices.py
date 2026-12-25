@@ -45,10 +45,13 @@ class Command(BaseCommand):
         send_emails = bool(options['email'])
 
         if dry_run:
-            count = Scheme.objects.filter(active=True).exclude(branch__code='DEMO').count()
+            base_qs = Scheme.objects.filter(active=True).exclude(branch__code='DEMO')
+            count = base_qs.filter(billing_paid_by_branch=False).count()
+            excluded = base_qs.filter(billing_paid_by_branch=True).count()
             cfg = SystemBillingSettings.get_solo()
             self.stdout.write(
                 f'[DRY-RUN] Would generate/refresh {count} invoices for {billing_month:%B %Y} '
+                f'({excluded} excluded (branch pays)) '
                 f'(base R{cfg.monthly_system_fee:.2f}, SMS R{cfg.sms_unit_rate:.2f}, '
                 f'WA Auth R{cfg.whatsapp_auth_unit_rate:.2f}, WA Util R{cfg.whatsapp_utility_unit_rate:.2f}).'
             )
@@ -58,7 +61,9 @@ class Command(BaseCommand):
         self.stdout.write(
             self.style.SUCCESS(
                 f"Invoices for {billing_month:%B %Y}: "
-                f"created={stats['created']}, updated={stats['updated']}, skipped_paid={stats['skipped_paid']}"
+                f"created={stats['created']}, updated={stats['updated']}, "
+                f"skipped_paid={stats['skipped_paid']}, "
+                f"excluded_branch_paid={stats['excluded_branch_paid']}"
             )
         )
 
