@@ -1,8 +1,102 @@
 """Live data-quality checks and Scheme-level action-required task builders."""
 
+from datetime import date
 import re
 
 from reports.services import luhn_sa_id_valid
+
+PLACEHOLDER_DOBS = {
+    date(2000, 1, 1),
+    date(1900, 1, 1),
+    date(1900, 1, 2),
+}
+
+
+def _is_missing_or_placeholder_dob(dob) -> bool:
+    return dob is None or dob in PLACEHOLDER_DOBS
+
+
+def _name_tokens(first_name: str, last_name: str) -> set[str]:
+    return {
+        tok
+        for tok in re.split(r'[^a-z]+', f'{first_name or ""} {last_name or ""}'.lower())
+        if len(tok) >= 2
+    }
+
+
+def _find_duplicate_id_conflicts(candidates) -> dict[int, list[dict]]:
+    """
+    Detect valid 13-digit SA IDs shared across different people on separate active policies.
+    Entries sharing at least one name token (e.g. dual-covered dependents with minor spelling
+    differences) are skipped so only genuine cross-person conflicts are surfaced.
+    """
+    by_id: dict[str, list[dict]] = {}
+    for policy in candidates:
+        member = getattr(policy, 'member', None)
+        pol_no = policy.effective_policy_number
+        if member:
+            id_no = (member.id_number or '').strip()
+            if re.fullmatch(r'\d{13}', id_no):
+                by_id.setdefault(id_no, []).append({
+                    'policy_pk': policy.pk,
+                    'policy_number': pol_no,
+                    'tab': 'personal',
+                    'name': f'{member.first_name} {member.last_name}'.strip() or 'Main Member',
+                    'tokens': _name_tokens(member.first_name, member.last_name),
+                })
+
+            if (member.spouse_first_name or '').strip():
+                sp_id = (member.spouse_id_number or '').strip()
+                if re.fullmatch(r'\d{13}', sp_id):
+                    sp_fn = member.spouse_first_name
+                    sp_ln = member.spouse_last_name
+                    by_id.setdefault(sp_id, []).append({
+                        'policy_pk': policy.pk,
+                        'policy_number': pol_no,
+                        'tab': 'dependents',
+                        'name': f'{sp_fn} {sp_ln}'.strip() or 'Spouse',
+                        'tokens': _name_tokens(sp_fn, sp_ln),
+                    })
+
+        for dep in policy.dependents.all():
+            dep_id = (dep.id_number or '').strip()
+            if re.fullmatch(r'\d{13}', dep_id):
+                by_id.setdefault(dep_id, []).append({
+                    'policy_pk': policy.pk,
+                    'policy_number': pol_no,
+                    'tab': 'dependents',
+                    'name': f'{dep.first_name} {dep.last_name}'.strip() or 'Dependent',
+                    'tokens': _name_tokens(dep.first_name, dep.last_name),
+                })
+
+    conflicts: dict[int, list[dict]] = {}
+    seen_policy_id: set[tuple[int, str]] = set()
+    for id_no, entries in by_id.items():
+        if len({e['policy_pk'] for e in entries}) < 2:
+            continue
+        for i in range(len(entries)):
+            a = entries[i]
+            if not a['tokens']:
+                continue
+            for j in range(i + 1, len(entries)):
+                b = entries[j]
+                if a['policy_pk'] == b['policy_pk'] or not b['tokens']:
+                    continue
+                if a['tokens'] & b['tokens']:
+                    continue
+                for entry, other in ((a, b), (b, a)):
+                    key = (entry['policy_pk'], id_no)
+                    if key in seen_policy_id:
+                        continue
+                    seen_policy_id.add(key)
+                    conflicts.setdefault(entry['policy_pk'], []).append({
+                        'code': 'duplicate_id_conflict',
+                        'severity': 'error',
+                        'tab': entry['tab'],
+                        'label': f"Duplicate ID Conflict: {entry['name']}",
+                        'detail': f"ID '{id_no}' is also recorded for {other['name']} on policy {other['policy_number']}.",
+                    })
+    return conflicts
 
 
 def is_valid_sa_cell(phone: str) -> bool:
@@ -97,7 +191,7 @@ def get_policy_data_issues(policy, dependents=None):
     for dep in deps:
         dep_name = f"{dep.first_name} {dep.last_name}".strip() or 'Dependent'
         dep_id = (dep.id_number or '').strip()
-        if not dep.date_of_birth:
+        if _is_missing_or_placeholder_dob(dep.date_of_birth):
             if dep_id:
                 if not re.fullmatch(r'\d{13}', dep_id) or not luhn_sa_id_valid(dep_id):
                     issues.append({
@@ -107,6 +201,14 @@ def get_policy_data_issues(policy, dependents=None):
                         'label': f'Invalid Dependent ID: {dep_name}',
                         'detail': f"Dependent ID '{dep_id}' failed SA ID checksum validation.",
                     })
+            elif dep.date_of_birth in PLACEHOLDER_DOBS:
+                issues.append({
+                    'code': 'missing_dep_id_dob',
+                    'severity': 'error',
+                    'tab': 'dependents',
+                    'label': f'Missing Dependent ID: {dep_name}',
+                    'detail': 'Add a valid 13-digit SA ID number and real date of birth for this dependent (placeholder DOB on file).',
+                })
             else:
                 issues.append({
                     'code': 'missing_dep_id_dob',
@@ -130,17 +232,19 @@ def get_policy_data_issues(policy, dependents=None):
 
 def build_scheme_action_tasks(policies_qs, limit=25):
     """Scan active/in-force policies under a Scheme and summarize members needing fixes."""
-    candidates = (
+    candidates = list(
         policies_qs.exclude(status__in=['cancelled', 'claimed'])
         .select_related('member', 'plan')
         .prefetch_related('dependents')
     )
+    dup_conflicts = _find_duplicate_id_conflicts(candidates)
     tasks = []
     id_error_count = 0
     missing_contact_count = 0
 
     for policy in candidates:
         issues = get_policy_data_issues(policy, dependents=list(policy.dependents.all()))
+        issues.extend(dup_conflicts.get(policy.pk, []))
         if not issues:
             continue
 

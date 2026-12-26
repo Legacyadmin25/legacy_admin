@@ -503,6 +503,101 @@ class DashboardRoleAndFinancialWaterfallTests(TestCase):
         self.assertEqual(resp_after.context['scheme_action_tasks']['total_policies_with_issues'], 0)
         self.assertNotContains(resp_after, 'Action Required &mdash; Member Details to Fix')
 
+    def test_scheme_dashboard_flags_placeholder_dob_dependents_and_duplicate_id_conflicts(self):
+        from members.models import Dependent
+
+        # Clean both main members and assign a conflicting valid ID on pol_a1 vs a dependent on pol_a2
+        m1 = self.pol_a1.member
+        m1.first_name = 'Johannah'
+        m1.last_name = 'Dlamini'
+        m1.id_number = '9507125485081'
+        m1.phone_number = '0821111111'
+        m1.physical_address_line_1 = '10 Main Road'
+        m1.physical_address_city = 'Port Shepstone'
+        m1.save()
+
+        m2 = self.pol_a2.member
+        m2.id_number = '8501015009086'
+        m2.phone_number = '0822222222'
+        m2.physical_address_line_1 = '22 Oak Ave'
+        m2.physical_address_city = 'Durban'
+        m2.save()
+
+        # Dependent with placeholder DOB and missing ID + invalid ID on pol_a2
+        dep_missing = Dependent.objects.create(
+            policy=self.pol_a2,
+            relationship='Extended Family',
+            first_name='Thomas',
+            last_name='Maphangela',
+            id_number='',
+            date_of_birth=date(2000, 1, 1),
+        )
+        dep_invalid = Dependent.objects.create(
+            policy=self.pol_a2,
+            relationship='Child',
+            first_name='Prince',
+            last_name='Masombuka',
+            id_number='0691235990087',
+            date_of_birth=date(2000, 1, 1),
+        )
+        # Different person sharing Johannah's valid 13-digit SA ID -> MUST flag conflict on both policies
+        dep_conflict = Dependent.objects.create(
+            policy=self.pol_a2,
+            relationship='Extended Family',
+            first_name='Mlungisi',
+            last_name='Mtshweni',
+            id_number='9507125485081',
+            date_of_birth=date(1995, 7, 12),
+        )
+        # Same person dual-covered on both policies (shared name token 'bafana') -> MUST NOT flag conflict
+        Dependent.objects.create(
+            policy=self.pol_a1,
+            relationship='Child',
+            first_name='Bafana',
+            last_name='Ndlovu',
+            id_number='0601225719082',
+            date_of_birth=date(2006, 1, 22),
+        )
+        Dependent.objects.create(
+            policy=self.pol_a2,
+            relationship='Child',
+            first_name='Bafana',
+            last_name='Donald',
+            id_number='0601225719082',
+            date_of_birth=date(2006, 1, 22),
+        )
+
+        self.client.force_login(self.scheme_manager)
+        dash_url = reverse('dashboard:scheme_dashboard', kwargs={'scheme_id': self.scheme_a1.pk})
+        resp = self.client.get(dash_url)
+        self.assertEqual(resp.status_code, 200)
+        tasks = {t['policy'].pk: t for t in resp.context['scheme_action_tasks']['tasks']}
+        self.assertEqual(set(tasks.keys()), {self.pol_a1.pk, self.pol_a2.pk})
+
+        pol1_labels = {i['label'] for i in tasks[self.pol_a1.pk]['issues']}
+        pol2_labels = {i['label'] for i in tasks[self.pol_a2.pk]['issues']}
+        self.assertIn('Duplicate ID Conflict: Johannah Dlamini', pol1_labels)
+        self.assertIn('Duplicate ID Conflict: Mlungisi Mtshweni', pol2_labels)
+        self.assertIn('Missing Dependent ID: Thomas Maphangela', pol2_labels)
+        self.assertIn('Invalid Dependent ID: Prince Masombuka', pol2_labels)
+        self.assertFalse(any('Bafana' in lbl for lbl in pol1_labels | pol2_labels))
+        self.assertGreaterEqual(tasks[self.pol_a2.pk]['error_count'], 3)
+
+        # Fix the 3 dependent issues -> both policies clear from the banner
+        dep_missing.id_number = '8001015009087'
+        dep_missing.date_of_birth = date(1980, 1, 1)
+        dep_missing.save()
+        dep_invalid.id_number = '0601015009088'
+        dep_invalid.date_of_birth = date(2006, 1, 1)
+        dep_invalid.save()
+        dep_conflict.id_number = '9001015009087'
+        dep_conflict.date_of_birth = date(1990, 1, 1)
+        dep_conflict.save()
+
+        resp_after = self.client.get(dash_url)
+        self.assertEqual(resp_after.status_code, 200)
+        self.assertEqual(resp_after.context['scheme_action_tasks']['total_policies_with_issues'], 0)
+
     # ── 9. Query-Count & Master-Plan Regression Test ──────────────────────────
     def test_build_financial_snapshot_avoids_master_plan_n_plus_one(self):
         from django.db import connection

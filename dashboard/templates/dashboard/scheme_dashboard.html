@@ -267,8 +267,13 @@
           Action Required &mdash; Member Details to Fix ({{ scheme_action_tasks.total_policies_with_issues }})
         </h2>
         <p class="text-xs text-slate-300 mt-0.5">
-          Policies with missing cell numbers, missing addresses, or invalid/bypassed ID numbers. Each task clears automatically once fixed.
+          Policies with missing cell numbers, missing addresses, or invalid/missing/duplicate ID numbers. Each task clears automatically once fixed.
         </p>
+        {% if scheme_action_tasks.missing_contact_count %}
+        <p class="text-[11px] text-amber-200/90 mt-1">
+          Please enter each client&rsquo;s own cellphone number (not the scheme number) &mdash; we will never contact your clients unless you send them arrears or lapsed notices.
+        </p>
+        {% endif %}
       </div>
       <div class="flex flex-wrap gap-2 text-xs">
         {% if scheme_action_tasks.id_error_count %}
