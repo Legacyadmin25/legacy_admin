@@ -21,6 +21,41 @@ from members.services_policy_pricing import build_statutory_child_tier_specs
 from schemes.management.commands.import_agape_old_mutual_plans import _resolve_target_scheme
 from schemes.models import Plan
 
+
+def _derive_sa_id_dob(raw_id):
+    """Return (id13, dob) from a valid (possibly zero-stripped) SA ID, else (None, None)."""
+    digits = ''.join(ch for ch in str(raw_id or '') if ch.isdigit())
+    if not (10 <= len(digits) <= 13):
+        return (None, None)
+    id13 = digits.zfill(13)
+
+    # SA ID Luhn checksum
+    total = 0
+    for i, ch in enumerate(reversed(id13)):
+        d = int(ch)
+        if i % 2 == 1:
+            d *= 2
+            if d > 9:
+                d -= 9
+        total += d
+    if total % 10 != 0:
+        return (None, None)
+
+    yy, mm, dd = int(id13[0:2]), int(id13[2:4]), int(id13[4:6])
+    today = date.today()
+    year = (2000 + yy) if yy <= (today.year % 100) else (1900 + yy)
+    try:
+        dob = date(year, mm, dd)
+    except ValueError:
+        return (None, None)
+    if dob > today:
+        try:
+            dob = date(1900 + yy, mm, dd)
+        except ValueError:
+            return (None, None)
+    return (id13, dob)
+
+
 # All R10 000 UIS plans are upgraded to R15 000 Agape OMCNT plans as requested.
 UIS_TO_OMCNT_PLAN = {
     'Member Only (18-64) 10000': 'OMCNT SINGLE MEMBER - (18 - 64) - R15 000',
@@ -447,6 +482,8 @@ class Command(BaseCommand):
             already_ok = 0
             dep_covers_updated = 0
             dep_prems_zeroed = 0
+            dobs_fixed = 0
+            ids_padded = 0
             missing_pols = []
             plan_counts = {}
 
@@ -459,7 +496,7 @@ class Command(BaseCommand):
                 ).quantize(Decimal('0.01'))
 
                 pol = (
-                    Policy.objects.select_related('plan')
+                    Policy.objects.select_related('plan', 'member')
                     .filter(scheme=scheme)
                     .filter(Q(policy_number__iexact=pol_no) | Q(membership_number__iexact=pol_no))
                     .first()
@@ -479,6 +516,44 @@ class Command(BaseCommand):
                     pol.save(update_fields=['plan', 'cover_amount', 'premium_amount'])
                     updated += 1
                     plan_counts[omcnt_name] = plan_counts.get(omcnt_name, 0) + 1
+
+                # Repair placeholder (<=1905) / missing DOBs and zero-stripped SA IDs on member & inline spouse
+                if pol.member_id:
+                    member_updates = {}
+                    raw_mem_id = (pol.member.id_number or '').strip()
+                    id13, dob = _derive_sa_id_dob(raw_mem_id)
+                    if dob and (pol.member.date_of_birth is None or pol.member.date_of_birth.year <= 1905):
+                        member_updates['date_of_birth'] = dob
+                        dobs_fixed += 1
+                    if id13 and raw_mem_id.isdigit() and len(raw_mem_id) < 13:
+                        member_updates['id_number'] = id13
+                        ids_padded += 1
+
+                    raw_sp_id = (pol.member.spouse_id_number or '').strip()
+                    sp_id13, sp_dob = _derive_sa_id_dob(raw_sp_id)
+                    if sp_dob and (pol.member.spouse_date_of_birth is None or pol.member.spouse_date_of_birth.year <= 1905):
+                        member_updates['spouse_date_of_birth'] = sp_dob
+                        dobs_fixed += 1
+                    if sp_id13 and raw_sp_id.isdigit() and len(raw_sp_id) < 13:
+                        member_updates['spouse_id_number'] = sp_id13
+                        ids_padded += 1
+
+                    if member_updates:
+                        Member.objects.filter(pk=pol.member_id).update(**member_updates)
+
+                # Repair placeholder (<=1905) / missing DOBs and zero-stripped SA IDs on dependents
+                for dep in pol.dependents.all():
+                    raw_dep_id = (dep.id_number or '').strip()
+                    dep_id13, dep_dob = _derive_sa_id_dob(raw_dep_id)
+                    dep_updates = {}
+                    if dep_dob and (dep.date_of_birth is None or dep.date_of_birth.year <= 1905):
+                        dep_updates['date_of_birth'] = dep_dob
+                        dobs_fixed += 1
+                    if dep_id13 and raw_dep_id.isdigit() and len(raw_dep_id) < 13:
+                        dep_updates['id_number'] = dep_id13
+                        ids_padded += 1
+                    if dep_updates:
+                        Dependent.objects.filter(pk=dep.pk).update(**dep_updates)
 
                 # Normalize 'A Spouse' -> 'Spouse' and zero out stale premiums on included Spouse / Child dependents
                 Dependent.objects.filter(policy=pol, relationship__iexact='A Spouse').update(relationship='Spouse')
@@ -647,7 +722,7 @@ class Command(BaseCommand):
             self.stdout.write(
                 f'Policy matching: updated={updated}, already_ok={already_ok}, '
                 f'missing_in_db={len(missing_pols)}, dep_covers_updated={dep_covers_updated}, '
-                f'dep_prems_zeroed={dep_prems_zeroed}'
+                f'dep_prems_zeroed={dep_prems_zeroed}, dobs_fixed={dobs_fixed}, ids_padded={ids_padded}'
             )
             if plan_counts:
                 self.stdout.write('Updated breakdown:')

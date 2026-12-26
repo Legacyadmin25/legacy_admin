@@ -8,6 +8,7 @@ from django.test import TestCase
 from branches.models import Bank, Branch
 from members.models import Dependent, Member, Policy
 from schemes.management.commands.import_agape_old_mutual_plans import AGAPE_OLD_MUTUAL_PLANS
+from schemes.management.commands.match_agape_old_mutual_policies import _derive_sa_id_dob
 from schemes.models import Plan, Scheme
 from settings_app.models import PlanMemberTier
 
@@ -256,14 +257,28 @@ class AgapeOldMutualPlansTests(TestCase):
         ms15 = Plan.objects.get(scheme=self.agape, name='OMCNT MEMBER + SPOUSE PLAN - (18 - 64) - R15 000')
         self.assertFalse(PlanMemberTier.objects.filter(plan=ms15, user_type='Child').exists())
 
+        # Verify SA ID -> DOB derivation including zero-stripped IDs
+        self.assertEqual(_derive_sa_id_dob('602190414089'), ('0602190414089', date(2006, 2, 19)))
+        self.assertEqual(_derive_sa_id_dob('1005310342082'), ('1005310342082', date(2010, 5, 31)))
+
+        # Simulate placeholder 1900-01-02 DOB on ABS1400 main member (SA ID 6508170214080 -> 1965-08-17)
+        Member.objects.filter(pk=pol_objs['ABS1400'].member_id).update(date_of_birth=date(1900, 1, 2))
+
         # Add the 4 active extended dependents + 1 child on ABS000092 (R10k -> R15k upgrade)
         # + 1 stale Spouse dependent on ABS000047 (R10k -> R15k upgrade) with non-zero premium R31.35
+        # + Shakira Davids on ABS1407 with placeholder DOB 1900-01-02 and stale R79.00 premium
         Dependent.objects.bulk_create([
             Dependent(
                 policy=pol_objs['ABS1389'], relationship='Extended Family',
                 first_name='Salome', last_name='Constable', id_number='5706300136089',
                 gender='Female', date_of_birth=date(1957, 6, 30),
                 cover_amount=Decimal('10000.00'), premium_amount=Decimal('58.00'),
+            ),
+            Dependent(
+                policy=pol_objs['ABS1407'], relationship='Child',
+                first_name='Shakira', last_name='Davids', id_number='1005310342082',
+                gender='Female', date_of_birth=date(1900, 1, 2),
+                cover_amount=Decimal('15000.00'), premium_amount=Decimal('79.00'),
             ),
             Dependent(
                 policy=pol_objs['ABS000047'], relationship='A Spouse',
@@ -310,13 +325,21 @@ class AgapeOldMutualPlansTests(TestCase):
         call_command('match_agape_old_mutual_policies', apply=True, stdout=out_apply)
         self.assertIn('updated=11', out_apply.getvalue())
         self.assertIn('dep_covers_updated=2', out_apply.getvalue())
-        self.assertIn('dep_prems_zeroed=1', out_apply.getvalue())
+        self.assertIn('dep_prems_zeroed=2', out_apply.getvalue())
+        self.assertIn('dobs_fixed=2', out_apply.getvalue())
         self.assertIn('created=4', out_apply.getvalue())
         self.assertIn('dependent_rows_removed=4', out_apply.getvalue())
 
         sp_dep = Dependent.objects.get(policy=pol_objs['ABS000047'], relationship='Spouse')
         self.assertEqual(sp_dep.premium_amount, Decimal('0.00'))
         self.assertEqual(sp_dep.cover_amount, Decimal('15000.00'))
+
+        # Placeholder 1900-01-02 DOBs repaired from SA ID numbers
+        arceda = Member.objects.get(pk=pol_objs['ABS1400'].member_id)
+        self.assertEqual(arceda.date_of_birth, date(1965, 8, 17))
+        shakira = Dependent.objects.get(policy=pol_objs['ABS1407'], first_name='Shakira')
+        self.assertEqual(shakira.date_of_birth, date(2010, 5, 31))
+        self.assertEqual(shakira.premium_amount, Decimal('0.00'))
 
         expected = {
             'ABS000017': ('OMCNT SINGLE MEMBER - (18 - 64) - R15 000', Decimal('38.00')),
@@ -363,8 +386,8 @@ class AgapeOldMutualPlansTests(TestCase):
         self.assertEqual(ext3.plan.name, 'OMCNT SINGLE MEMBER - (18 - 64) - R15 000')
         self.assertEqual(ext3.premium_amount, Decimal('38.00'))
 
-        # Active child on ABS000092 and included Spouse on ABS000047 remain; all 4 extended dependents removed
-        self.assertEqual(Dependent.objects.filter(policy__scheme=self.agape).count(), 2)
+        # Active child on ABS000092, Shakira on ABS1407, and included Spouse on ABS000047 remain; all 4 extended dependents removed
+        self.assertEqual(Dependent.objects.filter(policy__scheme=self.agape).count(), 3)
         self.assertEqual(
             Dependent.objects.filter(policy__scheme=self.agape, relationship__icontains='extended').count(),
             0,
@@ -374,4 +397,5 @@ class AgapeOldMutualPlansTests(TestCase):
         out_re = io.StringIO()
         call_command('match_agape_old_mutual_policies', apply=True, stdout=out_re)
         self.assertIn('updated=0, already_ok=11', out_re.getvalue())
+        self.assertIn('dobs_fixed=0', out_re.getvalue())
         self.assertIn('created=0, updated=4', out_re.getvalue())
