@@ -22,7 +22,9 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from branches.models import Branch
+from schemes.models import Plan
 from schemes.services_plan_excel import import_executive_master_workbook
+from settings_app.models import PlanMemberTier
 
 
 RMA3_UNDERWRITER = 'RAND MUTUAL ASSURANCE'
@@ -216,7 +218,8 @@ def build_rma3_workbook_bytes() -> bytes:
         'Policy Type Name',
         'Policy Type Code',
         'Underwriter Premium',
-        'Branch Premium',
+        'Binder / Branch Rate',
+        'Wholesale Rate',
         'Joining Fee',
         'Waiting Period (months)',
         'Maximum Members',
@@ -272,6 +275,7 @@ def build_rma3_workbook_bytes() -> bytes:
                 f'RMA3 EXTENDED MEMBER ({age_from} - {age_to}) {cover_label}',
                 f'RMA3EXT{code_age}{code_suffix}',
                 float(uw_prem),
+                float(uw_prem),
                 float(branch_prem),
                 0, 3, 1, 'STANDARD',
                 cover_amt, cover_amt,
@@ -292,6 +296,7 @@ def build_rma3_workbook_bytes() -> bytes:
                     grp['plan_type'],
                     plan_name,
                     plan_code,
+                    float(Decimal(uw_str)),
                     float(Decimal(uw_str)),
                     float(Decimal(br_str)),
                     0, 3, grp['max_members'], 'STANDARD',
@@ -416,6 +421,85 @@ class Command(BaseCommand):
                         stdout=self.stdout,
                         stderr=self.stderr,
                     )
+
+                # Propagate updated UW / Binder / Wholesale rates from RMA3 master plans onto derived
+                # scheme plans and extended tiers while preserving any custom retail selling prices.
+                derived_plans = list(
+                    Plan.objects.select_related('master_plan')
+                    .filter(
+                        is_master_template=False,
+                        master_plan__isnull=False,
+                        underwriter__iexact=RMA3_UNDERWRITER,
+                        scheme__branch=branch,
+                    )
+                )
+                plans_to_update = []
+                master_ids = set()
+                for dp in derived_plans:
+                    mp = dp.master_plan
+                    master_ids.add(mp.pk)
+                    m_uw = Decimal(mp.main_uw_premium or 0).quantize(Decimal('0.01'))
+                    m_bnd = Decimal(mp.binder_rate or 0).quantize(Decimal('0.01'))
+                    m_ws = Decimal(mp.wholesale_rate or 0).quantize(Decimal('0.01'))
+                    d_uw = Decimal(dp.main_uw_premium or 0).quantize(Decimal('0.01'))
+                    d_bnd = Decimal(dp.binder_rate or 0).quantize(Decimal('0.01'))
+                    d_ws = Decimal(dp.wholesale_rate or 0).quantize(Decimal('0.01'))
+                    d_ret = Decimal(dp.main_premium or dp.premium or 0).quantize(Decimal('0.01'))
+                    new_ret = d_ret if d_ret >= m_ws else m_ws
+                    if d_uw != m_uw or d_bnd != m_bnd or d_ws != m_ws or d_ret != new_ret:
+                        dp.main_uw_premium = m_uw
+                        dp.binder_rate = m_bnd
+                        dp.wholesale_rate = m_ws
+                        dp.main_premium = new_ret
+                        dp.premium = new_ret
+                        plans_to_update.append(dp)
+                if plans_to_update:
+                    Plan.objects.bulk_update(
+                        plans_to_update,
+                        ['main_uw_premium', 'binder_rate', 'wholesale_rate', 'main_premium', 'premium'],
+                        batch_size=200,
+                    )
+
+                tiers_to_update = []
+                if master_ids:
+                    master_tier_map = {}
+                    for mt in PlanMemberTier.objects.filter(plan_id__in=master_ids):
+                        cov_key = Decimal(mt.cover or 0).quantize(Decimal('0.01'))
+                        key = (mt.plan_id, (mt.user_type or '').strip(), mt.age_from, mt.age_to, cov_key)
+                        master_tier_map[key] = mt
+
+                    dp_to_mp = {dp.pk: dp.master_plan_id for dp in derived_plans}
+                    for dt in PlanMemberTier.objects.filter(plan_id__in=list(dp_to_mp.keys())):
+                        mp_id = dp_to_mp.get(dt.plan_id)
+                        cov_key = Decimal(dt.cover or 0).quantize(Decimal('0.01'))
+                        mt = master_tier_map.get((mp_id, (dt.user_type or '').strip(), dt.age_from, dt.age_to, cov_key))
+                        if not mt:
+                            continue
+                        m_uw = Decimal(mt.underwriter_premium or 0).quantize(Decimal('0.01'))
+                        m_bnd = Decimal(mt.binder_rate or 0).quantize(Decimal('0.01'))
+                        m_ws = Decimal(mt.wholesale_rate or 0).quantize(Decimal('0.01'))
+                        d_uw = Decimal(dt.underwriter_premium or 0).quantize(Decimal('0.01'))
+                        d_bnd = Decimal(dt.binder_rate or 0).quantize(Decimal('0.01'))
+                        d_ws = Decimal(dt.wholesale_rate or 0).quantize(Decimal('0.01'))
+                        d_prem = Decimal(dt.premium or 0).quantize(Decimal('0.01'))
+                        new_prem = d_prem if d_prem >= m_ws else m_ws
+                        if d_uw != m_uw or d_bnd != m_bnd or d_ws != m_ws or d_prem != new_prem:
+                            dt.underwriter_premium = m_uw
+                            dt.binder_rate = m_bnd
+                            dt.wholesale_rate = m_ws
+                            dt.premium = new_prem
+                            tiers_to_update.append(dt)
+                    if tiers_to_update:
+                        PlanMemberTier.objects.bulk_update(
+                            tiers_to_update,
+                            ['underwriter_premium', 'binder_rate', 'wholesale_rate', 'premium'],
+                            batch_size=500,
+                        )
+
+                self.stdout.write(
+                    f'Synced derived RMA3 scheme plans: plans_updated={len(plans_to_update)}, '
+                    f'tiers_updated={len(tiers_to_update)}'
+                )
 
         if apply:
             with transaction.atomic():

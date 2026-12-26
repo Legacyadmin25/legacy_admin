@@ -96,27 +96,31 @@ class RMA3CatalogImportAndChildOverflowTests(TestCase):
         self.assertEqual(lggs_scheme_plans.count(), 72)
         self.assertEqual(tfsg_scheme_plans.count(), 72)
 
-        # Spot-check rates (UW vs Branch Premium) & Sheet 2 rules on each plan group
+        # Spot-check rates (UW == Binder, Wholesale == UW + 30% branch rate) & Sheet 2 rules on each plan group
         sm = lggs_masters.get(template_code='RMA3SM1864R10K')
         self.assertEqual(sm.main_uw_premium, Decimal('26.50'))
-        self.assertEqual(sm.binder_rate, Decimal('34.00'))
+        self.assertEqual(sm.binder_rate, Decimal('26.50'))
+        self.assertEqual(sm.wholesale_rate, Decimal('34.00'))
         self.assertEqual((sm.spouses_allowed, sm.children_allowed, sm.extended_allowed), (0, 0, 20))
         self.assertEqual(sm.waiting_period, 3)
         self.assertEqual(sm.lapse_period, 2)
 
         sp = lggs_masters.get(template_code='RMA3SP6574R50K')
         self.assertEqual(sp.main_uw_premium, Decimal('545.32'))
-        self.assertEqual(sp.binder_rate, Decimal('709.00'))
+        self.assertEqual(sp.binder_rate, Decimal('545.32'))
+        self.assertEqual(sp.wholesale_rate, Decimal('709.00'))
         self.assertEqual((sp.spouses_allowed, sp.children_allowed, sp.extended_allowed), (0, 6, 20))
 
         ms = lggs_masters.get(template_code='RMA3MS6574R30K')
         self.assertEqual(ms.main_uw_premium, Decimal('349.00'))
-        self.assertEqual(ms.binder_rate, Decimal('454.00'))
+        self.assertEqual(ms.binder_rate, Decimal('349.00'))
+        self.assertEqual(ms.wholesale_rate, Decimal('454.00'))
         self.assertEqual((ms.spouses_allowed, ms.children_allowed, ms.extended_allowed), (1, 0, 20))
 
         fam10 = lggs_masters.get(template_code='RMA3FAM1864R10K')
         self.assertEqual(fam10.main_uw_premium, Decimal('63.59'))
-        self.assertEqual(fam10.binder_rate, Decimal('83.00'))
+        self.assertEqual(fam10.binder_rate, Decimal('63.59'))
+        self.assertEqual(fam10.wholesale_rate, Decimal('83.00'))
         self.assertEqual((fam10.spouses_allowed, fam10.children_allowed, fam10.extended_allowed), (1, 6, 20))
 
         # Extended tiers on R10k plan are capped at R10k (5 age bands x 1 cover = 5 extended tiers)
@@ -127,7 +131,8 @@ class RMA3CatalogImportAndChildOverflowTests(TestCase):
         self.assertEqual(ext_tiers_10k.count(), 5)
         ext_child_10k = ext_tiers_10k.get(user_type='Extended Child', age_from=0, age_to=17)
         self.assertEqual(ext_child_10k.underwriter_premium, Decimal('5.88'))
-        self.assertEqual(ext_child_10k.binder_rate, Decimal('8.00'))
+        self.assertEqual(ext_child_10k.binder_rate, Decimal('5.88'))
+        self.assertEqual(ext_child_10k.wholesale_rate, Decimal('8.00'))
         self.assertEqual(ext_child_10k.premium, Decimal('8.00'))
 
         # Extended tiers on R50k plan include all 25 extended tiers (R10k..R30k across 5 age bands)
@@ -138,11 +143,32 @@ class RMA3CatalogImportAndChildOverflowTests(TestCase):
         )
         self.assertEqual(ext_tiers_50k.count(), 25)
 
-        # 3. Re-running --apply is idempotent (no duplicate plans)
+        # Simulate stale derived scheme plan + extended tier on TFSG with custom retail price
+        tfsg_sm = tfsg_scheme_plans.get(template_code='RMA3SM1864R10K')
+        tfsg_sm.binder_rate = Decimal('34.00')
+        tfsg_sm.main_premium = Decimal('45.00')
+        tfsg_sm.premium = Decimal('45.00')
+        tfsg_sm.save(update_fields=['binder_rate', 'main_premium', 'premium'])
+        tfsg_ext = PlanMemberTier.objects.get(
+            plan=tfsg_sm, user_type='Extended Child', age_from=0, age_to=17
+        )
+        tfsg_ext.binder_rate = Decimal('8.00')
+        tfsg_ext.save(update_fields=['binder_rate'])
+
+        # 3. Re-running --apply is idempotent, repairs stale binder_rate, and preserves custom retail
         call_command('import_rma3_catalog', branches='LGGS,TFSG', apply=True, stdout=io.StringIO())
         self.assertEqual(lggs_masters.count(), 72)
         self.assertEqual(lggs_scheme_plans.count(), 72)
         self.assertEqual(tfsg_scheme_plans.count(), 72)
+
+        tfsg_sm.refresh_from_db()
+        self.assertEqual(tfsg_sm.binder_rate, Decimal('26.50'))
+        self.assertEqual(tfsg_sm.wholesale_rate, Decimal('34.00'))
+        self.assertEqual(tfsg_sm.main_premium, Decimal('45.00'))
+        self.assertEqual(tfsg_sm.premium, Decimal('45.00'))
+        tfsg_ext.refresh_from_db()
+        self.assertEqual(tfsg_ext.binder_rate, Decimal('5.88'))
+        self.assertEqual(tfsg_ext.wholesale_rate, Decimal('8.00'))
 
     def test_seventh_and_eighth_child_overflow_to_extended_rates_by_age(self):
         call_command('import_rma3_catalog', branches='LGGS', apply=True, stdout=io.StringIO())
