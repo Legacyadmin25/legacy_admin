@@ -87,24 +87,24 @@ class OutstandingPoliciesAndPhoneVerifyTests(TestCase):
                 premium_amount=plan.premium,
             )
 
-        # Billing cycle tested: 2026-12
-        self.pol_paid = _make_pol(self.scheme_a, self.plan_a, 'ALP-PAID', 'Paid', '0821110001', date(2026, 8, 1))
-        self.pol_due = _make_pol(self.scheme_a, self.plan_a, 'ALP-DUE', 'Due', '0821110002', date(2026, 8, 1))
-        self.pol_grace = _make_pol(self.scheme_a, self.plan_a, 'ALP-GRACE', 'Grace', '0821110003', date(2026, 8, 1))
-        self.pol_lapsed = _make_pol(self.scheme_a, self.plan_a, 'ALP-LAPSE', 'Lapse', '0821110004', date(2026, 8, 1))
-        self.pol_scheme_phone = _make_pol(self.scheme_a, self.plan_a, 'ALP-SCHNO', 'BadPhone', '0115550100', date(2026, 12, 1))
-        self.pol_future = _make_pol(self.scheme_a, self.plan_a, 'ALP-FUT', 'Future', '0821110005', date(2027, 1, 1))
-        self.pol_cancelled = _make_pol(self.scheme_a, self.plan_a, 'ALP-CAN', 'Cancel', '0821110006', date(2026, 8, 1), status='cancelled')
-        self.pol_other = _make_pol(self.scheme_b, self.plan_b, 'BET-001', 'Other', '0822220001', date(2026, 8, 1))
+        # Billing cycle tested: 2027-03 (with LEGACYCORE_BILLING_START_DATE=2027-01-01)
+        self.pol_paid = _make_pol(self.scheme_a, self.plan_a, 'ALP-PAID', 'Paid', '0821110001', date(2024, 6, 1))
+        self.pol_due = _make_pol(self.scheme_a, self.plan_a, 'ALP-DUE', 'Due', '0821110002', date(2024, 6, 1))
+        self.pol_grace = _make_pol(self.scheme_a, self.plan_a, 'ALP-GRACE', 'Grace', '0821110003', date(2024, 6, 1))
+        # Unpaid since historical 2024 inception -> 3 months from Jan 2027 -> lapsed in 2027-03
+        self.pol_lapsed = _make_pol(self.scheme_a, self.plan_a, 'ALP-LAPSE', 'Lapse', '0821110004', date(2024, 6, 1))
+        self.pol_scheme_phone = _make_pol(self.scheme_a, self.plan_a, 'ALP-SCHNO', 'BadPhone', '0115550100', date(2027, 3, 1))
+        self.pol_future = _make_pol(self.scheme_a, self.plan_a, 'ALP-FUT', 'Future', '0821110005', date(2027, 4, 1))
+        self.pol_cancelled = _make_pol(self.scheme_a, self.plan_a, 'ALP-CAN', 'Cancel', '0821110006', date(2024, 6, 1), status='cancelled')
+        self.pol_other = _make_pol(self.scheme_b, self.plan_b, 'BET-001', 'Other', '0822220001', date(2024, 6, 1))
 
         # Allocations (requires Payment rows)
         from payments.models import Payment
         for pol, cov_month in [
-            (self.pol_paid, date(2026, 12, 1)),
-            (self.pol_due, date(2026, 11, 1)),     # 1 month unpaid -> outstanding
-            (self.pol_grace, date(2026, 10, 1)),   # 2 months unpaid -> grace
-            (self.pol_lapsed, date(2026, 9, 1)),   # 3 months unpaid -> lapsed
-            (self.pol_other, date(2026, 11, 1)),   # Scheme Beta (must stay isolated)
+            (self.pol_paid, date(2027, 3, 1)),
+            (self.pol_due, date(2027, 2, 1)),     # 1 month unpaid -> outstanding
+            (self.pol_grace, date(2027, 1, 1)),   # 2 months unpaid -> grace
+            (self.pol_other, date(2027, 2, 1)),   # Scheme Beta (must stay isolated)
         ]:
             pay = Payment.objects.create(
                 member=pol.member,
@@ -130,7 +130,7 @@ class OutstandingPoliciesAndPhoneVerifyTests(TestCase):
         url = reverse('payments:outstanding_policies')
 
         # Outstanding tab (1 month unpaid: ALP-DUE + ALP-SCHNO)
-        r_out = self.client.get(url, {'month': '2026-12', 'tab': 'outstanding'})
+        r_out = self.client.get(url, {'month': '2027-03', 'tab': 'outstanding'})
         self.assertEqual(r_out.status_code, 200)
         self.assertContains(r_out, 'ALP-DUE')
         self.assertContains(r_out, 'ALP-SCHNO')
@@ -140,15 +140,117 @@ class OutstandingPoliciesAndPhoneVerifyTests(TestCase):
         self.assertNotContains(r_out, 'BET-001')
 
         # Grace tab (2 months unpaid: ALP-GRACE)
-        r_grace = self.client.get(url, {'month': '2026-12', 'tab': 'grace'})
+        r_grace = self.client.get(url, {'month': '2027-03', 'tab': 'grace'})
         self.assertEqual(r_grace.status_code, 200)
         self.assertContains(r_grace, 'ALP-GRACE')
         self.assertNotContains(r_grace, 'ALP-DUE')
 
-        # Lapsed tab (3+ months unpaid: ALP-LAPSE)
-        r_lap = self.client.get(url, {'month': '2026-12', 'tab': 'lapsed'})
+        # Lapsed tab (3+ months unpaid from Jan 2027 floor: ALP-LAPSE)
+        r_lap = self.client.get(url, {'month': '2027-03', 'tab': 'lapsed'})
         self.assertEqual(r_lap.status_code, 200)
         self.assertContains(r_lap, 'ALP-LAPSE')
+
+    @patch('payments.views_outstanding.send_bulksms')
+    @override_settings(LEGACYCORE_BILLING_START_DATE='2027-01-01')
+    def test_billing_start_floor_jan_2027(self, mock_sms):
+        from datetime import datetime, timezone as dt_timezone
+        from payments.models import Payment
+        from payments.utils.policy_utils import calculate_outstanding_balance
+
+        # Mark historical unpaid policy with stale pre-launch warning
+        self.pol_lapsed.lapse_warning = 'warning'
+        self.pol_lapsed.save(update_fields=['lapse_warning'])
+
+        # Advance payment made in Dec 2026 allocated to coverage_month=2027-01-01
+        adv_mem = Member.objects.create(
+            first_name='Advance',
+            last_name='Payer',
+            id_number='8505245145081',
+            date_of_birth=date(1985, 5, 24),
+            gender='Male',
+            phone_number='0827770001',
+        )
+        adv_pol = Policy.objects.create(
+            member=adv_mem,
+            scheme=self.scheme_a,
+            plan=self.plan_a,
+            policy_number='ALP-ADV',
+            membership_number='ALP-ADV',
+            status='active',
+            is_complete=True,
+            inception_date=date(2024, 6, 1),
+            start_date=date(2024, 6, 1),
+            cover_amount=Decimal('15000.00'),
+            premium_amount=Decimal('120.00'),
+        )
+        adv_pmt = Payment.objects.create(
+            member=adv_mem,
+            policy=adv_pol,
+            amount=Decimal('120.00'),
+            date=date(2026, 12, 20),
+            payment_method='EFT',
+            status='COMPLETED',
+        )
+        PaymentAllocation.objects.create(
+            payment=adv_pmt,
+            policy=adv_pol,
+            member=adv_mem,
+            scheme=self.scheme_a,
+            plan=self.plan_a,
+            coverage_month=date(2027, 1, 1),
+            allocated_amount=Decimal('120.00'),
+            allocation_status='ALLOCATED',
+        )
+
+        self.client.force_login(self.mgr_a)
+        url = reverse('payments:outstanding_policies')
+
+        # 1. Pre-launch month 2026-12: empty buckets + Jan 1, 2027 banner
+        r_pre = self.client.get(url, {'month': '2026-12', 'tab': 'outstanding'})
+        self.assertEqual(r_pre.status_code, 200)
+        self.assertTrue(r_pre.context['summary']['before_billing_start'])
+        self.assertEqual(r_pre.context['summary']['outstanding_count'], 0)
+        self.assertEqual(r_pre.context['summary']['grace_count'], 0)
+        self.assertEqual(r_pre.context['summary']['lapsed_count'], 0)
+        self.assertContains(r_pre, '01 January 2027')
+
+        # Sending reminders for pre-launch month 2026-12 is blocked
+        r_send_pre = self.client.post(reverse('payments:send_outstanding_reminder'), {
+            'channel': 'sms',
+            'bucket': 'outstanding',
+            'month': '2026-12',
+            'policy_ids': [self.pol_lapsed.pk],
+        })
+        self.assertEqual(r_send_pre.status_code, 302)
+        mock_sms.assert_not_called()
+
+        # 2. Launch month 2027-01: historical unpaid policy lands in outstanding (1m), NOT grace/lapsed; advance-paid excluded
+        r_jan = self.client.get(url, {'month': '2027-01', 'tab': 'outstanding'})
+        self.assertEqual(r_jan.status_code, 200)
+        jan_row = next(r for r in r_jan.context['rows'] if r['policy'].pk == self.pol_lapsed.pk)
+        self.assertEqual(jan_row['months_unpaid'], 1)
+        self.assertEqual(jan_row['total_arrears'], Decimal('120.00'))
+        self.assertNotContains(r_jan, 'ALP-ADV')
+        self.assertEqual(r_jan.context['summary']['grace_count'], 0)
+        self.assertEqual(r_jan.context['summary']['lapsed_count'], 0)
+
+        # 3. Feb 2027: unpaid policy moves to grace (2m, R240.00)
+        r_feb = self.client.get(url, {'month': '2027-02', 'tab': 'grace'})
+        self.assertEqual(r_feb.status_code, 200)
+        feb_row = next(r for r in r_feb.context['rows'] if r['policy'].pk == self.pol_lapsed.pk)
+        self.assertEqual(feb_row['months_unpaid'], 2)
+        self.assertEqual(feb_row['total_arrears'], Decimal('240.00'))
+
+        # 4. Mar 2027: unpaid policy moves to lapsed (3m, R360.00)
+        r_mar = self.client.get(url, {'month': '2027-03', 'tab': 'lapsed'})
+        self.assertEqual(r_mar.status_code, 200)
+        mar_row = next(r for r in r_mar.context['rows'] if r['policy'].pk == self.pol_lapsed.pk)
+        self.assertEqual(mar_row['months_unpaid'], 3)
+        self.assertEqual(mar_row['total_arrears'], Decimal('360.00'))
+
+        # 5. calculate_outstanding_balance returns R0.00 before 2027-01-01
+        with patch('payments.utils.policy_utils.timezone.now', return_value=datetime(2026, 12, 26, 12, 0, tzinfo=dt_timezone.utc)):
+            self.assertEqual(calculate_outstanding_balance(self.pol_lapsed), Decimal('0.00'))
 
     @patch('payments.views_outstanding.send_bulksms')
     @patch('payments.views_outstanding.send_arrear_reminder')
@@ -164,7 +266,7 @@ class OutstandingPoliciesAndPhoneVerifyTests(TestCase):
         resp_sms = self.client.post(send_url, {
             'channel': 'sms',
             'bucket': 'outstanding',
-            'month': '2026-12',
+            'month': '2027-03',
             'policy_ids': [self.pol_due.pk, self.pol_scheme_phone.pk, self.pol_other.pk],
         })
         self.assertEqual(resp_sms.status_code, 302)
@@ -175,7 +277,7 @@ class OutstandingPoliciesAndPhoneVerifyTests(TestCase):
         resp_wa = self.client.post(send_url, {
             'channel': 'whatsapp',
             'bucket': 'outstanding',
-            'month': '2026-12',
+            'month': '2027-03',
             'policy_ids': [self.pol_due.pk, self.pol_scheme_phone.pk],
         })
         self.assertEqual(resp_wa.status_code, 302)
@@ -185,7 +287,7 @@ class OutstandingPoliciesAndPhoneVerifyTests(TestCase):
     def test_mark_policies_lapsed_is_scheme_scoped(self):
         self.client.force_login(self.mgr_a)
         resp = self.client.post(reverse('payments:mark_policies_lapsed'), {
-            'month': '2026-12',
+            'month': '2027-03',
             'policy_ids': [self.pol_lapsed.pk, self.pol_other.pk],
         })
         self.assertEqual(resp.status_code, 302)

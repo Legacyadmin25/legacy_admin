@@ -407,4 +407,10 @@ META_WA_AUTO_SEND_PAYMENT_RECEIPT = env_bool('META_WA_AUTO_SEND_PAYMENT_RECEIPT'
 # Arrear & lapse reminder runner safety lock (OFF so only OTP messaging runs until approved)
 META_WA_REMINDERS_ENABLED = env_bool('META_WA_REMINDERS_ENABLED', False)
 
+# ─── Billing Start Date (New Insurer Launch) ──────────────────────────────────
+# All policies start billing with the new insurer on 1 January 2027
+# (first monthly payment due by 7 January 2027). No pre-launch arrears,
+# grace periods, or lapses are calculated before this date.
+LEGACYCORE_BILLING_START_DATE = env('LEGACYCORE_BILLING_START_DATE', '2027-01-01').strip() or '2027-01-01'
+
 

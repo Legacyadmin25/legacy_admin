@@ -47,6 +47,7 @@ WA_TEST_SETTINGS = {
     'META_WA_API_VERSION': 'v21.0',
     'META_WA_DEFAULT_COUNTRY_CODE': '27',
     'META_WA_TIMEOUT_SECONDS': 10,
+    'LEGACYCORE_BILLING_START_DATE': '2026-01-01',
 }
 
 
@@ -439,6 +440,27 @@ class WhatsAppGatewayTests(TestCase):
             call_command('send_whatsapp_reminders', '--as-of', '2026-05-06', stdout=out_live2)
             self.assertEqual(mock_post.call_count, 2)
             self.assertIn('dedup_skipped=2', out_live2.getvalue())
+
+    @patch('whatsapp_gateway.services.requests.post')
+    @override_settings(LEGACYCORE_BILLING_START_DATE='2027-01-01', META_WA_REMINDERS_ENABLED=True)
+    def test_send_whatsapp_reminders_respects_jan_2027_billing_floor(self, mock_post):
+        self.policy.start_date = date(2024, 6, 1)
+        self.policy.inception_date = date(2024, 6, 1)
+        self.policy.lapse_warning = 'warning'
+        self.policy.save(update_fields=['start_date', 'inception_date', 'lapse_warning'])
+
+        # Pre-launch date: skips cleanly with zero sends
+        out_pre = io.StringIO()
+        call_command('send_whatsapp_reminders', '--as-of', '2026-12-26', '--dry-run', stdout=out_pre)
+        self.assertIn('skipping reminders for pre-launch cycle 2026-12', out_pre.getvalue())
+        mock_post.assert_not_called()
+
+        # Launch month 2027-01-08: historical 2024 inception + stale warning is arrear_reminder, NOT lapse_warning
+        out_jan = io.StringIO()
+        call_command('send_whatsapp_reminders', '--as-of', '2027-01-08', '--dry-run', stdout=out_jan)
+        self.assertIn('arrear_sent=1', out_jan.getvalue())
+        self.assertIn('lapse_sent=0', out_jan.getvalue())
+        mock_post.assert_not_called()
 
     def test_extract_meta_error_includes_subcode_and_user_msg(self):
         fake_resp = MagicMock()

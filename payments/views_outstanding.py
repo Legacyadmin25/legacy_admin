@@ -29,6 +29,7 @@ from members.communications.sms_sender import send_bulksms
 from members.models import Policy, PolicyNote
 from members.views_policy_detail import evaluate_member_phone_verification
 from payments.models import Payment, PaymentAllocation
+from payments.utils.policy_utils import get_billing_start_date
 from schemes.models import Scheme
 from whatsapp_gateway.models import WhatsAppMessageLog, WhatsAppOptInLog
 from whatsapp_gateway.services import (
@@ -89,6 +90,11 @@ def _classify_outstanding_policies(user, *, year: int, month: int, scheme_id=Non
     billing_cycle = f'{year:04d}-{month:02d}'
     today = timezone.localdate()
 
+    billing_start = get_billing_start_date()
+    billing_start_month = billing_start.replace(day=1)
+    billing_start_cycle = billing_start_month.strftime('%Y-%m')
+    before_billing_start = cycle_start < billing_start_month
+
     qs = (
         filter_by_user_scope(
             Policy.objects.select_related('member', 'scheme', 'scheme__branch', 'plan'),
@@ -110,6 +116,30 @@ def _classify_outstanding_policies(user, *, year: int, month: int, scheme_id=Non
         )
 
     policies = list(qs.order_by('scheme__name', 'policy_number', 'id'))
+    buckets: dict[str, list[dict]] = {'outstanding': [], 'grace': [], 'lapsed': []}
+
+    if before_billing_start:
+        unverified_count = sum(
+            1 for policy in policies
+            if evaluate_member_phone_verification(policy)['needs_verification']
+        )
+        return buckets, {
+            'cycle_start': cycle_start,
+            'due_date': due_date,
+            'billing_cycle': billing_cycle,
+            'before_billing_start': True,
+            'billing_start_date': billing_start,
+            'billing_start_cycle': billing_start_cycle,
+            'is_past_7th': False,
+            'outstanding_count': 0,
+            'grace_count': 0,
+            'lapsed_count': 0,
+            'unverified_count': unverified_count,
+            'outstanding_amount': Decimal('0.00'),
+            'grace_amount': Decimal('0.00'),
+            'lapsed_amount': Decimal('0.00'),
+        }
+
     policy_ids = [p.pk for p in policies]
 
     latest_paid_month: dict[int, date] = {}
@@ -118,6 +148,7 @@ def _classify_outstanding_policies(user, *, year: int, month: int, scheme_id=Non
             PaymentAllocation.objects.filter(
                 policy_id__in=policy_ids,
                 allocation_status='ALLOCATED',
+                coverage_month__gte=billing_start_month,
             )
             .order_by('coverage_month')
             .values_list('policy_id', 'coverage_month')
@@ -132,6 +163,7 @@ def _classify_outstanding_policies(user, *, year: int, month: int, scheme_id=Non
             Payment.objects.filter(
                 policy_id__in=policy_ids,
                 status='COMPLETED',
+                date__gte=billing_start,
             )
             .order_by('date')
             .values_list('policy_id', 'date')
@@ -165,14 +197,14 @@ def _classify_outstanding_policies(user, *, year: int, month: int, scheme_id=Non
             ).values_list('policy_id', flat=True)
         )
 
-    buckets: dict[str, list[dict]] = {'outstanding': [], 'grace': [], 'lapsed': []}
     unverified_count = 0
+    is_launch_month = cycle_start == billing_start_month
 
     for policy in policies:
-        eff_start = policy.start_date or policy.inception_date or (
+        raw_start = policy.start_date or policy.inception_date or (
             policy.created_at.date() if getattr(policy, 'created_at', None) else cycle_start
         )
-        start_month = date(eff_start.year, eff_start.month, 1)
+        start_month = max(date(raw_start.year, raw_start.month, 1), billing_start_month)
         if start_month > cycle_start:
             continue
 
@@ -186,9 +218,9 @@ def _classify_outstanding_policies(user, *, year: int, month: int, scheme_id=Non
             months_unpaid = (cycle_start.year - start_month.year) * 12 + (cycle_start.month - start_month.month) + 1
         months_unpaid = max(1, months_unpaid)
 
-        if policy.status == 'lapsed' or policy.lapse_warning == 'lapsed' or months_unpaid >= 3:
+        if policy.status == 'lapsed' or months_unpaid >= 3 or (not is_launch_month and policy.lapse_warning == 'lapsed'):
             bucket = 'lapsed'
-        elif policy.status == 'grace' or policy.lapse_warning == 'warning' or months_unpaid == 2:
+        elif policy.status == 'grace' or months_unpaid == 2 or (not is_launch_month and policy.lapse_warning == 'warning'):
             bucket = 'grace'
         else:
             bucket = 'outstanding'
@@ -210,10 +242,14 @@ def _classify_outstanding_policies(user, *, year: int, month: int, scheme_id=Non
             except ValueError:
                 wa_opted_out = False
 
+        monthly_due = _resolve_amount_due(policy)
+        total_arrears = (monthly_due * months_unpaid).quantize(Decimal('0.01'))
+
         buckets[bucket].append({
             'policy': policy,
             'bucket': bucket,
-            'amount_due': _resolve_amount_due(policy),
+            'amount_due': monthly_due,
+            'total_arrears': total_arrears,
             'last_paid_month': last_paid,
             'months_unpaid': months_unpaid,
             'grace_days_remaining': grace_days_remaining,
@@ -227,14 +263,17 @@ def _classify_outstanding_policies(user, *, year: int, month: int, scheme_id=Non
         'cycle_start': cycle_start,
         'due_date': due_date,
         'billing_cycle': billing_cycle,
-        'is_past_7th': today.day >= 7 or (year, month) < (today.year, today.month),
+        'before_billing_start': False,
+        'billing_start_date': billing_start,
+        'billing_start_cycle': billing_start_cycle,
+        'is_past_7th': (year, month) < (today.year, today.month) or ((year, month) == (today.year, today.month) and today.day >= 7),
         'outstanding_count': len(buckets['outstanding']),
         'grace_count': len(buckets['grace']),
         'lapsed_count': len(buckets['lapsed']),
         'unverified_count': unverified_count,
         'outstanding_amount': sum((r['amount_due'] for r in buckets['outstanding']), Decimal('0.00')),
-        'grace_amount': sum((r['amount_due'] for r in buckets['grace']), Decimal('0.00')),
-        'lapsed_amount': sum((r['amount_due'] for r in buckets['lapsed']), Decimal('0.00')),
+        'grace_amount': sum((r['total_arrears'] for r in buckets['grace']), Decimal('0.00')),
+        'lapsed_amount': sum((r['total_arrears'] for r in buckets['lapsed']), Decimal('0.00')),
     }
 
 
@@ -296,8 +335,18 @@ def send_outstanding_reminder(request):
     scheme_raw = (request.POST.get('scheme') or '').strip()
     year, month = _parse_billing_month(request.POST.get('month', ''))
     billing_cycle = f'{year:04d}-{month:02d}'
+    cycle_start = date(year, month, 1)
     due_date = date(year, month, 7)
     today = timezone.localdate()
+
+    billing_start = get_billing_start_date()
+    billing_start_month = billing_start.replace(day=1)
+    if cycle_start < billing_start_month:
+        messages.warning(
+            request,
+            f'Billing starts {billing_start.strftime("%d %B %Y")} — reminders cannot be sent for pre-launch months.',
+        )
+        return _redirect_with_filters(request, bucket, billing_cycle, scheme_raw)
 
     if channel not in ('sms', 'whatsapp'):
         messages.error(request, 'Invalid reminder channel selected.')

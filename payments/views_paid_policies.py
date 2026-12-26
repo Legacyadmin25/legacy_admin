@@ -31,7 +31,11 @@ from payments.models import (
     PaymentAllocation,
     normalize_coverage_month,
 )
-from payments.utils.policy_utils import get_policy_monthly_premium, update_policy_status
+from payments.utils.policy_utils import (
+    get_billing_start_date,
+    get_policy_monthly_premium,
+    update_policy_status,
+)
 from reports.services import find_related_sub_policies
 from schemes.models import Scheme
 
@@ -258,7 +262,10 @@ def paid_policies_input(request, batch_id=None):
         'entries': entries,
         'batch_stats': batch_stats,
         'recent_batches': recent_batches,
-        'default_month': timezone.now().date().replace(day=1),
+        'default_month': max(
+            timezone.now().date().replace(day=1),
+            get_billing_start_date().replace(day=1),
+        ),
         'default_date': timezone.now().date(),
     })
 

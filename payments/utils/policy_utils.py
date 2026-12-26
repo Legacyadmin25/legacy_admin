@@ -2,14 +2,36 @@
 Utility functions for policy-related payment and status operations.
 """
 import logging
+from datetime import date, datetime
 from decimal import Decimal
+from django.conf import settings
 from django.utils import timezone
 from django.db import transaction
 from django.db.models import Sum
 
-from payments.models import Payment
+from payments.models import Payment, PaymentAllocation
 
 logger = logging.getLogger(__name__)
+
+
+def get_billing_start_date() -> date:
+    """
+    Return the configured global billing start date for the new insurer.
+    Defaults to 2027-01-01 (first payment due 7 January 2027).
+    """
+    raw = getattr(settings, 'LEGACYCORE_BILLING_START_DATE', '2027-01-01')
+    if isinstance(raw, datetime):
+        return raw.date()
+    if isinstance(raw, date):
+        return raw
+    if isinstance(raw, str):
+        value = raw.strip()
+        if value:
+            try:
+                return datetime.strptime(value, '%Y-%m-%d').date()
+            except ValueError:
+                pass
+    return date(2027, 1, 1)
 
 
 def get_policy_monthly_premium(policy):
@@ -26,12 +48,23 @@ def get_policy_monthly_premium(policy):
 def update_policy_status(policy):
     """
     Update the policy status and lapse_warning based on completed payments.
+    Respects LEGACYCORE_BILLING_START_DATE so no pre-launch arrears/lapses apply.
     """
     if not policy:
         return False
 
     try:
         with transaction.atomic():
+            today = timezone.now().date()
+            billing_start = get_billing_start_date()
+
+            if today < billing_start:
+                if policy.status not in ('cancelled', 'claimed') and policy.lapse_warning != 'none':
+                    policy.lapse_warning = 'none'
+                    policy.updated_at = timezone.now()
+                    policy.save(update_fields=['lapse_warning', 'updated_at'])
+                return True
+
             monthly_premium = get_policy_monthly_premium(policy)
             latest_payment = Payment.objects.filter(
                 policy=policy,
@@ -39,12 +72,15 @@ def update_policy_status(policy):
             ).order_by('-date').first()
 
             if not latest_payment:
-                policy.lapse_warning = 'warning'
-                policy.updated_at = timezone.now()
-                policy.save(update_fields=['lapse_warning', 'updated_at'])
+                new_warning = 'warning' if (today - billing_start).days > 30 else 'none'
+                if policy.lapse_warning != new_warning:
+                    policy.lapse_warning = new_warning
+                    policy.updated_at = timezone.now()
+                    policy.save(update_fields=['lapse_warning', 'updated_at'])
                 return True
 
-            days_since_payment = (timezone.now().date() - latest_payment.date).days
+            ref_date = max(latest_payment.date, billing_start)
+            days_since_payment = max(0, (today - ref_date).days)
             lapse_months = getattr(policy.plan, 'lapse_period', 2) if policy.plan_id else 2
             lapse_days = max(60, int(lapse_months or 2) * 30)
             warning_days = max(35, lapse_days - 15)
@@ -74,22 +110,34 @@ def update_policy_status(policy):
 def calculate_outstanding_balance(policy):
     """
     Calculate the outstanding balance for the current billing month of a policy.
+    Returns R0.00 before LEGACYCORE_BILLING_START_DATE.
     """
     if not policy:
         return Decimal('0.00')
 
     try:
-        monthly_premium = get_policy_monthly_premium(policy)
         today = timezone.now().date()
+        billing_start = get_billing_start_date()
+        if today < billing_start:
+            return Decimal('0.00')
+
+        monthly_premium = get_policy_monthly_premium(policy)
         month_start = today.replace(day=1)
 
-        month_paid = Payment.objects.filter(
+        allocated_total = PaymentAllocation.objects.filter(
+            policy=policy,
+            coverage_month=month_start,
+            allocation_status='ALLOCATED',
+        ).aggregate(total=Sum('allocated_amount'))['total'] or Decimal('0.00')
+
+        month_paid_total = Payment.objects.filter(
             policy=policy,
             status='COMPLETED',
             date__gte=month_start,
         ).aggregate(total=Sum('amount'))['total'] or Decimal('0.00')
 
-        return max(Decimal('0.00'), monthly_premium - Decimal(month_paid))
+        paid = max(Decimal(allocated_total), Decimal(month_paid_total))
+        return max(Decimal('0.00'), monthly_premium - paid)
     except Exception as e:
         logger.error(f"Error calculating outstanding balance for policy {policy.id}: {str(e)}")
         return Decimal('0.00')

@@ -24,6 +24,7 @@ from members.services_policy_search import find_exact_policy_redirect, search_po
 from payments.models import Payment, PaymentAllocation, PaymentReceipt, PaymentImport, ImportRecord
 from .forms import PaymentForm, PaymentReceiptForm, PaymentFilterForm, PaymentImportForm
 from .utils import (
+    get_billing_start_date,
     update_policy_status, 
     calculate_outstanding_balance,
     get_payment_summary_for_member,
@@ -237,13 +238,17 @@ def policy_payment(request):
                         except PaymentReceipt.DoesNotExist:
                             error_message = "Receipt not found."
                 else:
-                    # GET: initialize form with today's date
+                    # GET: initialize form with today's date (and at least the new-insurer billing start month)
+                    default_cov_month = max(
+                        timezone.now().date().replace(day=1),
+                        get_billing_start_date().replace(day=1),
+                    )
                     payment_form = PaymentForm(
                         prefix='payment',
                         initial={
                             'date': timezone.now().date(),
                             'status': 'COMPLETED',
-                            'coverage_month': timezone.now().date().replace(day=1),
+                            'coverage_month': default_cov_month,
                         }
                     )
 

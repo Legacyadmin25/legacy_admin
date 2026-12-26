@@ -23,6 +23,7 @@ from django.utils import timezone
 
 from members.models import Policy
 from payments.models import PaymentAllocation
+from payments.utils.policy_utils import get_billing_start_date
 from whatsapp_gateway.models import WhatsAppMessageLog
 from whatsapp_gateway.services import (
     TEMPLATE_ARREAR_REMINDER,
@@ -99,6 +100,16 @@ class Command(BaseCommand):
         billing_cycle = as_of.strftime('%Y-%m')
         due_date = as_of.replace(day=7)
 
+        billing_start = get_billing_start_date()
+        billing_start_month = billing_start.replace(day=1)
+        if cycle_month_start < billing_start_month:
+            self.stdout.write(
+                self.style.WARNING(
+                    f'Billing starts {billing_start.isoformat()}; skipping reminders for pre-launch cycle {billing_cycle}.'
+                )
+            )
+            return
+
         if not dry_run and not getattr(settings, 'META_WA_REMINDERS_ENABLED', False):
             self.stdout.write(
                 self.style.WARNING(
@@ -127,7 +138,10 @@ class Command(BaseCommand):
         # Latest allocated payment date per policy for grace-period day calculation
         latest_alloc_by_policy: dict[int, date] = {}
         for pid, cov_month in (
-            PaymentAllocation.objects.filter(allocation_status='ALLOCATED')
+            PaymentAllocation.objects.filter(
+                allocation_status='ALLOCATED',
+                coverage_month__gte=billing_start_month,
+            )
             .order_by('policy_id', '-coverage_month')
             .values_list('policy_id', 'coverage_month')
         ):
@@ -158,9 +172,15 @@ class Command(BaseCommand):
             'failed': 0,
         }
 
+        is_launch_month = cycle_month_start == billing_start_month
         sent_this_run = 0
         for policy in qs.iterator(chunk_size=200):
             stats['evaluated'] += 1
+
+            raw_start = policy.start_date or policy.inception_date or as_of
+            eff_start = max(raw_start, billing_start)
+            if eff_start.replace(day=1) > cycle_month_start:
+                continue
 
             if policy.pk in paid_policy_ids:
                 stats['paid_skipped'] += 1
@@ -180,12 +200,12 @@ class Command(BaseCommand):
 
             # Determine if policy is in 31-day grace period vs. approaching 7th / arrears
             last_paid_month = latest_alloc_by_policy.get(policy.pk)
-            ref_date = last_paid_month or policy.start_date or policy.inception_date or as_of
-            days_overdue = (as_of - ref_date).days
+            ref_date = max(last_paid_month, billing_start) if last_paid_month else eff_start
+            days_overdue = max(0, (as_of - ref_date).days)
 
             in_grace = (
                 policy.status == 'grace'
-                or policy.lapse_warning == 'warning'
+                or (not is_launch_month and policy.lapse_warning == 'warning')
                 or (31 <= days_overdue <= 62)
             )
             scheme_name = policy.scheme.name if policy.scheme_id and policy.scheme else ''

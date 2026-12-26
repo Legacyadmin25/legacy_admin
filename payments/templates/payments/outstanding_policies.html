@@ -12,6 +12,7 @@
       <p class="mt-1 text-sm text-slate-400">
         Billing cycle <strong class="text-slate-200">{{ selected_month }}</strong> &middot; Due date:
         <strong class="text-slate-200">{{ summary.due_date|date:"d M Y" }}</strong>.
+        Billing starts <strong class="text-slate-200">{{ summary.billing_start_date|date:"d M Y" }}</strong> (payments due by the 7th monthly).
         Reminders are only sent when your scheme chooses to trigger them.
       </p>
     </div>
@@ -81,6 +82,27 @@
       <i class="fa-solid fa-filter mr-2"></i> Filter
     </button>
   </form>
+
+  {% if summary.before_billing_start %}
+  <!-- Pre-Launch Billing Notice -->
+  <div class="rounded-2xl border border-amber-400/40 bg-amber-500/10 px-5 py-4 text-sm text-amber-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+    <div class="flex items-start gap-3">
+      <i class="fa-solid fa-calendar-check mt-0.5 text-amber-300 text-lg"></i>
+      <div>
+        <div class="font-semibold text-white">Pre-Launch Cycle — No Policies Overdue Yet</div>
+        <p class="mt-0.5 text-xs text-amber-100/90">
+          New insurer billing starts on <strong>{{ summary.billing_start_date|date:"d F Y" }}</strong>
+          (first payment due by <strong>7 {{ summary.billing_start_date|date:"F Y" }}</strong>).
+          No policies are overdue, in grace, or lapsed for <strong>{{ selected_month }}</strong>.
+        </p>
+      </div>
+    </div>
+    <a href="?tab={{ active_tab }}&month={{ summary.billing_start_cycle }}{% if selected_scheme_id %}&scheme={{ selected_scheme_id }}{% endif %}"
+       class="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400">
+      <i class="fa-solid fa-eye"></i> Preview {{ summary.billing_start_date|date:"F Y" }} (First Billing Cycle)
+    </a>
+  </div>
+  {% endif %}
 
   <!-- Notice Banner -->
   <div class="rounded-xl border border-sky-500/30 bg-sky-500/10 px-4 py-3 text-xs text-sky-200 flex items-start gap-2.5">
@@ -208,10 +230,13 @@
               {% endif %}
             </td>
             <td class="px-3 py-3 text-right font-semibold text-white whitespace-nowrap">
-              R{{ row.amount_due|floatformat:2 }}
+              R{{ row.total_arrears|floatformat:2 }}
+              {% if row.months_unpaid > 1 %}
+              <div class="text-[11px] font-normal text-slate-400">R{{ row.amount_due|floatformat:2 }}/mo &times; {{ row.months_unpaid }}m</div>
+              {% endif %}
             </td>
             <td class="px-3 py-3 text-xs text-slate-300 whitespace-nowrap">
-              {% if row.last_paid_month %}{{ row.last_paid_month|date:"M Y" }}{% else %}<span class="text-rose-300">Never</span>{% endif %}
+              {% if row.last_paid_month %}{{ row.last_paid_month|date:"M Y" }}{% else %}<span class="text-rose-300">None since {{ summary.billing_start_date|date:"M Y" }}</span>{% endif %}
             </td>
             <td class="px-3 py-3 text-xs whitespace-nowrap">
               {% if row.sent_sms_this_month %}<span class="rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">SMS</span>{% endif %}
