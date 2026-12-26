@@ -203,6 +203,13 @@ def toggle_direct_retail_pricing(request, scheme_id):
     return redirect('schemes:retail_pricing_scheme', scheme_id=scheme.pk)
 
 
+def _is_closed_old_mutual_plan(plan) -> bool:
+    name = (plan.name or '').strip().upper()
+    group = (plan.plan_type_group or '').strip().upper()
+    uw = (plan.underwriter or '').strip().upper()
+    return name.startswith('OMCNT ') or 'OLD MUTUAL' in name or 'OLD MUTUAL' in group or 'OLD MUTUAL' in uw
+
+
 @login_required
 @require_POST
 def toggle_plan_visibility(request, scheme_id, plan_id):
@@ -219,6 +226,15 @@ def toggle_plan_visibility(request, scheme_id, plan_id):
 
     old_val = bool(getattr(plan, toggle_field))
     new_val = not old_val
+    if new_val and _is_closed_old_mutual_plan(plan) and not can_review_retail_markup(request.user, scheme):
+        messages.error(
+            request,
+            f'"{plan.name}" is a closed legacy Old Mutual plan and cannot be reactivated by a scheme user.',
+        )
+        next_url = (request.POST.get('next') or '').strip()
+        if next_url.startswith('/'):
+            return redirect(next_url)
+        return redirect('schemes:retail_pricing_scheme', scheme_id=scheme.pk)
     setattr(plan, toggle_field, new_val)
     plan.save(update_fields=[toggle_field])
 

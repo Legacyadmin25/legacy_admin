@@ -2,8 +2,11 @@ from datetime import date
 from decimal import Decimal
 import io
 
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
 from django.core.management import call_command
 from django.test import TestCase
+from django.urls import reverse
 
 from branches.models import Bank, Branch
 from members.models import Dependent, Member, Policy
@@ -94,13 +97,32 @@ class AgapeOldMutualPlansTests(TestCase):
     def test_direct_to_scheme_2tab_does_not_overwrite_regular_clientele_plans(self):
         self.assertEqual(len(AGAPE_OLD_MUTUAL_PLANS), 23)
 
+        legacy_om = Plan.objects.create(
+            scheme=self.agape,
+            is_master_template=False,
+            catalog_scope='branch',
+            plan_type_group='OLD MUTUAL LEGACY',
+            template_code='OMLEGACY10K',
+            name='Old Mutual Funeral Plan',
+            underwriter='Old Mutual',
+            main_cover=Decimal('10000.00'),
+            main_uw_cover=Decimal('10000.00'),
+            main_uw_premium=Decimal('20.00'),
+            binder_rate=Decimal('20.00'),
+            wholesale_rate=Decimal('30.00'),
+            premium=Decimal('45.00'),
+            main_premium=Decimal('45.00'),
+            is_active=True,
+            is_diy_visible=True,
+        )
+
         # Dry-run writes nothing
         out_dry = io.StringIO()
         call_command('import_agape_old_mutual_plans', stdout=out_dry)
         self.assertIn('DRY-RUN COMPLETE', out_dry.getvalue())
         self.assertEqual(Plan.objects.filter(scheme=self.agape, name__startswith='OMCNT').count(), 0)
 
-        # Apply imports 23 standalone OMCNT plans ONLY onto Agape
+        # Apply imports 23 standalone OMCNT plans ONLY onto Agape and deactivates all Old Mutual plans
         call_command('import_agape_old_mutual_plans', apply=True, stdout=io.StringIO())
 
         omcnt_agape = Plan.objects.filter(scheme=self.agape, name__startswith='OMCNT')
@@ -108,6 +130,11 @@ class AgapeOldMutualPlansTests(TestCase):
         self.assertEqual(Plan.objects.filter(scheme=self.other, name__startswith='OMCNT').count(), 0)
         self.assertEqual(Plan.objects.filter(is_master_template=True, name__startswith='OMCNT').count(), 0)
         self.assertTrue(all(p.master_plan_id is None and not p.is_master_template and p.underwriter == 'CLIENTELE' for p in omcnt_agape))
+        self.assertTrue(all(not p.is_active and not p.is_diy_visible for p in omcnt_agape))
+
+        legacy_om.refresh_from_db()
+        self.assertFalse(legacy_om.is_active)
+        self.assertFalse(legacy_om.is_diy_visible)
 
         # New 3 Member + Spouse (18-64) plans use cheaper CNTFAM1864* codes with Spouse-only rules
         for cover_lbl, code, uw, ws in (
@@ -132,6 +159,7 @@ class AgapeOldMutualPlansTests(TestCase):
         self.assertEqual(self.agape_regular_cnt.main_uw_premium, Decimal('20.00'))
         self.assertEqual(self.agape_regular_cnt.wholesale_rate, Decimal('33.00'))
         self.assertEqual(self.agape_regular_cnt.premium, Decimal('50.00'))
+        self.assertTrue(self.agape_regular_cnt.is_active)
 
         # Row 15 (Member + Spouse) intentionally stays on CNTFAM6574R15K with Spouse-only rules
         ms_plan = Plan.objects.get(
@@ -426,3 +454,30 @@ class AgapeOldMutualPlansTests(TestCase):
         self.assertIn('updated=0, already_ok=11', out_re.getvalue())
         self.assertIn('dobs_fixed=0', out_re.getvalue())
         self.assertIn('created=0, updated=4', out_re.getvalue())
+
+    def test_scheme_manager_cannot_reactivate_closed_old_mutual_plan(self):
+        call_command('import_agape_old_mutual_plans', apply=True, stdout=io.StringIO())
+        omcnt_plan = Plan.objects.get(
+            scheme=self.agape,
+            name='OMCNT SINGLE MEMBER - (18 - 64) - R15 000',
+        )
+        self.assertFalse(omcnt_plan.is_active)
+        self.assertFalse(omcnt_plan.is_diy_visible)
+
+        scheme_group, _ = Group.objects.get_or_create(name='Scheme Manager')
+        User = get_user_model()
+        scheme_user = User.objects.create_user(username='agape_scheme_mgr', password='Password123!')
+        scheme_user.groups.add(scheme_group)
+        scheme_user.assigned_schemes.add(self.agape)
+
+        self.client.force_login(scheme_user)
+        toggle_url = reverse('schemes:toggle_plan_visibility', args=[self.agape.pk, omcnt_plan.pk])
+
+        r_active = self.client.post(toggle_url, {'toggle_field': 'is_active'})
+        self.assertEqual(r_active.status_code, 302)
+        r_diy = self.client.post(toggle_url, {'toggle_field': 'is_diy_visible'})
+        self.assertEqual(r_diy.status_code, 302)
+
+        omcnt_plan.refresh_from_db()
+        self.assertFalse(omcnt_plan.is_active)
+        self.assertFalse(omcnt_plan.is_diy_visible)

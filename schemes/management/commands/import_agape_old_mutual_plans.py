@@ -28,6 +28,7 @@ import io
 import openpyxl
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
+from django.db.models import Q
 
 from schemes.models import Plan, Scheme
 from schemes.services_plan_excel import import_executive_master_workbook
@@ -188,7 +189,7 @@ def _build_agape_workbook_bytes(binder_pct: Decimal) -> bytes:
             dep_min_age,
             dep_max_age,
             'CLIENTELE',
-            'YES',
+            'NO',
             '',
             0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
             2,
@@ -365,14 +366,11 @@ class Command(BaseCommand):
 
             # Restore preserved custom retail prices where still >= new wholesale_rate.
             restored_retail = 0
-            imported_plans = list(
-                Plan.objects.filter(
-                    scheme=scheme,
-                    is_master_template=False,
-                    name__in=omcnt_names,
-                ).order_by('id')
-            )
-            for plan_obj in imported_plans:
+            for plan_obj in Plan.objects.filter(
+                scheme=scheme,
+                is_master_template=False,
+                name__in=omcnt_names,
+            ).order_by('id'):
                 key = (plan_obj.name or '').strip().lower()
                 snap = retail_snapshots.get(key)
                 new_ws = Decimal(plan_obj.wholesale_rate or 0).quantize(Decimal('0.01'))
@@ -382,9 +380,31 @@ class Command(BaseCommand):
                     plan_obj.save(update_fields=['premium', 'main_premium'])
                     restored_retail += 1
 
+            # Deactivate all Old Mutual plans on Agape so no new internal or DIY policies can be captured on them.
+            old_mutual_qs = Plan.objects.filter(
+                scheme=scheme,
+                is_master_template=False,
+            ).filter(
+                Q(name__in=omcnt_names)
+                | Q(name__istartswith='OMCNT ')
+                | Q(name__icontains='OLD MUTUAL')
+                | Q(plan_type_group__icontains='OLD MUTUAL')
+                | Q(underwriter__icontains='OLD MUTUAL')
+            )
+            deactivated_count = old_mutual_qs.update(is_active=False, is_diy_visible=False)
+
+            imported_plans = list(
+                Plan.objects.filter(
+                    scheme=scheme,
+                    is_master_template=False,
+                    name__in=omcnt_names,
+                ).order_by('id')
+            )
+
             self.stdout.write(
                 f'Plans processed: created={result["created"]}, updated={result["updated"]}, '
-                f'rules_matched={result["rules_matched"]}, custom_retail_preserved={restored_retail}'
+                f'rules_matched={result["rules_matched"]}, custom_retail_preserved={restored_retail}, '
+                f'deactivated_old_mutual={deactivated_count}'
             )
             self.stdout.write(f'Imported plans ({len(imported_plans)}):')
             for p in imported_plans:
@@ -394,7 +414,8 @@ class Command(BaseCommand):
                     f'Binder R{Decimal(p.binder_rate or 0):>6.2f} | '
                     f'WS R{Decimal(p.wholesale_rate or 0):>6.2f} | '
                     f'Retail R{Decimal(p.main_premium or p.premium or 0):>6.2f} | '
-                    f'S={p.spouses_allowed} C={p.children_allowed} E={p.extended_allowed}'
+                    f'S={p.spouses_allowed} C={p.children_allowed} E={p.extended_allowed} | '
+                    f'Active={"Yes" if p.is_active else "No"} DIY={"Yes" if p.is_diy_visible else "No"}'
                 )
 
         if apply:
