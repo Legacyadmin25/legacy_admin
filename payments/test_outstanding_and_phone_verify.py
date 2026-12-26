@@ -234,3 +234,28 @@ class OutstandingPoliciesAndPhoneVerifyTests(TestCase):
         self.assertContains(r2, 'Phone Verified')
         self.assertNotContains(r2, 'Reminder: Please Verify')
         self.assertNotContains(r2, 'Replace Scheme Phone Number')
+
+    def test_step1_policy_capture_blocks_scheme_phone_number(self):
+        self.client.force_login(self.mgr_a)
+        step1_url = reverse('members:step1_personal')
+        payload = {
+            'first_name': 'Sipho',
+            'last_name': 'Dlamini',
+            'id_number': '8505245145081',
+            'gender': 'Male',
+            'date_of_birth': '1985-05-24',
+            'phone_number': '0115550100',  # Matches scheme_a.phone
+            'whatsapp_number': '0821112222',
+            'email': 'sipho@example.com',
+            'physical_address_line_1': '10 Main Road',
+            'physical_address_city': 'Johannesburg',
+            'physical_address_postal_code': '2000',
+        }
+        r_bad = self.client.post(step1_url, payload)
+        self.assertEqual(r_bad.status_code, 200)
+        self.assertContains(r_bad, "do not use the scheme&#x27;s office number")
+
+        payload['phone_number'] = '0821112222'
+        r_ok = self.client.post(step1_url, payload)
+        self.assertEqual(r_ok.status_code, 302)
+        self.assertIn('/policy/create/step2/', r_ok['Location'])

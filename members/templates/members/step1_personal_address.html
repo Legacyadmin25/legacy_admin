@@ -545,6 +545,10 @@ document.addEventListener('DOMContentLoaded', function() {
               <div class="form-group">
                 <label for="{{ form.phone_number.id_for_label }}" class="block text-sm font-medium text-gray-700 mb-1">Cell Number</label>
                 <input type="tel" inputmode="tel" autocomplete="tel" name="phone_number" id="{{ form.phone_number.id_for_label }}" value="{{ form.phone_number.value|default_if_none:'' }}" placeholder="e.g. 082 123 4567" class="mt-1 block w-full pl-3 pr-10 py-2 text-base border-gray-300 bg-gray-50 focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm rounded-md" required>
+                <p class="mt-1 text-xs text-gray-500">Use the client's own number (never the scheme's office number). LegacyCore never contacts clients unless your scheme sends a reminder.</p>
+                <p id="schemePhoneWarning" class="mt-1 text-sm font-medium text-red-600 hidden">
+                  Warning: this matches the scheme's own office number. Please enter the client's personal cell number.
+                </p>
                 {% if form.phone_number.errors %}
                 <p class="mt-1 text-sm text-red-600">{{ form.phone_number.errors.0 }}</p>
                 {% endif %}
@@ -563,6 +567,9 @@ document.addEventListener('DOMContentLoaded', function() {
               <div class="form-group">
                 <label for="{{ form.whatsapp_number.id_for_label }}" class="block text-sm font-medium text-gray-700 mb-1">WhatsApp Number</label>
                 <input type="tel" inputmode="tel" autocomplete="tel" name="whatsapp_number" id="{{ form.whatsapp_number.id_for_label }}" value="{{ form.whatsapp_number.value|default_if_none:'' }}" placeholder="e.g. 082 123 4567" class="mt-1 block w-full pl-3 pr-10 py-2 text-base border-gray-300 bg-gray-50 focus:outline-none focus:ring-blue-500 focus:border-blue-500 sm:text-sm rounded-md" required>
+                <p id="schemeWaWarning" class="mt-1 text-sm font-medium text-red-600 hidden">
+                  Warning: this matches the scheme's own office number. Please enter the client's personal WhatsApp number.
+                </p>
                 {% if form.whatsapp_number.errors %}
                 <p class="mt-1 text-sm text-red-600">{{ form.whatsapp_number.errors.0 }}</p>
                 {% endif %}
@@ -665,4 +672,35 @@ document.addEventListener('DOMContentLoaded', function() {
         margin-bottom: 1.5rem;
     }
 </style>
+<script>
+  document.addEventListener('DOMContentLoaded', function () {
+    const schemeDigits = new Set({{ scheme_phone_digits_json|default:"[]"|safe }});
+    if (!schemeDigits.size) return;
+
+    function normDigits(raw) {
+      let d = String(raw || '').replace(/\D+/g, '');
+      if (d.startsWith('00')) d = d.slice(2);
+      if (d.startsWith('0') && d.length === 10) return '27' + d.slice(1);
+      if (d.length === 9 && !d.startsWith('0')) return '27' + d;
+      if (d.startsWith('270') && d.length === 12) return '27' + d.slice(3);
+      return d;
+    }
+
+    function wire(inputId, warnId) {
+      const inp = document.getElementById(inputId);
+      const warn = document.getElementById(warnId);
+      if (!inp || !warn) return;
+      const check = () => {
+        const d = normDigits(inp.value);
+        warn.classList.toggle('hidden', !(d && schemeDigits.has(d)));
+      };
+      inp.addEventListener('input', check);
+      inp.addEventListener('blur', check);
+      check();
+    }
+
+    wire('{{ form.phone_number.id_for_label }}', 'schemePhoneWarning');
+    wire('{{ form.whatsapp_number.id_for_label }}', 'schemeWaWarning');
+  });
+</script>
 {% endblock %}

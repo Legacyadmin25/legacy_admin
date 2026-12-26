@@ -38,6 +38,23 @@ from .forms import (
     SpouseInfoForm,
 )
 from .models import Beneficiary, Dependent, Member, OtpVerification, Policy, PolicyNote
+from .views_policy_detail import _get_scheme_phone_digits, _normalized_digits
+
+
+def _resolve_capture_scheme_phone_digits(request, policy, public_context):
+    """Collect normalized office phone digits for the active capture scheme(s)."""
+    scheme_id = (public_context or {}).get('scheme_id')
+    if scheme_id:
+        scheme = Scheme.objects.filter(pk=scheme_id).first()
+        return _get_scheme_phone_digits(scheme)
+    if policy and policy.scheme_id:
+        return _get_scheme_phone_digits(policy.scheme)
+    if request.user.is_authenticated and not request.user.is_superuser:
+        digits = set()
+        for scheme in get_user_schemes(request.user).filter(active=True):
+            digits.update(_get_scheme_phone_digits(scheme))
+        return digits
+    return set()
 from .multi_step_utils import get_or_create_policy, validate_policy_step
 from .services_policy_pricing import (
     _to_money,
@@ -258,6 +275,21 @@ def step1_personal(request):
             post_data['physical_address_postal_code'] = post_data.get('postal_code', '').strip()
 
         form = PersonalDetailsForm(post_data, instance=member)
+        scheme_phone_digits = _resolve_capture_scheme_phone_digits(request, policy, public_context)
+        if form.is_valid():
+            phone_digits = _normalized_digits(form.cleaned_data.get('phone_number'))
+            wa_digits = _normalized_digits(form.cleaned_data.get('whatsapp_number'))
+            if phone_digits and phone_digits in scheme_phone_digits:
+                form.add_error(
+                    'phone_number',
+                    "Please enter the client's own cell number — do not use the scheme's office number.",
+                )
+            if wa_digits and wa_digits in scheme_phone_digits:
+                form.add_error(
+                    'whatsapp_number',
+                    "Please enter the client's own WhatsApp number — do not use the scheme's office number.",
+                )
+
         if form.is_valid():
             member = form.save(commit=False)
             member.save()
@@ -273,6 +305,7 @@ def step1_personal(request):
                 request.session['policy_id'] = policy.id
                 return redirect('members:step2_policy_details', pk=policy.pk)
     else:
+        scheme_phone_digits = _resolve_capture_scheme_phone_digits(request, policy, public_context)
         initial_data = {}
         if member:
             initial_data = {
@@ -299,6 +332,7 @@ def step1_personal(request):
 
     context = _base_wizard_context(request, policy, 1)
     context['form'] = form
+    context['scheme_phone_digits_json'] = json.dumps(sorted(scheme_phone_digits))
     return render(request, 'members/step1_personal_address.html', context)
 
 
@@ -369,6 +403,17 @@ def step2_policy_details(request, policy):
 
                 policy.save()
                 recalculate_policy_pricing(policy, save=True)
+
+                scheme_digits = _get_scheme_phone_digits(policy.scheme)
+                if scheme_digits and policy.member_id:
+                    mem_phone_d = _normalized_digits(policy.member.phone_number)
+                    mem_wa_d = _normalized_digits(policy.member.whatsapp_number)
+                    if (mem_phone_d and mem_phone_d in scheme_digits) or (mem_wa_d and mem_wa_d in scheme_digits):
+                        messages.warning(
+                            request,
+                            "Warning: this client's saved contact number matches the scheme's own office number. "
+                            "Please update it to the client's personal cell/WhatsApp number.",
+                        )
 
                 if int(selected_plan.spouses_allowed or 0) == 0:
                     return redirect('members:step4_children_info', pk=policy.pk)
