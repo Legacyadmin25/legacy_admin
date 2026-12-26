@@ -215,34 +215,36 @@ class PaymentAllocationReportTests(TestCase):
         worksheet = workbook.active
 
         merged_ranges = {str(cell_range) for cell_range in worksheet.merged_cells.ranges}
-        self.assertTrue({'A1:F1', 'G1:H1', 'A3:AF3'}.issubset(merged_ranges))
+        self.assertTrue({'A1:F1', 'G1:H1', 'A3:AG3'}.issubset(merged_ranges))
 
         self.assertEqual(worksheet['A3'].value, 'All Members Report')
 
         expected_headers = [
             'Scheme', 'Branch', 'Start/Inception Date', 'Cover Date', 'Policy Number',
-            'Underwriter Membership Number', 'Relationship Type', 'Client Name', 'Client Surname',
+            'Underwriter Membership Number', 'Policy Status', 'Relationship Type', 'Client Name', 'Client Surname',
             'ID Number', 'Date Of Birth', 'Passport No', 'Gender', 'Phone', 'Email Address',
             'Street Address', 'City', 'Province', 'Postal Code', 'Plan', 'Plan Code',
             'Product Type', 'Retail Rate', 'Cover Amount', 'Gross Underwriter Premium',
             'Underwriter Cover', 'Payment Method', 'Beneficiary Names', 'Beneficiary Surname',
             'Agent Name', 'Agent Code', 'Agent Commission',
         ]
-        actual_headers = [worksheet.cell(row=5, column=col).value for col in range(1, 33)]
-        self.assertEqual(len(actual_headers), 32)
+        actual_headers = [worksheet.cell(row=5, column=col).value for col in range(1, 34)]
+        self.assertEqual(len(actual_headers), 33)
         self.assertEqual(actual_headers, expected_headers)
 
         self.assertEqual(worksheet['A6'].value, 'Test Scheme')
         self.assertEqual(worksheet['E6'].value, self.policy.policy_number)
-        self.assertEqual(worksheet['G6'].value, 'A Main member')
-        self.assertEqual(worksheet['H6'].value, 'Jane')
-        self.assertEqual(worksheet['I6'].value, 'Doe')
+        self.assertEqual(worksheet['G6'].value, 'Active')
+        self.assertEqual(worksheet['H6'].value, 'A Main member')
+        self.assertEqual(worksheet['I6'].value, 'Jane')
+        self.assertEqual(worksheet['J6'].value, 'Doe')
 
         self.assertEqual(worksheet['A7'].value, 'Test Scheme')
         self.assertEqual(worksheet['E7'].value, self.policy.policy_number)
-        self.assertEqual(worksheet['G7'].value, 'Child')
-        self.assertEqual(worksheet['H7'].value, 'Jimmy')
-        self.assertEqual(worksheet['I7'].value, 'Doe')
+        self.assertEqual(worksheet['G7'].value, 'Active')
+        self.assertEqual(worksheet['H7'].value, 'Child')
+        self.assertEqual(worksheet['I7'].value, 'Jimmy')
+        self.assertEqual(worksheet['J7'].value, 'Doe')
 
     def test_all_members_and_lggs_exports_include_member_spouse_without_duplicates(self):
         from members.models import Dependent
@@ -262,15 +264,16 @@ class PaymentAllocationReportTests(TestCase):
         self.assertEqual(resp_excel.status_code, 200)
         wb = load_workbook(io.BytesIO(resp_excel.content))
         ws1 = wb['All Members Report']
-        s1_rels = [ws1.cell(r, 7).value for r in range(6, ws1.max_row + 1)]
+        s1_rels = [ws1.cell(r, 8).value for r in range(6, ws1.max_row + 1)]
         self.assertEqual(s1_rels.count('Spouse'), 1)
         spouse_row_idx = 6 + s1_rels.index('Spouse')
-        self.assertEqual(ws1.cell(spouse_row_idx, 8).value, 'John')
-        self.assertEqual(ws1.cell(spouse_row_idx, 9).value, 'Doe')
-        self.assertEqual(ws1.cell(spouse_row_idx, 10).value, '8501015009087')
+        self.assertEqual(ws1.cell(spouse_row_idx, 7).value, 'Active')
+        self.assertEqual(ws1.cell(spouse_row_idx, 9).value, 'John')
+        self.assertEqual(ws1.cell(spouse_row_idx, 10).value, 'Doe')
+        self.assertEqual(ws1.cell(spouse_row_idx, 11).value, '8501015009087')
         # Included Spouse must NOT be billed full Main Member premium on Sheet 1
-        self.assertEqual(ws1.cell(spouse_row_idx, 23).value, 0.0)
-        self.assertEqual(ws1.cell(spouse_row_idx, 25).value, 0.0)
+        self.assertEqual(ws1.cell(spouse_row_idx, 24).value, 0.0)
+        self.assertEqual(ws1.cell(spouse_row_idx, 26).value, 0.0)
 
         # Scheme-facing Sheet 1 also shows R0.00 Retail & Wholesale on Spouse row with full Cover
         resp_scheme = self.client.get(reverse('reports:all_members_report'), {
@@ -280,11 +283,12 @@ class PaymentAllocationReportTests(TestCase):
         })
         wb_scheme = load_workbook(io.BytesIO(resp_scheme.content))
         ws1_s = wb_scheme['All Members Report']
-        s_rels = [ws1_s.cell(r, 7).value for r in range(6, ws1_s.max_row + 1)]
+        s_rels = [ws1_s.cell(r, 8).value for r in range(6, ws1_s.max_row + 1)]
         s_sp_idx = 6 + s_rels.index('Spouse')
-        self.assertEqual(ws1_s.cell(s_sp_idx, 23).value, 0.0)
+        self.assertEqual(ws1_s.cell(s_sp_idx, 7).value, 'Active')
         self.assertEqual(ws1_s.cell(s_sp_idx, 24).value, 0.0)
-        self.assertGreater(float(ws1_s.cell(s_sp_idx, 25).value or 0), 0.0)
+        self.assertEqual(ws1_s.cell(s_sp_idx, 25).value, 0.0)
+        self.assertGreater(float(ws1_s.cell(s_sp_idx, 26).value or 0), 0.0)
 
         ws2 = wb['Plan Rates & Data Quality']
         s2_rels = [ws2.cell(r, 5).value for r in range(2, ws2.max_row + 1)]
@@ -330,7 +334,7 @@ class PaymentAllocationReportTests(TestCase):
         })
         wb_dedup = load_workbook(io.BytesIO(resp_dedup.content))
         ws_dedup = wb_dedup['All Members Report']
-        dedup_rels = [ws_dedup.cell(r, 7).value for r in range(6, ws_dedup.max_row + 1)]
+        dedup_rels = [ws_dedup.cell(r, 8).value for r in range(6, ws_dedup.max_row + 1)]
         self.assertEqual(dedup_rels.count('Spouse'), 1)
 
     def test_all_members_report_lists_policy_and_member_details(self):
@@ -362,7 +366,10 @@ class PaymentAllocationReportTests(TestCase):
         })
         self.assertEqual(response.status_code, 200)
         self.assertIn('text/csv', response['Content-Type'])
-        self.assertIn('Test Scheme', response.content.decode())
+        csv_text = response.content.decode()
+        self.assertIn('Test Scheme', csv_text)
+        self.assertIn('Policy Status', csv_text)
+        self.assertIn('Active', csv_text)
 
     def test_all_members_scheme_excel_hides_uw_and_branch_profit(self):
         from members.models import Dependent
@@ -427,10 +434,11 @@ class PaymentAllocationReportTests(TestCase):
 
         ws1 = wb_scheme['All Members Report']
         self.assertEqual(ws1['A3'].value, 'All Members Report (Scheme)')
-        self.assertIn('A3:AF3', {str(r) for r in ws1.merged_cells.ranges})
+        self.assertIn('A3:AG3', {str(r) for r in ws1.merged_cells.ranges})
         s1_headers = [ws1.cell(row=5, column=c).value for c in range(1, ws1.max_column + 1)]
-        self.assertEqual(len(s1_headers), 32)
+        self.assertEqual(len(s1_headers), 33)
         self.assertIn('Membership Number', s1_headers)
+        self.assertIn('Policy Status', s1_headers)
         self.assertIn('Retail Rate', s1_headers)
         self.assertIn('Wholesale Rate', s1_headers)
         self.assertIn('Cover Amount', s1_headers)
@@ -439,8 +447,9 @@ class PaymentAllocationReportTests(TestCase):
         self.assertNotIn('Underwriter Membership Number', s1_headers)
         self.assertNotIn('Gross Underwriter Premium', s1_headers)
 
-        s1_main = [ws1.cell(row=6, column=c).value for c in range(1, 33)]
+        s1_main = [ws1.cell(row=6, column=c).value for c in range(1, 34)]
         self.assertEqual(s1_main[s1_headers.index('Membership Number')], self.policy.membership_number)
+        self.assertEqual(s1_main[s1_headers.index('Policy Status')], 'Active')
         self.assertEqual(float(s1_main[s1_headers.index('Retail Rate')]), 140.0)
         self.assertEqual(float(s1_main[s1_headers.index('Wholesale Rate')]), 99.0)
         self.assertEqual(float(s1_main[s1_headers.index('Cover Amount')]), 20000.0)
@@ -489,7 +498,7 @@ class PaymentAllocationReportTests(TestCase):
         ws1_b = wb_branch['All Members Report']
         ws2_b = wb_branch['Plan Rates & Data Quality']
         self.assertEqual(ws1_b['A3'].value, 'All Members Report')
-        self.assertEqual(ws1_b.max_column, 32)
+        self.assertEqual(ws1_b.max_column, 33)
         self.assertEqual(ws2_b.max_column, 24)
         s2_b_headers = [ws2_b.cell(row=1, column=c).value for c in range(1, 25)]
         for col_name in ('UW Premium', 'Legacy Guard Portion', 'Net Margin %', 'Admin Fee', 'Branch Fee'):
@@ -511,6 +520,7 @@ class PaymentAllocationReportTests(TestCase):
         self.assertEqual(resp_csv.status_code, 200)
         self.assertIn('all-members-report-scheme.csv', resp_csv['Content-Disposition'])
         csv_text = resp_csv.content.decode('utf-8')
+        self.assertIn('Policy Status', csv_text)
         self.assertIn('Wholesale Rate', csv_text)
         self.assertIn('Underwriter Cover', csv_text)
         self.assertIn('Agent Commission', csv_text)

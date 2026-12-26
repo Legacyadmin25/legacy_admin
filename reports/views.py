@@ -182,7 +182,7 @@ def pdf_response(title, headers, rows, filename):
 
 def export_all_members_report(policies, cover_title):
     headers = [
-        'Scheme', 'Branch', 'Policy Number', 'Membership Number', 'Client Name', 'ID Number', 'Phone',
+        'Scheme', 'Branch', 'Policy Number', 'Membership Number', 'Policy Status', 'Client Name', 'ID Number', 'Phone',
         'Plan', 'Product Type', 'Retail Rate', 'Cover Amount', 'Underwriter Premium', 'Underwriter Cover',
         'Payment Method', 'Agent Name', 'Agent Code', 'Dependants', 'Beneficiaries', 'Start Date', 'Cover Date'
     ]
@@ -192,6 +192,7 @@ def export_all_members_report(policies, cover_title):
             policy.member_branch or (policy.scheme.branch.name if policy.scheme and policy.scheme.branch_id else ''),
             policy.policy_number or policy.unique_policy_number or '',
             policy.membership_number or '',
+            policy.get_status_display() if policy.status else '',
             f"{policy.member.first_name} {policy.member.last_name}",
             policy.member.id_number or '',
             policy.member.phone_number or '',
@@ -221,7 +222,7 @@ def build_all_members_dataset(policies, title='All Members Report', report_versi
         if title == 'All Members Report':
             title = 'All Members Report (Scheme)'
         headers = [
-            'Scheme', 'Branch', 'Policy Number', 'Membership Number', 'Client Name', 'ID Number', 'Phone',
+            'Scheme', 'Branch', 'Policy Number', 'Membership Number', 'Policy Status', 'Client Name', 'ID Number', 'Phone',
             'Plan', 'Product Type', 'Retail Rate', 'Wholesale Rate', 'Cover Amount', 'Underwriter Cover',
             'Payment Method', 'Agent Name', 'Agent Code', 'Agent Commission', 'Dependants', 'Beneficiaries', 'Start Date', 'Cover Date',
         ]
@@ -233,6 +234,7 @@ def build_all_members_dataset(policies, title='All Members Report', report_versi
                 policy.member_branch or (policy.scheme.branch.name if policy.scheme and policy.scheme.branch_id else ''),
                 policy.policy_number or policy.unique_policy_number or '',
                 policy.membership_number or '',
+                policy.get_status_display() if policy.status else '',
                 f"{policy.member.first_name} {policy.member.last_name}",
                 policy.member.id_number or '',
                 policy.member.phone_number or '',
@@ -254,7 +256,7 @@ def build_all_members_dataset(policies, title='All Members Report', report_versi
         return title, headers, rows
 
     headers = [
-        'Scheme', 'Branch', 'Policy Number', 'Membership Number', 'Client Name', 'ID Number', 'Phone',
+        'Scheme', 'Branch', 'Policy Number', 'Membership Number', 'Policy Status', 'Client Name', 'ID Number', 'Phone',
         'Plan', 'Product Type', 'Retail Rate', 'Cover Amount', 'Underwriter Premium', 'Underwriter Cover',
         'Payment Method', 'Agent Name', 'Agent Code', 'Agent Commission', 'Dependants', 'Beneficiaries', 'Start Date', 'Cover Date'
     ]
@@ -266,6 +268,7 @@ def build_all_members_dataset(policies, title='All Members Report', report_versi
             policy.member_branch or (policy.scheme.branch.name if policy.scheme and policy.scheme.branch_id else ''),
             policy.policy_number or policy.unique_policy_number or '',
             policy.membership_number or '',
+            policy.get_status_display() if policy.status else '',
             f"{policy.member.first_name} {policy.member.last_name}",
             policy.member.id_number or '',
             policy.member.phone_number or '',
@@ -435,11 +438,11 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
             pass
 
     if is_scheme_facing:
-        worksheet.merge_cells('A3:AF3')
+        worksheet.merge_cells('A3:AG3')
         title_cell = worksheet['A3']
         title_cell.value = 'All Members Report (Scheme)'
     else:
-        worksheet.merge_cells('A3:AF3')
+        worksheet.merge_cells('A3:AG3')
         title_cell = worksheet['A3']
         title_cell.value = 'All Members Report'
     title_cell.fill = PatternFill(fill_type='solid', fgColor='1F4E78')
@@ -449,7 +452,7 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
     if is_scheme_facing:
         headers = [
             'Scheme', 'Branch', 'Start/Inception Date', 'Cover Date', 'Policy Number',
-            'Membership Number', 'Relationship Type', 'Client Name', 'Client Surname',
+            'Membership Number', 'Policy Status', 'Relationship Type', 'Client Name', 'Client Surname',
             'ID Number', 'Date Of Birth', 'Passport No', 'Gender', 'Phone', 'Email Address',
             'Street Address', 'City', 'Province', 'Postal Code', 'Plan', 'Plan Code',
             'Product Type', 'Retail Rate', 'Wholesale Rate', 'Cover Amount', 'Underwriter Cover',
@@ -459,7 +462,7 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
     else:
         headers = [
             'Scheme', 'Branch', 'Start/Inception Date', 'Cover Date', 'Policy Number',
-            'Underwriter Membership Number', 'Relationship Type', 'Client Name', 'Client Surname',
+            'Underwriter Membership Number', 'Policy Status', 'Relationship Type', 'Client Name', 'Client Surname',
             'ID Number', 'Date Of Birth', 'Passport No', 'Gender', 'Phone', 'Email Address',
             'Street Address', 'City', 'Province', 'Postal Code', 'Plan', 'Plan Code',
             'Product Type', 'Retail Rate', 'Cover Amount', 'Gross Underwriter Premium',
@@ -497,6 +500,7 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
         policy_num = policy.policy_number or policy.unique_policy_number or ''
         membership_num = policy.membership_number or ''
         uw_membership_num = policy.uw_membership_number or ''
+        policy_status = policy.get_status_display() if policy.status else ''
         rates = get_plan_rate_breakdown(plan, policy)
         plan_name = plan.name if plan else ''
         plan_code = plan.insurer_plan_code if plan else ''
@@ -525,6 +529,7 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
                 cover_date,
                 policy_num,
                 membership_num,
+                policy_status,
                 'A Main member',
                 member.first_name if member else '',
                 member.last_name if member else '',
@@ -560,6 +565,7 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
                 cover_date,
                 policy_num,
                 uw_membership_num,
+                policy_status,
                 'A Main member',
                 member.first_name if member else '',
                 member.last_name if member else '',
@@ -608,6 +614,7 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
                     cover_date,
                     policy_num,
                     membership_num,
+                    policy_status,
                     'Spouse',
                     member.spouse_first_name or '',
                     member.spouse_last_name or '',
@@ -643,6 +650,7 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
                     cover_date,
                     policy_num,
                     uw_membership_num,
+                    policy_status,
                     'Spouse',
                     member.spouse_first_name or '',
                     member.spouse_last_name or '',
@@ -710,6 +718,7 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
                     cover_date,
                     policy_num,
                     membership_num,
+                    policy_status,
                     dep.relationship or 'Extended',
                     dep.first_name or '',
                     dep.last_name or '',
@@ -745,6 +754,7 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
                     cover_date,
                     policy_num,
                     uw_membership_num,
+                    policy_status,
                     dep.relationship or 'Extended',
                     dep.first_name or '',
                     dep.last_name or '',
