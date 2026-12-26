@@ -1,6 +1,6 @@
 """
 Match all active Agape policies from the HOA - AGAPE BOOK UIS report to Agape's
-23 Old Mutual (OMCNT) plans, and split the 3 active extended members into separate
+23 Old Mutual (OMCNT) plans, and split the 4 active extended members into separate
 linked OMCNT Single Member policies.
 
 Usage:
@@ -325,8 +325,24 @@ AGAPE_POLICY_PLAN_MAP = {
     'TFH1449': 'Member and Spouse (18-64) 20000',
 }
 
-# 3 active Extended members from HOA - AGAPE BOOK split into separate linked OMCNT policies.
+# 4 active Extended members from HOA - AGAPE BOOK split into separate linked OMCNT policies.
 AGAPE_EXTENDED_SPLITS = [
+    {
+        'parent_no': 'ABS1389',
+        'new_policy_number': 'ABS1389-1',
+        'first_name': 'Salome',
+        'last_name': 'Constable',
+        'id_number': '5706300136089',
+        'alt_id_numbers': ('5706300136089',),
+        'dob': date(1957, 6, 30),
+        'gender': 'Female',
+        'phone': '0823543036',
+        'address': '24 Berg St',
+        'postal': '7234',
+        'plan_name': 'OMCNT SINGLE MEMBER - (65 - 74) - R15 000',
+        'inception': date(2026, 8, 1),
+        'cover_date': date(2027, 2, 1),
+    },
     {
         'parent_no': 'ABS1400',
         'new_policy_number': 'ABS1400-1',

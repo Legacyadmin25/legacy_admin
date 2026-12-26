@@ -214,6 +214,7 @@ class AgapeOldMutualPlansTests(TestCase):
             ('ABS000064', 'Rollien', 'Viljoen', '8501010000083'),
             ('ABS00073', 'Margaret', 'Fourie', '6307110191080'),
             ('ABS000092', 'Phillipa', 'Moses', '7408060255088'),
+            ('ABS1389', 'Chanel', 'Neelse', '8701270149086'),
             ('ABS1400', 'Arceda', 'Neelse', '6508170214080'),
             ('ABS1407', 'Berenice', 'Davids', '8803111205083'),
         ]
@@ -255,9 +256,15 @@ class AgapeOldMutualPlansTests(TestCase):
         ms15 = Plan.objects.get(scheme=self.agape, name='OMCNT MEMBER + SPOUSE PLAN - (18 - 64) - R15 000')
         self.assertFalse(PlanMemberTier.objects.filter(plan=ms15, user_type='Child').exists())
 
-        # Add the 3 active extended dependents + 1 child on ABS000092 (R10k -> R15k upgrade)
+        # Add the 4 active extended dependents + 1 child on ABS000092 (R10k -> R15k upgrade)
         # + 1 stale Spouse dependent on ABS000047 (R10k -> R15k upgrade) with non-zero premium R31.35
         Dependent.objects.bulk_create([
+            Dependent(
+                policy=pol_objs['ABS1389'], relationship='Extended Family',
+                first_name='Salome', last_name='Constable', id_number='5706300136089',
+                gender='Female', date_of_birth=date(1957, 6, 30),
+                cover_amount=Decimal('10000.00'), premium_amount=Decimal('58.00'),
+            ),
             Dependent(
                 policy=pol_objs['ABS000047'], relationship='A Spouse',
                 first_name='Test', last_name='Spouse', id_number='8503190147084',
@@ -298,14 +305,14 @@ class AgapeOldMutualPlansTests(TestCase):
         self.assertEqual(pol_objs['ABS000017'].plan_id, self.agape_regular_cnt.pk)
         self.assertEqual(Policy.objects.filter(scheme=self.agape, policy_number='ABS1400-1').count(), 0)
 
-        # Apply matches all 10 policies and creates the 3 linked extended policies
+        # Apply matches all 11 policies and creates the 4 linked extended policies
         out_apply = io.StringIO()
         call_command('match_agape_old_mutual_policies', apply=True, stdout=out_apply)
-        self.assertIn('updated=10', out_apply.getvalue())
+        self.assertIn('updated=11', out_apply.getvalue())
         self.assertIn('dep_covers_updated=2', out_apply.getvalue())
         self.assertIn('dep_prems_zeroed=1', out_apply.getvalue())
-        self.assertIn('created=3', out_apply.getvalue())
-        self.assertIn('dependent_rows_removed=3', out_apply.getvalue())
+        self.assertIn('created=4', out_apply.getvalue())
+        self.assertIn('dependent_rows_removed=4', out_apply.getvalue())
 
         sp_dep = Dependent.objects.get(policy=pol_objs['ABS000047'], relationship='Spouse')
         self.assertEqual(sp_dep.premium_amount, Decimal('0.00'))
@@ -320,6 +327,7 @@ class AgapeOldMutualPlansTests(TestCase):
             'ABS000064': ('OMCNT SINGLE MEMBER - (18 - 64) - R15 000', Decimal('38.00')),
             'ABS00073': ('OMCNT SINGLE MEMBER - (18 - 64) - R15 000', Decimal('38.00')),
             'ABS000092': ('OMCNT MEMBER + CHILDREN PLAN - (18 - 64) - R15 000', Decimal('51.00')),
+            'ABS1389': ('OMCNT SINGLE MEMBER - (18 - 64) - R15 000', Decimal('38.00')),
             'ABS1400': ('OMCNT SINGLE MEMBER - (18 - 64) - R30 000', Decimal('76.00')),
             'ABS1407': ('OMCNT MEMBER + CHILDREN PLAN - (18 - 64) - R15 000', Decimal('51.00')),
         }
@@ -334,6 +342,11 @@ class AgapeOldMutualPlansTests(TestCase):
         # Child on upgraded R10k -> R15k policy (age ~10 -> 50% band) scaled from R5 000 -> R7 500
         child_dep = Dependent.objects.get(policy=pol_objs['ABS000092'], relationship='Child')
         self.assertEqual(child_dep.cover_amount, Decimal('7500.00'))
+
+        ext0 = Policy.objects.select_related('plan').get(scheme=self.agape, policy_number='ABS1389-1')
+        self.assertEqual(ext0.parent_policy_id, pol_objs['ABS1389'].pk)
+        self.assertEqual(ext0.plan.name, 'OMCNT SINGLE MEMBER - (65 - 74) - R15 000')
+        self.assertEqual(ext0.premium_amount, Decimal('107.00'))
 
         ext1 = Policy.objects.select_related('plan').get(scheme=self.agape, policy_number='ABS1400-1')
         self.assertEqual(ext1.parent_policy_id, pol_objs['ABS1400'].pk)
@@ -350,7 +363,7 @@ class AgapeOldMutualPlansTests(TestCase):
         self.assertEqual(ext3.plan.name, 'OMCNT SINGLE MEMBER - (18 - 64) - R15 000')
         self.assertEqual(ext3.premium_amount, Decimal('38.00'))
 
-        # Active child on ABS000092 and included Spouse on ABS000047 remain; all 3 extended dependents removed
+        # Active child on ABS000092 and included Spouse on ABS000047 remain; all 4 extended dependents removed
         self.assertEqual(Dependent.objects.filter(policy__scheme=self.agape).count(), 2)
         self.assertEqual(
             Dependent.objects.filter(policy__scheme=self.agape, relationship__icontains='extended').count(),
@@ -360,5 +373,5 @@ class AgapeOldMutualPlansTests(TestCase):
         # Re-run is idempotent
         out_re = io.StringIO()
         call_command('match_agape_old_mutual_policies', apply=True, stdout=out_re)
-        self.assertIn('updated=0, already_ok=10', out_re.getvalue())
-        self.assertIn('created=0, updated=3', out_re.getvalue())
+        self.assertIn('updated=0, already_ok=11', out_re.getvalue())
+        self.assertIn('created=0, updated=4', out_re.getvalue())
