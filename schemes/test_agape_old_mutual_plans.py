@@ -113,12 +113,12 @@ class AgapeOldMutualPlansTests(TestCase):
         self.assertEqual(self.agape_regular_cnt.wholesale_rate, Decimal('33.00'))
         self.assertEqual(self.agape_regular_cnt.premium, Decimal('50.00'))
 
-        # Row 15 (Member + Spouse) has corrected code CNTMS6574R15K and Spouse-only rules
+        # Row 15 (Member + Spouse) intentionally stays on CNTFAM6574R15K with Spouse-only rules
         ms_plan = Plan.objects.get(
             scheme=self.agape,
             name='OMCNT MEMBER + SPOUSE PLAN - (65 - 74) - R15 000',
         )
-        self.assertEqual(ms_plan.template_code, 'CNTMS6574R15K')
+        self.assertEqual(ms_plan.template_code, 'CNTFAM6574R15K')
         self.assertEqual(ms_plan.spouses_allowed, 1)
         self.assertEqual(ms_plan.children_allowed, 0)
         self.assertEqual(ms_plan.main_uw_premium, Decimal('98.00'))

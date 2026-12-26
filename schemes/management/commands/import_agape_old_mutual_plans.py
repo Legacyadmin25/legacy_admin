@@ -9,9 +9,11 @@ so they:
   - Do NOT overwrite Agape's regular Clientele ("CNT ...") plans.
   - Are NOT overwritten by future update_lggs_clientele_rates / update_tfsg_clientele_rates runs.
 
-Note: Source Row 16 ("OLD MUTUAL MEMBER + SPOUSE", 65-74, R15 000) carried a typo code
-"CNTFAM6574R15K" in the uploaded sheet; it is corrected here to "CNTMS6574R15K" so it
-receives Spouse-only rules and does not collide with Row 21 Family ("CNTFAM6574R15K").
+Note: Source Row 16 ("OLD MUTUAL MEMBER + SPOUSE", 65-74, R15 000) intentionally keeps
+"CNTFAM6574R15K" so the branch reports under the cheaper Clientele Family code while
+Agape pays Wholesale R214. Both Member+Spouse and Family plans remain distinct (matched
+by exact name) and exact per-row member rules are enforced after import so Member+Spouse
+keeps Spouse-only rules (spouses_allowed=1, children_allowed=0).
 
 Usage:
   python manage.py import_agape_old_mutual_plans                # dry-run (rolls back)
@@ -48,8 +50,8 @@ AGAPE_OLD_MUTUAL_PLANS = [
     ('OLD MUTUAL MEMBER + CHILDREN', 'OMCNT MEMBER + CHILDREN PLAN - (18 - 64) - R20 000', 'CNTMC1864R20K', '42', '68', 20000, 18, 64, 7, 0, 99, 0, 6),
     ('OLD MUTUAL MEMBER + CHILDREN', 'OMCNT MEMBER + CHILDREN PLAN - (18 - 64) - R30 000', 'CNTMC1864R30K', '62', '102', 30000, 18, 64, 7, 0, 99, 0, 6),
     ('OLD MUTUAL MEMBER + CHILDREN', 'OMCNT MEMBER + CHILDREN PLAN - (65 - 74) - R15 000', 'CNTMC6574R15K', '96', '120', 15000, 65, 74, 7, 0, 99, 0, 6),
-    # Fixed from typo "CNTFAM6574R15K" in uploaded Row 16 -> "CNTMS6574R15K"
-    ('OLD MUTUAL MEMBER + SPOUSE', 'OMCNT MEMBER + SPOUSE PLAN - (65 - 74) - R15 000', 'CNTMS6574R15K', '98', '214', 15000, 65, 74, 2, 0, 99, 1, 0),
+    # Intentionally kept on "CNTFAM6574R15K" (cheaper Family underwriter code; Agape pays Wholesale R214)
+    ('OLD MUTUAL MEMBER + SPOUSE', 'OMCNT MEMBER + SPOUSE PLAN - (65 - 74) - R15 000', 'CNTFAM6574R15K', '98', '214', 15000, 65, 74, 2, 0, 99, 1, 0),
     ('OLD MUTUAL FAMILY', 'OMCNT FAMILY PLAN - (18 - 64) - R10 000', 'CNTFAM1864R10K', '29', '53', 10000, 18, 64, 8, 0, 99, 1, 6),
     ('OLD MUTUAL FAMILY', 'OMCNT FAMILY PLAN - (18 - 64) - R15 000', 'CNTFAM1864R15K', '46', '79', 15000, 18, 64, 8, 0, 99, 1, 6),
     ('OLD MUTUAL FAMILY', 'OMCNT FAMILY PLAN - (18 - 64) - R20 000', 'CNTFAM1864R20K', '65', '106', 20000, 18, 64, 8, 0, 99, 1, 6),
@@ -266,6 +268,15 @@ class Command(BaseCommand):
                 if old_retail > old_ws:
                     retail_snapshots[(existing.name or '').strip().lower()] = old_retail
 
+            # If an earlier run saved Member+Spouse under CNTMS6574R15K, update its code in place
+            # so re-running never creates a duplicate plan.
+            Plan.objects.filter(
+                scheme=scheme,
+                is_master_template=False,
+                name='OMCNT MEMBER + SPOUSE PLAN - (65 - 74) - R15 000',
+                template_code__iexact='CNTMS6574R15K',
+            ).update(template_code='CNTFAM6574R15K')
+
             result = import_executive_master_workbook(
                 io.BytesIO(wb_bytes),
                 target_scheme=scheme,
@@ -278,6 +289,35 @@ class Command(BaseCommand):
                 for err in result['errors']:
                     self.stderr.write(f'  ERROR: {err}')
                 raise CommandError('Import encountered row errors; aborting.')
+
+            # Enforce exact per-row member rules by plan name (since Member+Spouse and Family
+            # intentionally share CNTFAM6574R15K and Tab 2 Plan Rules are keyed by code alone).
+            rules_by_name = {
+                row[1].strip().lower(): (row[11], row[12])
+                for row in AGAPE_OLD_MUTUAL_PLANS
+            }
+            for plan_obj in Plan.objects.filter(
+                scheme=scheme,
+                is_master_template=False,
+                name__in=omcnt_names,
+            ):
+                sp_allowed, ch_allowed = rules_by_name[(plan_obj.name or '').strip().lower()]
+                if (
+                    plan_obj.spouses_allowed != sp_allowed
+                    or plan_obj.children_allowed != ch_allowed
+                    or plan_obj.extended_allowed != 0
+                    or plan_obj.total_extended_and_spouse_allowed != 0
+                ):
+                    plan_obj.spouses_allowed = sp_allowed
+                    plan_obj.children_allowed = ch_allowed
+                    plan_obj.extended_allowed = 0
+                    plan_obj.total_extended_and_spouse_allowed = 0
+                    plan_obj.save(update_fields=[
+                        'spouses_allowed',
+                        'children_allowed',
+                        'extended_allowed',
+                        'total_extended_and_spouse_allowed',
+                    ])
 
             # Restore preserved custom retail prices where still >= new wholesale_rate.
             restored_retail = 0
