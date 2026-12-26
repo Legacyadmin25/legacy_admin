@@ -1,5 +1,5 @@
 """
-Import the 20 Agape-only Old Mutual (OMCNT) special-rate plans directly into the Agape scheme.
+Import the 23 Agape-only Old Mutual (OMCNT) special-rate plans directly into the Agape scheme.
 
 These plans intentionally share Clientele Policy Type Codes (underwriter='CLIENTELE')
 but have scheme-specific names ("OMCNT ...") and special rates ONLY for Agape.
@@ -50,6 +50,10 @@ AGAPE_OLD_MUTUAL_PLANS = [
     ('OLD MUTUAL MEMBER + CHILDREN', 'OMCNT MEMBER + CHILDREN PLAN - (18 - 64) - R20 000', 'CNTMC1864R20K', '42', '68', 20000, 18, 64, 7, 0, 99, 0, 6),
     ('OLD MUTUAL MEMBER + CHILDREN', 'OMCNT MEMBER + CHILDREN PLAN - (18 - 64) - R30 000', 'CNTMC1864R30K', '62', '102', 30000, 18, 64, 7, 0, 99, 0, 6),
     ('OLD MUTUAL MEMBER + CHILDREN', 'OMCNT MEMBER + CHILDREN PLAN - (65 - 74) - R15 000', 'CNTMC6574R15K', '96', '120', 15000, 65, 74, 7, 0, 99, 0, 6),
+    # Intentionally kept on CNTFAM1864* (cheaper Family UW code; Agape pays UIS Member+Spouse Wholesale R48/R72/R96)
+    ('OLD MUTUAL MEMBER + SPOUSE', 'OMCNT MEMBER + SPOUSE PLAN - (18 - 64) - R10 000', 'CNTFAM1864R10K', '29', '48', 10000, 18, 64, 2, 0, 99, 1, 0),
+    ('OLD MUTUAL MEMBER + SPOUSE', 'OMCNT MEMBER + SPOUSE PLAN - (18 - 64) - R15 000', 'CNTFAM1864R15K', '46', '72', 15000, 18, 64, 2, 0, 99, 1, 0),
+    ('OLD MUTUAL MEMBER + SPOUSE', 'OMCNT MEMBER + SPOUSE PLAN - (18 - 64) - R20 000', 'CNTFAM1864R20K', '65', '96', 20000, 18, 64, 2, 0, 99, 1, 0),
     # Intentionally kept on "CNTFAM6574R15K" (cheaper Family underwriter code; Agape pays Wholesale R214)
     ('OLD MUTUAL MEMBER + SPOUSE', 'OMCNT MEMBER + SPOUSE PLAN - (65 - 74) - R15 000', 'CNTFAM6574R15K', '98', '214', 15000, 65, 74, 2, 0, 99, 1, 0),
     ('OLD MUTUAL FAMILY', 'OMCNT FAMILY PLAN - (18 - 64) - R10 000', 'CNTFAM1864R10K', '29', '53', 10000, 18, 64, 8, 0, 99, 1, 6),
@@ -210,7 +214,7 @@ def _build_agape_workbook_bytes(binder_pct: Decimal) -> bytes:
 
 
 class Command(BaseCommand):
-    help = 'Import the 20 Agape-only Old Mutual (OMCNT) special-rate plans directly into the Agape scheme.'
+    help = 'Import the Agape-only Old Mutual (OMCNT) special-rate plans directly into the Agape scheme.'
 
     def add_arguments(self, parser):
         parser.add_argument(
@@ -357,7 +361,7 @@ class Command(BaseCommand):
             with transaction.atomic():
                 _execute()
             self.stdout.write(self.style.SUCCESS(
-                f'\nAPPLIED: 20 Agape Old Mutual (OMCNT) plans imported ONLY into "{scheme.name}".'
+                f'\nAPPLIED: {len(AGAPE_OLD_MUTUAL_PLANS)} Agape Old Mutual (OMCNT) plans imported ONLY into "{scheme.name}".'
             ))
         else:
             with transaction.atomic():
