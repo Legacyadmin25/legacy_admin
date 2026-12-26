@@ -156,14 +156,14 @@ class Command(BaseCommand):
                 Plan.objects.filter(scheme=scheme, is_master_template=False).order_by('id')
             )
             by_master_id: dict[int, Plan] = {}
-            by_code: dict[str, Plan] = {}
+            by_code: dict[str, list[Plan]] = {}
             by_name: dict[str, Plan] = {}
             for ep in existing_plans:
                 if ep.master_plan_id:
                     by_master_id.setdefault(ep.master_plan_id, ep)
                 ep_code = (ep.template_code or '').strip().upper()
                 if ep_code:
-                    by_code.setdefault(ep_code, ep)
+                    by_code.setdefault(ep_code, []).append(ep)
                 ep_name = (ep.name or '').strip().lower()
                 if ep_name:
                     by_name.setdefault(ep_name, ep)
@@ -175,10 +175,18 @@ class Command(BaseCommand):
             for source in master_plans:
                 code = (source.template_code or '').strip().upper()
                 name_key = (source.name or '').strip().lower()
+                source_group = (source.plan_type_group or '').strip().lower()
+                code_match = None
+                if code:
+                    for candidate in by_code.get(code, []):
+                        cand_group = (candidate.plan_type_group or '').strip().lower()
+                        if not cand_group or cand_group == source_group:
+                            code_match = candidate
+                            break
                 existing = (
                     by_master_id.get(source.pk)
-                    or (by_code.get(code) if code else None)
                     or (by_name.get(name_key) if name_key else None)
+                    or code_match
                 )
                 if existing is not None:
                     if existing.master_plan_id != source.pk or existing.master_branch_id != branch.pk:

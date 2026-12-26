@@ -280,6 +280,7 @@ class Command(BaseCommand):
                     Plan.objects.select_related('scheme')
                     .filter(
                         is_master_template=False,
+                        master_plan__isnull=False,
                         scheme__branch=branch,
                         underwriter__iexact='CLIENTELE',
                     )

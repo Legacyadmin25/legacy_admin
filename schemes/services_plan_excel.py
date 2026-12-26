@@ -1026,6 +1026,7 @@ def import_executive_master_workbook(
                 existing_qs = Plan.objects.filter(
                     scheme=container_scheme,
                     template_code__iexact=code,
+                    name__iexact=item['plan_name'][:100],
                     is_master_template=False,
                 )
             else:
