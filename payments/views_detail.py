@@ -116,7 +116,7 @@ def download_receipt_pdf(request, pk):
     Generate (or retrieve) the PaymentReceipt PDF and return it as a PDF download.
     """
     payment = _get_scoped_payment_or_403(request, pk)
-    receipt = get_or_create_payment_receipt(payment, user=request.user)
+    receipt = get_or_create_payment_receipt(payment, user=request.user, refresh_pdf=True)
 
     if receipt and receipt.pdf_file:
         receipt.pdf_file.open('rb')
@@ -163,7 +163,7 @@ def email_receipt_pdf(request, pk):
         messages.error(request, 'Please provide a recipient email address.')
         return redirect(redirect_target)
 
-    receipt = get_or_create_payment_receipt(payment, user=request.user)
+    receipt = get_or_create_payment_receipt(payment, user=request.user, refresh_pdf=True)
     if not receipt:
         messages.error(request, 'Could not generate the receipt PDF. Please check WeasyPrint configuration.')
         return redirect(redirect_target)

@@ -175,6 +175,19 @@ class Stage3BillingReversalsReceiptsAndBankReconTests(TestCase):
         self.assertEqual(resp_pdf['Content-Type'], 'application/pdf')
         self.assertTrue(resp_pdf.content.startswith(b'%PDF'))
 
+        # Verify scheme-only branding & zero legacy/branch leakage in generated PDF
+        from io import BytesIO
+        from pypdf import PdfReader
+        pdf_text = '\n'.join((page.extract_text() or '') for page in PdfReader(BytesIO(resp_pdf.content)).pages)
+        self.assertIn('Shepstone Funeral Scheme', pdf_text)
+        self.assertIn('sfs@example.com', pdf_text)
+        self.assertIn('0390001111', pdf_text)
+        self.assertIn('REG-S3', pdf_text)
+        self.assertIn('FSP-S3', pdf_text)
+        self.assertNotIn('info@legacyguard.co.za', pdf_text)
+        self.assertNotIn('Legacy Guard', pdf_text)
+        self.assertNotIn('KZN Branch', pdf_text)
+
         receipt = PaymentReceipt.objects.get(payment=self.payment)
         self.assertEqual(receipt.status, 'DOWNLOADED')
 
@@ -185,8 +198,14 @@ class Stage3BillingReversalsReceiptsAndBankReconTests(TestCase):
         )
         self.assertEqual(resp_email.status_code, 302)
         self.assertEqual(len(mail.outbox), 1)
-        self.assertEqual(len(mail.outbox[0].attachments), 1)
-        self.assertIn('.pdf', mail.outbox[0].attachments[0][0])
+        sent_msg = mail.outbox[0]
+        self.assertIn('Shepstone Funeral Scheme', sent_msg.subject)
+        self.assertIn('Shepstone Funeral Scheme', sent_msg.body)
+        self.assertNotIn('Legacy Guard', sent_msg.body)
+        self.assertNotIn('info@legacyguard.co.za', sent_msg.body)
+        self.assertEqual(sent_msg.reply_to, ['sfs@example.com'])
+        self.assertEqual(len(sent_msg.attachments), 1)
+        self.assertIn('.pdf', sent_msg.attachments[0][0])
 
         receipt.refresh_from_db()
         self.assertEqual(receipt.status, 'EMAILED')
