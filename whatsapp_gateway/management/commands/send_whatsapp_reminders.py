@@ -17,6 +17,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from decimal import Decimal
 
+from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
@@ -97,6 +98,15 @@ class Command(BaseCommand):
         cycle_month_start = as_of.replace(day=1)
         billing_cycle = as_of.strftime('%Y-%m')
         due_date = as_of.replace(day=7)
+
+        if not dry_run and not getattr(settings, 'META_WA_REMINDERS_ENABLED', False):
+            self.stdout.write(
+                self.style.WARNING(
+                    'WhatsApp arrear/lapse reminders are disabled (META_WA_REMINDERS_ENABLED=False). '
+                    'Only OTP messaging is active; aborting live send (use --dry-run to preview).'
+                )
+            )
+            return
 
         if not dry_run and not is_whatsapp_configured():
             self.stdout.write(

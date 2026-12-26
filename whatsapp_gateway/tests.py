@@ -22,6 +22,7 @@ from whatsapp_gateway.services import (
     TEMPLATE_OTP_VERIFY,
     TEMPLATE_PAYMENT_RECEIVED,
     TEMPLATE_POLICY_ISSUED_PDF,
+    _extract_meta_error,
     mark_phone_opted_out,
     maybe_send_payment_receipt_whatsapp,
     maybe_send_policy_issued_whatsapp,
@@ -410,26 +411,52 @@ class WhatsAppGatewayTests(TestCase):
         self.assertIn('lapse_sent=1', out_dry.getvalue())
         self.assertIn('paid_skipped=1', out_dry.getvalue())
 
-        # Live run sends 2 messages (1 arrear + 1 lapse)
-        out_live1 = io.StringIO()
-        call_command('send_whatsapp_reminders', '--as-of', '2026-05-05', stdout=out_live1)
-        self.assertEqual(mock_post.call_count, 2)
-        self.assertTrue(
-            WhatsAppMessageLog.objects.filter(
-                policy=self.policy, template_name=TEMPLATE_ARREAR_REMINDER, billing_cycle='2026-05', status='sent'
-            ).exists()
-        )
-        self.assertTrue(
-            WhatsAppMessageLog.objects.filter(
-                policy=grace_policy, template_name=TEMPLATE_LAPSE_WARNING, billing_cycle='2026-05', status='sent'
-            ).exists()
-        )
+        # Safety lock: live send aborts when META_WA_REMINDERS_ENABLED=False (default OTP-only mode)
+        out_locked = io.StringIO()
+        with override_settings(META_WA_REMINDERS_ENABLED=False):
+            call_command('send_whatsapp_reminders', '--as-of', '2026-05-05', stdout=out_locked)
+        self.assertIn('META_WA_REMINDERS_ENABLED=False', out_locked.getvalue())
+        mock_post.assert_not_called()
 
-        # Second run in the same billing cycle deduplicates both
-        out_live2 = io.StringIO()
-        call_command('send_whatsapp_reminders', '--as-of', '2026-05-06', stdout=out_live2)
-        self.assertEqual(mock_post.call_count, 2)
-        self.assertIn('dedup_skipped=2', out_live2.getvalue())
+        # Live run sends 2 messages (1 arrear + 1 lapse) when explicitly enabled
+        out_live1 = io.StringIO()
+        with override_settings(META_WA_REMINDERS_ENABLED=True):
+            call_command('send_whatsapp_reminders', '--as-of', '2026-05-05', stdout=out_live1)
+            self.assertEqual(mock_post.call_count, 2)
+            self.assertTrue(
+                WhatsAppMessageLog.objects.filter(
+                    policy=self.policy, template_name=TEMPLATE_ARREAR_REMINDER, billing_cycle='2026-05', status='sent'
+                ).exists()
+            )
+            self.assertTrue(
+                WhatsAppMessageLog.objects.filter(
+                    policy=grace_policy, template_name=TEMPLATE_LAPSE_WARNING, billing_cycle='2026-05', status='sent'
+                ).exists()
+            )
+
+            # Second run in the same billing cycle deduplicates both
+            out_live2 = io.StringIO()
+            call_command('send_whatsapp_reminders', '--as-of', '2026-05-06', stdout=out_live2)
+            self.assertEqual(mock_post.call_count, 2)
+            self.assertIn('dedup_skipped=2', out_live2.getvalue())
+
+    def test_extract_meta_error_includes_subcode_and_user_msg(self):
+        fake_resp = MagicMock()
+        fake_resp.status_code = 400
+        fake_resp.json.return_value = {
+            'error': {
+                'code': 200,
+                'error_subcode': 2388001,
+                'message': 'API access blocked.',
+                'error_user_msg': 'Your app is temporarily restricted.',
+                'error_data': {'details': 'Payment method required'},
+            }
+        }
+        code, msg = _extract_meta_error(fake_resp)
+        self.assertEqual(code, '200')
+        self.assertIn('subcode=2388001', msg)
+        self.assertIn('Your app is temporarily restricted.', msg)
+        self.assertIn('details=Payment method required', msg)
 
     # ─── Gated automated triggers (OFF by default) ───────────────────────────
 

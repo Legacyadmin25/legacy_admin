@@ -404,5 +404,7 @@ META_WA_ENABLED = env_bool('META_WA_ENABLED', False)
 # Granular opt-in switches for automated transactional triggers (OFF until pricing is finalized)
 META_WA_AUTO_SEND_POLICY_PDF = env_bool('META_WA_AUTO_SEND_POLICY_PDF', False)
 META_WA_AUTO_SEND_PAYMENT_RECEIPT = env_bool('META_WA_AUTO_SEND_PAYMENT_RECEIPT', False)
+# Arrear & lapse reminder runner safety lock (OFF so only OTP messaging runs until approved)
+META_WA_REMINDERS_ENABLED = env_bool('META_WA_REMINDERS_ENABLED', False)
 
 

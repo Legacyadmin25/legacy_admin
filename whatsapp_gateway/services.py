@@ -231,8 +231,24 @@ def _extract_meta_error(response: requests.Response) -> tuple[str, str]:
         data = response.json()
         err = data.get('error') or {}
         code = str(err.get('code') or response.status_code)
-        msg = err.get('message') or err.get('error_user_msg') or response.text[:500]
-        return code, str(msg)
+        subcode = err.get('error_subcode')
+        parts = []
+        base_msg = err.get('message') or ''
+        if base_msg:
+            parts.append(str(base_msg))
+        if subcode is not None:
+            parts.append(f'subcode={subcode}')
+        user_title = err.get('error_user_title')
+        user_msg = err.get('error_user_msg')
+        if user_title:
+            parts.append(str(user_title))
+        if user_msg and str(user_msg) != str(base_msg):
+            parts.append(str(user_msg))
+        details = (err.get('error_data') or {}).get('details')
+        if details:
+            parts.append(f'details={details}')
+        msg = ' | '.join(parts) if parts else response.text[:500]
+        return code, str(msg)[:1000]
     except Exception:
         return str(response.status_code), (response.text or 'Unknown Meta API error')[:500]
 
