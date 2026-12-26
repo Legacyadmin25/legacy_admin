@@ -384,12 +384,40 @@ class Stage3BillingReversalsReceiptsAndBankReconTests(TestCase):
             'payment-notes': '',
         })
         self.assertEqual(post_resp.status_code, 200)
-        self.assertTrue(
-            PaymentAllocation.objects.filter(
-                policy=pol_albs,
-                coverage_month=date(2027, 2, 1),
-                allocation_status='ALLOCATED',
-            ).exists()
-        )
+        feb_alloc = PaymentAllocation.objects.filter(
+            policy=pol_albs,
+            coverage_month=date(2027, 2, 1),
+            allocation_status='ALLOCATED',
+        ).select_related('payment').first()
+        self.assertIsNotNone(feb_alloc)
         self.assertContains(post_resp, 'February 2027 (Paid)')
         self.assertContains(post_resp, 'value="2027-03-01" selected')
+
+        # Instant receipt card rendered right on Make Payment screen
+        feb_pmt = feb_alloc.payment
+        receipt_pdf_url = reverse('payments:receipt_pdf', kwargs={'pk': feb_pmt.pk})
+        receipt_email_url = reverse('payments:receipt_email', kwargs={'pk': feb_pmt.pk})
+        self.assertContains(post_resp, 'Payment Recorded — Receipt Ready')
+        self.assertContains(post_resp, receipt_pdf_url)
+        self.assertContains(post_resp, f'{receipt_pdf_url}?inline=1')
+        self.assertContains(post_resp, receipt_email_url)
+        self.assertContains(post_resp, f'name="next" value="{pay_url}?q=ALBS00101"')
+
+        # Inline receipt preview returns PDF with Content-Disposition: inline
+        r_inline = self.client.get(receipt_pdf_url, {'inline': '1'})
+        self.assertEqual(r_inline.status_code, 200)
+        self.assertEqual(r_inline['Content-Type'], 'application/pdf')
+        self.assertIn('inline;', r_inline['Content-Disposition'])
+
+        # Default download remains attachment
+        r_att = self.client.get(receipt_pdf_url)
+        self.assertEqual(r_att.status_code, 200)
+        self.assertIn('attachment;', r_att['Content-Disposition'])
+
+        # Email receipt redirects back to Make Payment when `next` is supplied
+        r_email = self.client.post(receipt_email_url, {
+            'email': 'sue@example.com',
+            'next': f'{pay_url}?q=ALBS00101',
+        })
+        self.assertEqual(r_email.status_code, 302)
+        self.assertEqual(r_email['Location'], f'{pay_url}?q=ALBS00101')

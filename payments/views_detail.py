@@ -11,6 +11,7 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_http_methods
 from django.views.generic import DeleteView, UpdateView
 
@@ -130,8 +131,10 @@ def download_receipt_pdf(request, pk):
         pdf_bytes = pdf_file.read()
         filename = f"Receipt_Payment_{payment.id}.pdf"
 
+    inline = (request.GET.get('inline') or '').strip().lower() in ('1', 'true', 'yes')
+    disposition = 'inline' if inline else 'attachment'
     resp = HttpResponse(pdf_bytes, content_type='application/pdf')
-    resp['Content-Disposition'] = f'attachment; filename="{filename}"'
+    resp['Content-Disposition'] = f'{disposition}; filename="{filename}"'
     return resp
 
 
@@ -145,22 +148,32 @@ def email_receipt_pdf(request, pk):
     if not _can_manage_receipts(request.user):
         raise PermissionDenied('You do not have permission to email payment receipts.')
 
+    next_url = (request.POST.get('next') or '').strip()
+    if next_url and url_has_allowed_host_and_scheme(
+        next_url,
+        allowed_hosts={request.get_host()},
+        require_https=request.is_secure(),
+    ):
+        redirect_target = next_url
+    else:
+        redirect_target = reverse('payments:detail', kwargs={'pk': payment.pk})
+
     recipient_email = (request.POST.get('email') or payment.member.email or '').strip()
     if not recipient_email:
         messages.error(request, 'Please provide a recipient email address.')
-        return redirect('payments:detail', pk=payment.pk)
+        return redirect(redirect_target)
 
     receipt = get_or_create_payment_receipt(payment, user=request.user)
     if not receipt:
         messages.error(request, 'Could not generate the receipt PDF. Please check WeasyPrint configuration.')
-        return redirect('payments:detail', pk=payment.pk)
+        return redirect(redirect_target)
 
     sent = send_receipt_email(receipt, recipient_email, user=request.user)
     if sent:
         messages.success(request, f"Receipt {receipt.receipt_number} emailed to {recipient_email}.")
     else:
         messages.error(request, f"Failed to email receipt {receipt.receipt_number} to {recipient_email}.")
-    return redirect('payments:detail', pk=payment.pk)
+    return redirect(redirect_target)
 
 
 class PaymentUpdateView(UserPassesTestMixin, UpdateView):

@@ -52,6 +52,7 @@ def policy_payment(request):
     success_message = error_message = None
     outstanding_balance = 0
     last_payment = None
+    saved_payment = None
     receipt = None
     show_receipt_modal = False
     ai_summary = None
@@ -201,6 +202,7 @@ def policy_payment(request):
                             )
                             
                             # Auto-generate receipt
+                            saved_payment = payment
                             receipt = create_payment_receipt(payment, request.user)
                             if receipt:
                                 show_receipt_modal = True
@@ -303,13 +305,22 @@ def policy_payment(request):
         'error_message': error_message,
         'outstanding_balance': outstanding_balance,
         'last_payment': last_payment,
+        'saved_payment': saved_payment,
         'receipt': receipt,
+        'current_url': request.get_full_path(),
         'show_receipt_modal': show_receipt_modal,
         'ai_summary': ai_summary,
         'avg_payment': avg_payment,
         'plan_premium': plan_premium,
         'allow_override': allow_override,
-        'whatsapp_link': get_whatsapp_link(getattr(member, 'phone_number', ''), receipt.receipt_number) if receipt and getattr(member, 'phone_number', '') else None,
+        'whatsapp_link': (
+            get_whatsapp_link(
+                getattr(member, 'phone_number', ''),
+                receipt.receipt_number if receipt else f'PAY-{saved_payment.pk}',
+            )
+            if saved_payment and getattr(member, 'phone_number', '')
+            else None
+        ),
     }
     return render(request, 'payments/policy_payment.html', context)
 

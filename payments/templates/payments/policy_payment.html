@@ -38,6 +38,70 @@
   </div>
   {% endif %}
 
+  {% if warning_message %}
+  <div class="max-w-2xl mx-auto rounded-lg border border-amber-400/50 bg-amber-500/10 p-4 mb-6 text-sm text-amber-200">
+    <strong>Warning:</strong> {{ warning_message }}
+  </div>
+  {% endif %}
+
+  {% if success_message or saved_payment %}
+  <div class="max-w-2xl mx-auto rounded-xl border border-emerald-500/50 bg-emerald-500/10 p-5 mb-6 shadow">
+    <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+      <div>
+        <h2 class="text-base font-semibold text-emerald-300">
+          <i class="fa-solid fa-circle-check mr-1.5"></i> Payment Recorded — Receipt Ready
+        </h2>
+        {% if success_message %}
+        <p class="mt-1 text-sm text-slate-200">{{ success_message }}</p>
+        {% endif %}
+        {% if saved_payment %}
+        <div class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-300">
+          <span><strong>Receipt No.:</strong> <span class="font-mono text-white">{{ receipt.receipt_number|default:"Pending" }}</span></span>
+          <span><strong>Amount:</strong> <span class="text-white">R{{ saved_payment.amount|floatformat:2 }}</span></span>
+          <span><strong>Method:</strong> {{ saved_payment.get_payment_method_display }}</span>
+          <span><strong>Date:</strong> {{ saved_payment.date|date:"d M Y" }}</span>
+          {% if saved_payment.coverage_month %}
+          <span><strong>Cover Month:</strong> {{ saved_payment.coverage_month|date:"M Y" }}</span>
+          {% endif %}
+          {% if saved_payment.reference_number %}
+          <span><strong>Ref:</strong> <span class="font-mono">{{ saved_payment.reference_number }}</span></span>
+          {% endif %}
+        </div>
+        {% endif %}
+      </div>
+    </div>
+
+    {% if saved_payment %}
+    <div class="mt-4 flex flex-wrap items-center gap-2">
+      <a href="{% url 'payments:receipt_pdf' saved_payment.pk %}"
+         class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500">
+        <i class="fa-solid fa-file-arrow-down"></i> Download Receipt PDF
+      </a>
+      <a href="{% url 'payments:receipt_pdf' saved_payment.pk %}?inline=1" target="_blank" rel="noopener"
+         class="inline-flex items-center gap-1.5 rounded-lg bg-slate-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-600">
+        <i class="fa-solid fa-print"></i> Print / View Receipt
+      </a>
+      {% if whatsapp_link %}
+      <a href="{{ whatsapp_link }}" target="_blank" rel="noopener"
+         class="inline-flex items-center gap-1.5 rounded-lg bg-green-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-green-600">
+        <i class="fa-brands fa-whatsapp"></i> WhatsApp Receipt
+      </a>
+      {% endif %}
+    </div>
+
+    <form method="post" action="{% url 'payments:receipt_email' saved_payment.pk %}" class="mt-3 pt-3 border-t border-emerald-500/20 flex flex-col sm:flex-row gap-2">
+      {% csrf_token %}
+      <input type="hidden" name="next" value="{{ current_url }}">
+      <input type="email" name="email" value="{{ member.email|default:'' }}" placeholder="Recipient email address" required
+             class="flex-1 px-3 py-1.5 text-xs border rounded-lg">
+      <button type="submit" class="inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-500">
+        <i class="fa-solid fa-envelope"></i> Email PDF
+      </button>
+    </form>
+    {% endif %}
+  </div>
+  {% endif %}
+
   {% if member %}
     <!-- Member Summary -->
     <div class="max-w-2xl mx-auto bg-white rounded-lg shadow p-6 mb-8">
@@ -77,12 +141,24 @@
       {% if payment_history %}
         <ul class="divide-y divide-gray-100">
           {% for payment in payment_history %}
-            <li class="py-3 grid grid-cols-1 md:grid-cols-5 gap-2 text-sm">
-              <span>Amount: <span class="font-medium">R{{ payment.amount }}</span></span>
-              <span>Date: {{ payment.date|date:"d M Y" }}</span>
-              <span>Method: {{ payment.get_payment_method_display }}</span>
-              <span>Cover Month: {% if payment.coverage_month %}{{ payment.coverage_month|date:"M Y" }}{% else %}-{% endif %}</span>
-              <span>Status: {{ payment.get_status_display }}</span>
+            <li class="py-3 flex flex-col md:flex-row md:items-center md:justify-between gap-2 text-sm">
+              <div class="grid grid-cols-2 sm:grid-cols-5 gap-x-3 gap-y-1 flex-1">
+                <span>Amount: <span class="font-medium">R{{ payment.amount }}</span></span>
+                <span>Date: {{ payment.date|date:"d M Y" }}</span>
+                <span>Method: {{ payment.get_payment_method_display }}</span>
+                <span>Cover: {% if payment.coverage_month %}{{ payment.coverage_month|date:"M Y" }}{% else %}-{% endif %}</span>
+                <span>Status: {{ payment.get_status_display }}</span>
+              </div>
+              <div class="inline-flex items-center gap-1.5 shrink-0">
+                <a href="{% url 'payments:receipt_pdf' payment.pk %}"
+                   class="inline-flex items-center gap-1 rounded bg-emerald-600/90 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-500">
+                  <i class="fa-solid fa-file-pdf"></i> Receipt
+                </a>
+                <a href="{% url 'payments:receipt_pdf' payment.pk %}?inline=1" target="_blank" rel="noopener"
+                   class="inline-flex items-center gap-1 rounded bg-slate-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-slate-600">
+                  <i class="fa-solid fa-print"></i> Print
+                </a>
+              </div>
             </li>
           {% endfor %}
         </ul>
@@ -139,60 +215,6 @@
       </form>
     </div>
 
-    {% if payment_history %}
-    <!-- Receipt Form -->
-    <div class="max-w-2xl mx-auto bg-white rounded-lg shadow p-6 mb-8">
-      <h2 class="text-lg font-semibold mb-2">Create Payment Receipt</h2>
-      <form method="post">
-        {% csrf_token %}
-        {{ receipt_form.as_p }}
-        <button type="submit" name="submit_receipt" class="bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700">Create Receipt</button>
-      </form>
-    </div>
-    {% endif %}
   {% endif %}
 </div>
 {% endblock %}
-
-{% if member %}
-    <h2>Member Details</h2>
-    <p>First Name: {{ member.first_name }}</p>
-    <p>Last Name: {{ member.last_name }}</p>
-    <p>ID Number: {{ member.id_number }}</p>
-    <p>Policy Number: {{ policy.unique_policy_number }}</p>
-
-    <hr>
-
-    <h2>Payment History</h2>
-    {% if payment_history %}
-        <ul>
-            {% for payment in payment_history %}
-                <li>Amount: {{ payment.amount }}, Date: {{ payment.date }}, Method: {{ payment.payment_method }}</li>
-            {% endfor %}
-        </ul>
-    {% else %}
-        <p>No payment history found for this member.</p>
-    {% endif %}
-
-    <hr>
-
-    <h2>Make Payment</h2>
-    <form method="post">
-        {% csrf_token %}
-        {{ payment_form.as_p }}
-        <button type="submit">Make Payment</button>
-    </form>
-
-    {% if payment_history %}
-    <hr>
-
-    <h2>Create Payment Receipt</h2>
-    <form method="post">
-        {% csrf_token %}
-        {{ receipt_form.as_p }}
-        <button type="submit">Create Receipt</button>
-    </form>
-    {% endif %}
-{% elif error_message %}
-    <p>{{ error_message }}</p>
-{% endif %}
