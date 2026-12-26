@@ -17,25 +17,27 @@ from django.db import transaction
 from django.db.models import Q
 
 from members.models import Dependent, Member, Policy
+from members.services_policy_pricing import build_statutory_child_tier_specs
 from schemes.management.commands.import_agape_old_mutual_plans import _resolve_target_scheme
 from schemes.models import Plan
 
+# All R10 000 UIS plans are upgraded to R15 000 Agape OMCNT plans as requested.
 UIS_TO_OMCNT_PLAN = {
-    'Member Only (18-64) 10000': 'OMCNT SINGLE MEMBER - (18 - 64) - R10 000',
+    'Member Only (18-64) 10000': 'OMCNT SINGLE MEMBER - (18 - 64) - R15 000',
     'Member Only (18-64) 15000': 'OMCNT SINGLE MEMBER - (18 - 64) - R15 000',
     'Member Only (18-64) 20000': 'OMCNT SINGLE MEMBER - (18 - 64) - R20 000',
     'Member Only (18-64) 30000': 'OMCNT SINGLE MEMBER - (18 - 64) - R30 000',
     'Member Only (65-74) 15000': 'OMCNT SINGLE MEMBER - (65 - 74) - R15 000',
-    'Member and Child (18-64) 10000': 'OMCNT MEMBER + CHILDREN PLAN - (18 - 64) - R10 000',
+    'Member and Child (18-64) 10000': 'OMCNT MEMBER + CHILDREN PLAN - (18 - 64) - R15 000',
     'Member and Child (18-64) 15000': 'OMCNT MEMBER + CHILDREN PLAN - (18 - 64) - R15 000',
     'Member and Child (18-64) 20000': 'OMCNT MEMBER + CHILDREN PLAN - (18 - 64) - R20 000',
     'Member and Child (18-64) 30000': 'OMCNT MEMBER + CHILDREN PLAN - (18 - 64) - R30 000',
     'Member and Child (65-74) 15000': 'OMCNT MEMBER + CHILDREN PLAN - (65 - 74) - R15 000',
-    'Member and Spouse (18-64) 10000': 'OMCNT MEMBER + SPOUSE PLAN - (18 - 64) - R10 000',
+    'Member and Spouse (18-64) 10000': 'OMCNT MEMBER + SPOUSE PLAN - (18 - 64) - R15 000',
     'Member and Spouse (18-64) 15000': 'OMCNT MEMBER + SPOUSE PLAN - (18 - 64) - R15 000',
     'Member and Spouse (18-64) 20000': 'OMCNT MEMBER + SPOUSE PLAN - (18 - 64) - R20 000',
     'Member and Spouse (65-74) 15000': 'OMCNT MEMBER + SPOUSE PLAN - (65 - 74) - R15 000',
-    'Family (18-64) 10000': 'OMCNT FAMILY PLAN - (18 - 64) - R10 000',
+    'Family (18-64) 10000': 'OMCNT FAMILY PLAN - (18 - 64) - R15 000',
     'Family (18-64) 15000': 'OMCNT FAMILY PLAN - (18 - 64) - R15 000',
     'Family (18-64) 20000': 'OMCNT FAMILY PLAN - (18 - 64) - R20 000',
     'Family (18-64) 30000': 'OMCNT FAMILY PLAN - (18 - 64) - R30 000',
@@ -427,6 +429,7 @@ class Command(BaseCommand):
         def _execute():
             updated = 0
             already_ok = 0
+            dep_covers_updated = 0
             missing_pols = []
             plan_counts = {}
 
@@ -452,14 +455,38 @@ class Command(BaseCommand):
                 cur_prem = Decimal(pol.premium_amount or 0).quantize(Decimal('0.01'))
                 if pol.plan_id == target_plan.pk and cur_cover == target_cover and cur_prem == target_prem:
                     already_ok += 1
-                    continue
+                else:
+                    pol.plan = target_plan
+                    pol.cover_amount = target_cover
+                    pol.premium_amount = target_prem
+                    pol.save(update_fields=['plan', 'cover_amount', 'premium_amount'])
+                    updated += 1
+                    plan_counts[omcnt_name] = plan_counts.get(omcnt_name, 0) + 1
 
-                pol.plan = target_plan
-                pol.cover_amount = target_cover
-                pol.premium_amount = target_prem
-                pol.save(update_fields=['plan', 'cover_amount', 'premium_amount'])
-                updated += 1
-                plan_counts[omcnt_name] = plan_counts.get(omcnt_name, 0) + 1
+                # Rescale Spouse & Child dependent covers for policies upgraded from R10k -> R15k
+                if uis_plan.endswith('10000'):
+                    child_specs = build_statutory_child_tier_specs(target_cover)
+                    for dep in pol.dependents.all():
+                        rel_low = (dep.relationship or '').strip().lower()
+                        new_dep_cov = None
+                        if rel_low == 'spouse':
+                            new_dep_cov = target_cover
+                        elif rel_low == 'child':
+                            age = dep.age if dep.age is not None else 14
+                            matched_spec = next(
+                                (s for s in child_specs if s['age_from'] <= age <= s['age_to']),
+                                None,
+                            )
+                            new_dep_cov = (
+                                matched_spec['cover_decimal']
+                                if matched_spec
+                                else target_cover
+                            ).quantize(Decimal('0.01'))
+                        if new_dep_cov is not None:
+                            cur_dep_cov = Decimal(dep.cover_amount or 0).quantize(Decimal('0.01'))
+                            if cur_dep_cov != new_dep_cov:
+                                Dependent.objects.filter(pk=dep.pk).update(cover_amount=new_dep_cov)
+                                dep_covers_updated += 1
 
             ext_created = 0
             ext_updated = 0
@@ -586,7 +613,8 @@ class Command(BaseCommand):
             )
 
             self.stdout.write(
-                f'Policy matching: updated={updated}, already_ok={already_ok}, missing_in_db={len(missing_pols)}'
+                f'Policy matching: updated={updated}, already_ok={already_ok}, '
+                f'missing_in_db={len(missing_pols)}, dep_covers_updated={dep_covers_updated}'
             )
             if plan_counts:
                 self.stdout.write('Updated breakdown:')
