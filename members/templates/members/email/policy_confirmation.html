@@ -44,7 +44,16 @@
     {% endif %}
   </table>
 
+  {% if pdf_attached %}
+  <div style="background-color: #fef3c7; border-left: 4px solid #f59e0b; padding: 12px 16px; margin: 16px 0; border-radius: 4px;">
+    <strong>Policy Document Attached</strong>
+    {% if pdf_encrypted %}
+    <br>{{ popia_password_notice }}
+    {% endif %}
+  </div>
+  {% else %}
   <p>You can download your policy certificate PDF anytime from your confirmation screen.</p>
+  {% endif %}
   <p style="color: #64748b; font-size: 12px; margin-top: 24px;">Legacy Core Administration</p>
 </body>
 </html>

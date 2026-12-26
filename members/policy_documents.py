@@ -7,7 +7,7 @@ import io
 import importlib
 import logging
 from datetime import datetime
-from django.core.mail import EmailMessage
+from django.core.mail import EmailMessage, EmailMultiAlternatives
 from django.template.loader import render_to_string
 from django.conf import settings
 
@@ -75,8 +75,17 @@ def send_policy_document_email(application):
         bool: True if email sent successfully
     """
     try:
-        # Generate PDF
-        pdf_content = generate_policy_pdf(application)
+        from members.utils.pdf_security import POPIA_PASSWORD_NOTICE, protect_policy_pdf_bytes
+
+        # Generate and POPIA-encrypt PDF
+        raw_pdf_content = generate_policy_pdf(application)
+        pdf_content, pdf_encrypted = protect_policy_pdf_bytes(
+            raw_pdf_content,
+            policy=application.converted_policy,
+            id_number=getattr(application, 'id_number', '') or '',
+            passport_number=getattr(application, 'passport_number', '') or '',
+            date_of_birth=getattr(application, 'date_of_birth', None),
+        )
         
         # Prepare email
         subject = f"Your Policy Document - Reference {application.id}"
@@ -88,10 +97,13 @@ def send_policy_document_email(application):
             'plan_name': application.plan.name,
             'premium': application.plan.premium,
             'company_name': getattr(settings, 'COMPANY_NAME', 'LegacyGuard'),
+            'pdf_encrypted': pdf_encrypted,
+            'popia_password_notice': POPIA_PASSWORD_NOTICE,
         }
         
         # Render email body
         email_html = render_to_string('members/public_enrollment/policy_email.html', email_context)
+        security_line = f"\n{POPIA_PASSWORD_NOTICE}\n" if pdf_encrypted else ""
         email_text = f"""
 Dear {application.first_name},
 
@@ -100,7 +112,7 @@ Your policy application has been approved! Your policy document is attached.
 Reference Number: {application.id}
 Policy: {application.plan.name}
 Monthly Premium: R{application.plan.premium}
-
+{security_line}
 Please keep this document for your records. If you have any questions, contact our support team.
 
 Best regards,
@@ -108,13 +120,13 @@ Best regards,
 """
         
         # Send email with PDF attachment
-        email = EmailMessage(
+        email = EmailMultiAlternatives(
             subject=subject,
             body=email_text,
             from_email=settings.DEFAULT_FROM_EMAIL,
             to=[application.email],
-            html_message=email_html,
         )
+        email.attach_alternative(email_html, 'text/html')
         
         # Attach PDF
         email.attach(

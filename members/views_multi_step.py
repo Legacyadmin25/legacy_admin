@@ -9,7 +9,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.exceptions import PermissionDenied
-from django.core.mail import send_mail
+from django.core.mail import EmailMultiAlternatives, send_mail
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
@@ -1068,28 +1068,46 @@ def step9_policy_confirmation(request, pk):
 # ─── Helper Functions ──────────────────────────────────────────────────────
 
 def send_policy_confirmation_email(policy, pricing=None):
-    """Send policy confirmation email to the member (HTML + plain text fallback)."""
+    """Send policy confirmation email to the member with a password-protected PDF when available."""
     if not policy.member.email:
         return False
 
+    from members.utils.pdf_security import POPIA_PASSWORD_NOTICE, protect_policy_pdf_bytes
+
     pricing = pricing or recalculate_policy_pricing(policy, save=False)
+    attached_pdf = None
+    pdf_encrypted = False
+    if getattr(policy, 'document', None):
+        try:
+            with policy.document.open('rb') as fh:
+                raw_pdf_bytes = fh.read()
+            if raw_pdf_bytes:
+                attached_pdf, pdf_encrypted = protect_policy_pdf_bytes(raw_pdf_bytes, policy=policy)
+        except Exception as exc:
+            logger.warning('Could not read/protect policy PDF for confirmation email %s: %s', policy.pk, exc)
+
     subject = f'Your Policy #{policy.policy_number} Confirmation'
     email_context = {
         'policy': policy,
         'member': policy.member,
         'pricing': pricing,
+        'pdf_attached': bool(attached_pdf),
+        'pdf_encrypted': pdf_encrypted,
+        'popia_password_notice': POPIA_PASSWORD_NOTICE,
     }
     html_message = render_to_string('members/email/policy_confirmation.html', email_context)
     plain_message = strip_tags(html_message)
 
-    send_mail(
+    email = EmailMultiAlternatives(
         subject=subject,
-        message=plain_message,
+        body=plain_message,
         from_email=settings.DEFAULT_FROM_EMAIL,
-        recipient_list=[policy.member.email],
-        html_message=html_message,
-        fail_silently=False,
+        to=[policy.member.email],
     )
+    email.attach_alternative(html_message, 'text/html')
+    if attached_pdf:
+        email.attach(f'Policy_{policy.policy_number}.pdf', attached_pdf, 'application/pdf')
+    email.send(fail_silently=False)
     return True
 
 

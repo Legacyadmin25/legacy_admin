@@ -35,9 +35,10 @@ Submit these **5 templates** in **Meta Business Manager → WhatsApp Manager →
   - `{{1}}`: 6-digit OTP code (e.g. `482910`)
 
 ### 2. `policy_issued_pdf` — Category: **Utility**
-- **Header:** **Document (PDF)** (uploaded dynamically via `/media` as `Policy_<POLICY_NO>.pdf`)
+- **Header:** **Document (PDF)** (uploaded dynamically via `/media` as `Policy_<POLICY_NO>.pdf`, automatically AES-256 encrypted with the Main Member's SA ID / Passport number)
 - **Body:**
-  > Dear {{1}}, your funeral policy with {{2}} has been issued. Policy Number: {{3}} | Plan: {{4}}. Please find your official policy schedule attached. Reply STOP to opt out of WhatsApp alerts.
+  > Dear {{1}}, your funeral policy with {{2}} has been issued. Policy Number: {{3}} | Plan: {{4}}. Please find your official policy schedule attached. For your security, enter your SA ID or Passport number to open the attached policy document. Reply STOP to opt out of WhatsApp alerts.
+- **POPIA Note:** Never put the member's ID/Passport number in a template variable or message body—keep the instruction sentence static.
 - **Parameters:**
   - `{{1}}`: Client full name
   - `{{2}}`: Scheme / Funeral Parlour name

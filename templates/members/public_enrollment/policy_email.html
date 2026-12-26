@@ -122,6 +122,9 @@
                 <strong>📎 Attached Document:</strong><br>
                 Your complete policy document (Policy_{{ reference_number }}.pdf) is attached to this email. 
                 Please download and keep it safe for your records.
+                {% if pdf_encrypted %}
+                <br><br><strong>🔒 Password Protected:</strong> {{ popia_password_notice }}
+                {% endif %}
             </div>
 
             <h3 style="color: #1e3a8a; margin-top: 25px;">What to do next:</h3>

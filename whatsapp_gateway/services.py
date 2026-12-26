@@ -505,7 +505,12 @@ def send_policy_document(
         )
 
     try:
-        media_id = upload_media(pdf_bytes_or_path, mime_type='application/pdf', filename=filename)
+        from members.utils.pdf_security import protect_policy_pdf_bytes, read_pdf_source_bytes
+
+        raw_pdf_bytes, detected_name = read_pdf_source_bytes(pdf_bytes_or_path)
+        upload_name = detected_name if (filename == 'policy.pdf' and detected_name) else filename
+        protected_bytes, _ = protect_policy_pdf_bytes(raw_pdf_bytes, policy=policy)
+        media_id = upload_media(protected_bytes, mime_type='application/pdf', filename=upload_name)
     except (WhatsAppConfigError, WhatsAppAPIError, OSError, requests.RequestException) as exc:
         return WhatsAppMessageLog.objects.create(
             policy=policy,

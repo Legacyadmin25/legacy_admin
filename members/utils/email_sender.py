@@ -34,12 +34,25 @@ def send_policy_document_email(policy):
         return True
     
     try:
+        from members.utils.pdf_security import POPIA_PASSWORD_NOTICE, protect_policy_pdf_bytes
+
+        with policy.document.open('rb') as fh:
+            raw_pdf_bytes = fh.read()
+        protected_bytes, pdf_encrypted = protect_policy_pdf_bytes(raw_pdf_bytes, policy=policy)
+
+        security_line = f"\n{POPIA_PASSWORD_NOTICE}\n" if pdf_encrypted else ""
+
         # Prepare email
+        member_name = (
+            getattr(member, 'full_name', None)
+            or f'{getattr(member, "first_name", "")} {getattr(member, "last_name", "")}'.strip()
+            or 'Valued Client'
+        )
         subject = "Your Legacy Guard Policy Document"
-        body = f"""Dear {member.get_full_name()},
+        body = f"""Dear {member_name},
 
 Attached is your official Legacy Guard policy document.
-
+{security_line}
 Thank you for choosing Legacy Guard for your funeral cover.
 
 Best regards,
@@ -57,7 +70,7 @@ Legacy Guard Support Team
         
         # Attach the policy document
         document_name = f"LegacyPolicy_{policy.policy_number}.pdf"
-        email.attach(document_name, policy.document.read(), 'application/pdf')
+        email.attach(document_name, protected_bytes, 'application/pdf')
         
         # Send the email
         email.send(fail_silently=False)
