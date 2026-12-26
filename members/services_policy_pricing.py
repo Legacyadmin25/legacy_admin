@@ -657,9 +657,13 @@ def recalculate_policy_pricing(policy, save=True):
         for dep in policy.dependents.all():
             dep_cover = _to_money(dep.cover_amount)
             dep_prem = _to_money(dep.premium_amount)
-            if dep.relationship == 'Child':
+            rel_low = (dep.relationship or '').strip().lower()
+            if rel_low in ('child', 'children'):
                 children_cover += dep_cover
                 children_extra_premium += dep_prem
+            elif rel_low in ('spouse', 'partner'):
+                spouse_cover += dep_cover
+                spouse_extra_premium += dep_prem
             else:
                 extended_cover += dep_cover
                 extended_extra_premium += dep_prem

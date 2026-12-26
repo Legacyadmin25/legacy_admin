@@ -9,6 +9,7 @@ from branches.models import Bank, Branch
 from members.models import Dependent, Member, Policy
 from schemes.management.commands.import_agape_old_mutual_plans import AGAPE_OLD_MUTUAL_PLANS
 from schemes.models import Plan, Scheme
+from settings_app.models import PlanMemberTier
 
 
 class AgapeOldMutualPlansTests(TestCase):
@@ -234,8 +235,31 @@ class AgapeOldMutualPlansTests(TestCase):
                 premium_amount=Decimal('50.00'),
             )
 
+        # Both Family and Member+Spouse plans have an included R0.00 Spouse PlanMemberTier
+        for plan_name in (
+            'OMCNT FAMILY PLAN - (18 - 64) - R15 000',
+            'OMCNT MEMBER + SPOUSE PLAN - (18 - 64) - R15 000',
+        ):
+            p = Plan.objects.get(scheme=self.agape, name=plan_name)
+            sp_tier = PlanMemberTier.objects.get(plan=p, user_type='Spouse')
+            self.assertEqual(sp_tier.premium, Decimal('0.00'))
+            self.assertEqual(sp_tier.wholesale_rate, Decimal('0.00'))
+            self.assertEqual(sp_tier.underwriter_premium, Decimal('0.00'))
+            self.assertEqual(sp_tier.cover, Decimal('15000.00'))
+
+        # Member+Spouse plans must NOT have Child PlanMemberTier rows
+        ms15 = Plan.objects.get(scheme=self.agape, name='OMCNT MEMBER + SPOUSE PLAN - (18 - 64) - R15 000')
+        self.assertFalse(PlanMemberTier.objects.filter(plan=ms15, user_type='Child').exists())
+
         # Add the 3 active extended dependents + 1 child on ABS000092 (R10k -> R15k upgrade)
+        # + 1 stale Spouse dependent on ABS1407 with non-zero premium R31.35
         Dependent.objects.bulk_create([
+            Dependent(
+                policy=pol_objs['ABS1407'], relationship='Spouse',
+                first_name='Test', last_name='Spouse', id_number='8503190147084',
+                gender='Female', date_of_birth=date(1985, 3, 19),
+                cover_amount=Decimal('15000.00'), premium_amount=Decimal('31.35'),
+            ),
             Dependent(
                 policy=pol_objs['ABS000092'], relationship='Child',
                 first_name='James', last_name='Andries', id_number='1606015000081',
@@ -275,8 +299,12 @@ class AgapeOldMutualPlansTests(TestCase):
         call_command('match_agape_old_mutual_policies', apply=True, stdout=out_apply)
         self.assertIn('updated=6', out_apply.getvalue())
         self.assertIn('dep_covers_updated=1', out_apply.getvalue())
+        self.assertIn('dep_prems_zeroed=1', out_apply.getvalue())
         self.assertIn('created=3', out_apply.getvalue())
         self.assertIn('dependent_rows_removed=3', out_apply.getvalue())
+
+        sp_dep = Dependent.objects.get(policy=pol_objs['ABS1407'], relationship='Spouse')
+        self.assertEqual(sp_dep.premium_amount, Decimal('0.00'))
 
         expected = {
             'ABS000017': ('OMCNT SINGLE MEMBER - (18 - 64) - R15 000', Decimal('38.00')),
@@ -313,8 +341,8 @@ class AgapeOldMutualPlansTests(TestCase):
         self.assertEqual(ext3.plan.name, 'OMCNT SINGLE MEMBER - (18 - 64) - R15 000')
         self.assertEqual(ext3.premium_amount, Decimal('38.00'))
 
-        # Only the active child on ABS000092 remains; all 3 extended dependents removed
-        self.assertEqual(Dependent.objects.filter(policy__scheme=self.agape).count(), 1)
+        # Active child on ABS000092 and included Spouse on ABS1407 remain; all 3 extended dependents removed
+        self.assertEqual(Dependent.objects.filter(policy__scheme=self.agape).count(), 2)
         self.assertEqual(
             Dependent.objects.filter(policy__scheme=self.agape, relationship__icontains='extended').count(),
             0,

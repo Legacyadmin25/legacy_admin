@@ -268,6 +268,23 @@ class PaymentAllocationReportTests(TestCase):
         self.assertEqual(ws1.cell(spouse_row_idx, 8).value, 'John')
         self.assertEqual(ws1.cell(spouse_row_idx, 9).value, 'Doe')
         self.assertEqual(ws1.cell(spouse_row_idx, 10).value, '8501015009087')
+        # Included Spouse must NOT be billed full Main Member premium on Sheet 1
+        self.assertEqual(ws1.cell(spouse_row_idx, 23).value, 0.0)
+        self.assertEqual(ws1.cell(spouse_row_idx, 25).value, 0.0)
+
+        # Scheme-facing Sheet 1 also shows R0.00 Retail & Wholesale on Spouse row with full Cover
+        resp_scheme = self.client.get(reverse('reports:all_members_report'), {
+            'scheme': self.scheme.id,
+            'export': 'excel',
+            'version': 'scheme',
+        })
+        wb_scheme = load_workbook(io.BytesIO(resp_scheme.content))
+        ws1_s = wb_scheme['All Members Report']
+        s_rels = [ws1_s.cell(r, 7).value for r in range(6, ws1_s.max_row + 1)]
+        s_sp_idx = 6 + s_rels.index('Spouse')
+        self.assertEqual(ws1_s.cell(s_sp_idx, 23).value, 0.0)
+        self.assertEqual(ws1_s.cell(s_sp_idx, 24).value, 0.0)
+        self.assertGreater(float(ws1_s.cell(s_sp_idx, 25).value or 0), 0.0)
 
         ws2 = wb['Plan Rates & Data Quality']
         s2_rels = [ws2.cell(r, 5).value for r in range(2, ws2.max_row + 1)]

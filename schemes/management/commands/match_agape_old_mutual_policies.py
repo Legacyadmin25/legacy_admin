@@ -430,6 +430,7 @@ class Command(BaseCommand):
             updated = 0
             already_ok = 0
             dep_covers_updated = 0
+            dep_prems_zeroed = 0
             missing_pols = []
             plan_counts = {}
 
@@ -462,6 +463,19 @@ class Command(BaseCommand):
                     pol.save(update_fields=['plan', 'cover_amount', 'premium_amount'])
                     updated += 1
                     plan_counts[omcnt_name] = plan_counts.get(omcnt_name, 0) + 1
+
+                # Zero out any stale non-zero premiums on included Spouse / Child dependents
+                dep_prems_zeroed += (
+                    Dependent.objects.filter(policy=pol)
+                    .filter(
+                        Q(relationship__iexact='Spouse')
+                        | Q(relationship__iexact='Partner')
+                        | Q(relationship__iexact='Child')
+                        | Q(relationship__iexact='Children')
+                    )
+                    .exclude(premium_amount=Decimal('0.00'))
+                    .update(premium_amount=Decimal('0.00'))
+                )
 
                 # Rescale Spouse & Child dependent covers for policies upgraded from R10k -> R15k
                 if uis_plan.endswith('10000'):
@@ -614,7 +628,8 @@ class Command(BaseCommand):
 
             self.stdout.write(
                 f'Policy matching: updated={updated}, already_ok={already_ok}, '
-                f'missing_in_db={len(missing_pols)}, dep_covers_updated={dep_covers_updated}'
+                f'missing_in_db={len(missing_pols)}, dep_covers_updated={dep_covers_updated}, '
+                f'dep_prems_zeroed={dep_prems_zeroed}'
             )
             if plan_counts:
                 self.stdout.write('Updated breakdown:')

@@ -1141,24 +1141,41 @@ def import_executive_master_workbook(
                     if tier_objs:
                         PlanMemberTier.objects.bulk_create(tier_objs)
                         tiers_created += len(tier_objs)
-                elif plan_obj.children_allowed > 0 and not PlanMemberTier.objects.filter(plan=plan_obj, user_type='Child').exists():
-                    child_objs = [
-                        PlanMemberTier(
+                else:
+                    if plan_obj.spouses_allowed > 0 and not PlanMemberTier.objects.filter(plan=plan_obj, user_type='Spouse').exists():
+                        sp_min = max(18, int(plan_obj.dependent_min_age or 18))
+                        sp_max = max(sp_min, int(plan_obj.dependent_max_age or 99))
+                        PlanMemberTier.objects.create(
                             plan=plan_obj,
-                            user_type='Child',
-                            age_from=spec['age_from'],
-                            age_to=spec['age_to'],
-                            cover=spec['cover_decimal'],
-                            underwriter_cover=spec['uw_cover_decimal'],
+                            user_type='Spouse',
+                            age_from=sp_min,
+                            age_to=sp_max,
+                            cover=plan_obj.main_cover,
+                            underwriter_cover=plan_obj.main_uw_cover,
                             underwriter_premium=Decimal('0.00'),
                             binder_rate=Decimal('0.00'),
                             wholesale_rate=Decimal('0.00'),
                             premium=Decimal('0.00'),
                         )
-                        for spec in build_statutory_child_tier_specs(plan_obj.main_cover, plan_obj.main_uw_cover)
-                    ]
-                    PlanMemberTier.objects.bulk_create(child_objs)
-                    tiers_created += len(child_objs)
+                        tiers_created += 1
+                    if plan_obj.children_allowed > 0 and not PlanMemberTier.objects.filter(plan=plan_obj, user_type='Child').exists():
+                        child_objs = [
+                            PlanMemberTier(
+                                plan=plan_obj,
+                                user_type='Child',
+                                age_from=spec['age_from'],
+                                age_to=spec['age_to'],
+                                cover=spec['cover_decimal'],
+                                underwriter_cover=spec['uw_cover_decimal'],
+                                underwriter_premium=Decimal('0.00'),
+                                binder_rate=Decimal('0.00'),
+                                wholesale_rate=Decimal('0.00'),
+                                premium=Decimal('0.00'),
+                            )
+                            for spec in build_statutory_child_tier_specs(plan_obj.main_cover, plan_obj.main_uw_cover)
+                        ]
+                        PlanMemberTier.objects.bulk_create(child_objs)
+                        tiers_created += len(child_objs)
 
         except Exception as exc:
             errors.append(f'Row {item["row_idx"]} ({code}): {exc}')

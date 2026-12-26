@@ -594,10 +594,10 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
         if _has_member_spouse(member, deps):
             sp_age = calculate_age(member.spouse_date_of_birth)
             sp_tier = resolve_dependent_tier(plan, 'Spouse', sp_age)
-            sp_retail = float(sp_tier['retail_premium']) if sp_tier else retail_rate
-            sp_wholesale = float(sp_tier['wholesale_rate']) if sp_tier else wholesale_rate
+            sp_retail = float(sp_tier['retail_premium']) if sp_tier else 0.0
+            sp_wholesale = float(sp_tier['wholesale_rate']) if sp_tier else 0.0
             sp_cover = float(sp_tier['cover_amount']) if sp_tier else cover_amount
-            sp_uw_prem = float(sp_tier['uw_premium']) if sp_tier else gross_uw_premium
+            sp_uw_prem = float(sp_tier['uw_premium']) if sp_tier else 0.0
             sp_uw_cov = float(sp_tier['uw_cover']) if sp_tier else uw_cover
             if is_scheme_facing:
                 spouse_row = [
@@ -676,11 +676,25 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
         for dep in deps:
             dep_age = calculate_age(dep.date_of_birth)
             dep_tier = resolve_dependent_tier(plan, dep.relationship, dep_age)
-            dep_retail = float(dep_tier['retail_premium']) if dep_tier else retail_rate
-            dep_wholesale = float(dep_tier['wholesale_rate']) if dep_tier else wholesale_rate
-            dep_cover = float(dep_tier['cover_amount']) if dep_tier else cover_amount
-            dep_uw_prem = float(dep_tier['uw_premium']) if dep_tier else gross_uw_premium
-            dep_uw_cov = float(dep_tier['uw_cover']) if dep_tier else uw_cover
+            dep_rel_low = (dep.relationship or '').strip().lower()
+            dep_is_included_role = dep_rel_low in ('spouse', 'partner', 'child', 'children')
+            dep_retail = (
+                float(dep_tier['retail_premium'])
+                if dep_tier
+                else (0.0 if dep_is_included_role else float(dep.premium_amount or 0))
+            )
+            dep_wholesale = float(dep_tier['wholesale_rate']) if dep_tier else 0.0
+            dep_cover = (
+                float(dep_tier['cover_amount'])
+                if dep_tier
+                else (float(dep.cover_amount) if dep.cover_amount else cover_amount)
+            )
+            dep_uw_prem = float(dep_tier['uw_premium']) if dep_tier else 0.0
+            dep_uw_cov = (
+                float(dep_tier['uw_cover'])
+                if dep_tier
+                else (float(dep.cover_amount) if dep.cover_amount else uw_cover)
+            )
             if is_scheme_facing:
                 dep_row = [
                     scheme_label,

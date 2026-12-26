@@ -31,6 +31,7 @@ from django.db import transaction
 
 from schemes.models import Plan, Scheme
 from schemes.services_plan_excel import import_executive_master_workbook
+from settings_app.models import PlanMemberTier
 
 # Tuple layout:
 # (plan_type_group, plan_name, code, uw_prem, wholesale_rate, cover,
@@ -322,6 +323,45 @@ class Command(BaseCommand):
                         'extended_allowed',
                         'total_extended_and_spouse_allowed',
                     ])
+
+                # Ensure every plan with spouses_allowed > 0 has an included R0.00 Spouse tier,
+                # and drop any stale Child tiers on Member+Spouse plans (children_allowed == 0).
+                if sp_allowed > 0:
+                    sp_min = max(18, int(plan_obj.dependent_min_age or 18))
+                    sp_max = max(sp_min, int(plan_obj.dependent_max_age or 99))
+                    sp_tier, _ = PlanMemberTier.objects.get_or_create(
+                        plan=plan_obj,
+                        user_type='Spouse',
+                        defaults={
+                            'age_from': sp_min,
+                            'age_to': sp_max,
+                            'cover': plan_obj.main_cover,
+                            'underwriter_cover': plan_obj.main_uw_cover,
+                            'underwriter_premium': Decimal('0.00'),
+                            'binder_rate': Decimal('0.00'),
+                            'wholesale_rate': Decimal('0.00'),
+                            'premium': Decimal('0.00'),
+                        },
+                    )
+                    if (
+                        sp_tier.underwriter_premium != Decimal('0.00')
+                        or sp_tier.binder_rate != Decimal('0.00')
+                        or sp_tier.wholesale_rate != Decimal('0.00')
+                        or sp_tier.premium != Decimal('0.00')
+                        or sp_tier.cover != plan_obj.main_cover
+                        or sp_tier.underwriter_cover != plan_obj.main_uw_cover
+                    ):
+                        sp_tier.age_from = sp_min
+                        sp_tier.age_to = sp_max
+                        sp_tier.cover = plan_obj.main_cover
+                        sp_tier.underwriter_cover = plan_obj.main_uw_cover
+                        sp_tier.underwriter_premium = Decimal('0.00')
+                        sp_tier.binder_rate = Decimal('0.00')
+                        sp_tier.wholesale_rate = Decimal('0.00')
+                        sp_tier.premium = Decimal('0.00')
+                        sp_tier.save()
+                if ch_allowed == 0:
+                    PlanMemberTier.objects.filter(plan=plan_obj, user_type='Child').delete()
 
             # Restore preserved custom retail prices where still >= new wholesale_rate.
             restored_retail = 0
