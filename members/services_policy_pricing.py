@@ -169,9 +169,9 @@ def get_plan_retail_base_premium(plan):
 
 def _canonical_role_for_tier(raw_user_type):
     val = (raw_user_type or '').strip().lower()
-    if val == 'spouse':
+    if 'spouse' in val or 'partner' in val or 'wife' in val or 'husband' in val:
         return 'Spouse'
-    if val == 'child':
+    if 'child' in val and 'extended' not in val:
         return 'Child'
     if val in ('extended', 'adult', 'extended child', 'extended family'):
         return 'Extended Family'
@@ -658,10 +658,10 @@ def recalculate_policy_pricing(policy, save=True):
             dep_cover = _to_money(dep.cover_amount)
             dep_prem = _to_money(dep.premium_amount)
             rel_low = (dep.relationship or '').strip().lower()
-            if rel_low in ('child', 'children'):
+            if 'child' in rel_low and 'extended' not in rel_low:
                 children_cover += dep_cover
                 children_extra_premium += dep_prem
-            elif rel_low in ('spouse', 'partner'):
+            elif 'spouse' in rel_low or 'partner' in rel_low or 'wife' in rel_low or 'husband' in rel_low:
                 spouse_cover += dep_cover
                 spouse_extra_premium += dep_prem
             else:

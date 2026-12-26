@@ -67,7 +67,7 @@ AGAPE_POLICY_PLAN_MAP = {
     'ABS000040': 'Member Only (18-64) 15000',
     'ABS000041': 'Family (18-64) 15000',
     'ABS000042': 'Member Only (18-64) 15000',
-    'ABS000043': 'Member and Child (18-64) 15000',
+    'ABS000043': 'Member Only (18-64) 15000',
     'ABS000047': 'Family (18-64) 10000',
     'ABS000048': 'Family (18-64) 10000',
     'ABS000049': 'Member Only (18-64) 10000',
@@ -464,14 +464,16 @@ class Command(BaseCommand):
                     updated += 1
                     plan_counts[omcnt_name] = plan_counts.get(omcnt_name, 0) + 1
 
-                # Zero out any stale non-zero premiums on included Spouse / Child dependents
+                # Normalize 'A Spouse' -> 'Spouse' and zero out stale premiums on included Spouse / Child dependents
+                Dependent.objects.filter(policy=pol, relationship__iexact='A Spouse').update(relationship='Spouse')
                 dep_prems_zeroed += (
                     Dependent.objects.filter(policy=pol)
                     .filter(
-                        Q(relationship__iexact='Spouse')
-                        | Q(relationship__iexact='Partner')
-                        | Q(relationship__iexact='Child')
-                        | Q(relationship__iexact='Children')
+                        Q(relationship__icontains='spouse')
+                        | Q(relationship__icontains='partner')
+                        | Q(relationship__icontains='wife')
+                        | Q(relationship__icontains='husband')
+                        | (Q(relationship__icontains='child') & ~Q(relationship__icontains='extended'))
                     )
                     .exclude(premium_amount=Decimal('0.00'))
                     .update(premium_amount=Decimal('0.00'))

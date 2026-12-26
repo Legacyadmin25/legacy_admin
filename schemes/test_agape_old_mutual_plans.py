@@ -208,6 +208,7 @@ class AgapeOldMutualPlansTests(TestCase):
         samples = [
             ('ABS000017', 'Johanna', 'Holland', '6207040100088'),
             ('ABS000036', 'Walter', 'Potberg', '7104085152083'),
+            ('ABS000043', 'Coleen', 'Gertse', '6901270154084'),
             ('ABS00073', 'Margaret', 'Fourie', '6307110191080'),
             ('ABS000092', 'Phillipa', 'Moses', '7408060255088'),
             ('ABS1400', 'Arceda', 'Neelse', '6508170214080'),
@@ -255,7 +256,7 @@ class AgapeOldMutualPlansTests(TestCase):
         # + 1 stale Spouse dependent on ABS1407 with non-zero premium R31.35
         Dependent.objects.bulk_create([
             Dependent(
-                policy=pol_objs['ABS1407'], relationship='Spouse',
+                policy=pol_objs['ABS1407'], relationship='A Spouse',
                 first_name='Test', last_name='Spouse', id_number='8503190147084',
                 gender='Female', date_of_birth=date(1985, 3, 19),
                 cover_amount=Decimal('15000.00'), premium_amount=Decimal('31.35'),
@@ -297,7 +298,7 @@ class AgapeOldMutualPlansTests(TestCase):
         # Apply matches all 6 policies and creates the 3 linked extended policies
         out_apply = io.StringIO()
         call_command('match_agape_old_mutual_policies', apply=True, stdout=out_apply)
-        self.assertIn('updated=6', out_apply.getvalue())
+        self.assertIn('updated=7', out_apply.getvalue())
         self.assertIn('dep_covers_updated=1', out_apply.getvalue())
         self.assertIn('dep_prems_zeroed=1', out_apply.getvalue())
         self.assertIn('created=3', out_apply.getvalue())
@@ -309,6 +310,7 @@ class AgapeOldMutualPlansTests(TestCase):
         expected = {
             'ABS000017': ('OMCNT SINGLE MEMBER - (18 - 64) - R15 000', Decimal('38.00')),
             'ABS000036': ('OMCNT MEMBER + SPOUSE PLAN - (18 - 64) - R20 000', Decimal('96.00')),
+            'ABS000043': ('OMCNT SINGLE MEMBER - (18 - 64) - R15 000', Decimal('38.00')),
             'ABS00073': ('OMCNT SINGLE MEMBER - (18 - 64) - R15 000', Decimal('38.00')),
             'ABS000092': ('OMCNT MEMBER + CHILDREN PLAN - (18 - 64) - R15 000', Decimal('51.00')),
             'ABS1400': ('OMCNT FAMILY PLAN - (18 - 64) - R30 000', Decimal('159.00')),
@@ -351,5 +353,5 @@ class AgapeOldMutualPlansTests(TestCase):
         # Re-run is idempotent
         out_re = io.StringIO()
         call_command('match_agape_old_mutual_policies', apply=True, stdout=out_re)
-        self.assertIn('updated=0, already_ok=6', out_re.getvalue())
+        self.assertIn('updated=0, already_ok=7', out_re.getvalue())
         self.assertIn('created=0, updated=3', out_re.getvalue())

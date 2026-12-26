@@ -295,7 +295,8 @@ def _has_member_spouse(member, dependents):
     if not has_name:
         return False
     for dep in dependents or ():
-        if (getattr(dep, 'relationship', '') or '').strip().lower().startswith('spouse'):
+        rel_low = (getattr(dep, 'relationship', '') or '').strip().lower()
+        if 'spouse' in rel_low or 'partner' in rel_low or 'wife' in rel_low or 'husband' in rel_low:
             return False
     return True
 
@@ -677,7 +678,13 @@ def build_all_members_workbook(policies, selected_scheme=None, selected_branch=N
             dep_age = calculate_age(dep.date_of_birth)
             dep_tier = resolve_dependent_tier(plan, dep.relationship, dep_age)
             dep_rel_low = (dep.relationship or '').strip().lower()
-            dep_is_included_role = dep_rel_low in ('spouse', 'partner', 'child', 'children')
+            dep_is_included_role = (
+                'spouse' in dep_rel_low
+                or 'partner' in dep_rel_low
+                or 'wife' in dep_rel_low
+                or 'husband' in dep_rel_low
+                or ('child' in dep_rel_low and 'extended' not in dep_rel_low)
+            )
             dep_retail = (
                 float(dep_tier['retail_premium'])
                 if dep_tier
