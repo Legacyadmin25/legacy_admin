@@ -7,6 +7,7 @@ from .views_policy_detail import (
     cancel_policy, reinstate_policy, delete_policy,
     add_policy_note, delete_policy_note,
     send_policy_sms, send_policy_email, send_policy_whatsapp,
+    verify_member_phone,
 )
 from .views_diy import diy_signup_start  # Legacy DIY view
 from .views_multi_step import (
@@ -67,6 +68,7 @@ urlpatterns = [
     path('detail/<int:policy_id>/send-sms/',                    send_policy_sms,           name='send_sms'),
     path('detail/<int:policy_id>/send-email/',                  send_policy_email,         name='send_email'),
     path('detail/<int:policy_id>/send-whatsapp/',               send_policy_whatsapp,      name='send_whatsapp'),
+    path('detail/<int:policy_id>/verify-phone/',                verify_member_phone,       name='verify_member_phone'),
     path('detail/<int:policy_id>/add-dependent/',                add_dependent,             name='add_dependent'),
     path('detail/<int:policy_id>/add-beneficiary/',              add_beneficiary,           name='add_beneficiary'),
     path('detail/<int:policy_id>/delete-dependent/<int:dep_id>/',    delete_dependent,    name='delete_dependent'),

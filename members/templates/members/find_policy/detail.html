@@ -22,6 +22,16 @@
               {% else %}bg-gray-100 text-gray-800{% endif %}">
               {{ policy.get_status_display }}
             </span>
+            {% if phone_verification.is_verified %}
+            <span class="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-200">
+              <i class="fa-solid fa-circle-check"></i> Phone Verified
+            </span>
+            {% else %}
+            <span class="inline-flex items-center gap-1 rounded-full {% if phone_verification.matches_scheme_phone or phone_verification.is_missing %}bg-rose-50 text-rose-700 ring-rose-200{% else %}bg-amber-50 text-amber-800 ring-amber-200{% endif %} px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset">
+              <i class="fa-solid fa-phone-slash"></i>
+              {% if phone_verification.matches_scheme_phone %}Scheme Number Used{% elif phone_verification.is_missing %}Phone Missing{% else %}Phone Unverified{% endif %}
+            </span>
+            {% endif %}
           </div>
           <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-gray-600">
             <span>Policy: <strong class="font-mono text-gray-900">{{ policy.membership_number|default:policy.policy_number }}</strong></span>
@@ -101,6 +111,60 @@
       </nav>
     </div>
   </div>
+
+  {% if phone_verification.needs_verification and can_edit_policy %}
+  <div class="mb-6 rounded-xl border p-4 shadow-md {% if phone_verification.matches_scheme_phone or phone_verification.is_missing %}border-rose-400 bg-rose-50 text-rose-950{% else %}border-amber-400 bg-amber-50 text-amber-950{% endif %}">
+    <div class="flex flex-col gap-3">
+      <div class="flex items-start gap-3">
+        <i class="fa-solid fa-phone-volume mt-0.5 text-lg {% if phone_verification.matches_scheme_phone or phone_verification.is_missing %}text-rose-600{% else %}text-amber-600{% endif %}"></i>
+        <div class="min-w-0 flex-1">
+          <h3 class="mb-0 text-sm font-bold {% if phone_verification.matches_scheme_phone or phone_verification.is_missing %}text-rose-900{% else %}text-amber-900{% endif %}">
+            {% if phone_verification.matches_scheme_phone %}
+              Replace Scheme Phone Number With Client's Own Number
+            {% elif phone_verification.is_missing %}
+              Client Contact Number Missing — Please Add It Now
+            {% else %}
+              Reminder: Please Verify This Client's Contact Number
+            {% endif %}
+          </h3>
+          <p class="mt-0.5 text-xs {% if phone_verification.matches_scheme_phone or phone_verification.is_missing %}text-rose-800{% else %}text-amber-800{% endif %}">
+            {% if phone_verification.matches_scheme_phone %}
+              The saved number matches the scheme's own office number. Please update it to the policyholder's personal cell/WhatsApp number.
+            {% else %}
+              Confirm this is the policyholder's own cell/WhatsApp number (do not use the scheme's office number).
+            {% endif %}
+            LegacyCore will <strong>never</strong> contact your clients unless your scheme chooses to send them a reminder. No OTP is sent when confirming here.
+          </p>
+        </div>
+      </div>
+      <form method="post" action="{% url 'members:verify_member_phone' policy.id %}" class="flex flex-col sm:flex-row sm:items-end gap-2.5">
+        {% csrf_token %}
+        <div class="flex-1 min-w-[180px]">
+          <label class="text-xs font-semibold text-gray-800 mb-0.5">Client Cellphone</label>
+          <input type="text" name="phone_number" value="{{ phone_verification.phone_number }}" placeholder="e.g. 0821234567"
+                 class="w-full rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500">
+        </div>
+        <div class="flex-1 min-w-[180px]">
+          <label class="text-xs font-semibold text-gray-800 mb-0.5">Client WhatsApp (optional)</label>
+          <input type="text" name="whatsapp_number" value="{{ phone_verification.whatsapp_number }}" placeholder="Leave blank if same"
+                 class="w-full rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500">
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button type="submit" name="action" value="update"
+                  class="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-blue-700">
+            <i class="fa-solid fa-floppy-disk"></i> Update &amp; Verify
+          </button>
+          {% if not phone_verification.is_missing and not phone_verification.matches_scheme_phone %}
+          <button type="submit" name="action" value="confirm"
+                  class="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-emerald-700">
+            <i class="fa-solid fa-check"></i> Confirm Correct
+          </button>
+          {% endif %}
+        </div>
+      </form>
+    </div>
+  </div>
+  {% endif %}
 
   {% if policy_data_issues %}
   <div class="mb-6 rounded-xl border p-4 shadow-lg {% if policy_has_error_issues %}border-rose-500/60 bg-slate-900/95 text-slate-100{% else %}border-amber-500/60 bg-slate-900/95 text-slate-100{% endif %}">

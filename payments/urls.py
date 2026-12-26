@@ -3,6 +3,7 @@ from . import views
 from . import views_detail
 from . import views_import
 from . import views_logs
+from . import views_outstanding
 from . import views_paid_policies
 from . import views_payfast
 
@@ -13,6 +14,9 @@ urlpatterns = [
     path('',                      views.policy_payment,              name='policy_payment'),
     path('list/',                 views.payment_list,               name='payment_list'),
     path('history/',              views.payment_history,            name='payment_history'),
+    path('outstanding/',          views_outstanding.outstanding_policies, name='outstanding_policies'),
+    path('outstanding/send-reminder/', views_outstanding.send_outstanding_reminder, name='send_outstanding_reminder'),
+    path('outstanding/mark-lapsed/', views_outstanding.mark_policies_lapsed, name='mark_policies_lapsed'),
     path('unpaid/',               views.unpaid_policies,            name='unpaid_policies'),
     
     # Payment detail, reversal, receipts, update, delete

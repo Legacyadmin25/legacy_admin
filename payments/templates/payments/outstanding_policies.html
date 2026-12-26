@@ -1,0 +1,287 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Outstanding Policies — {{ selected_month }}{% endblock %}
+
+{% block content %}
+<div class="max-w-7xl mx-auto px-4 py-6 space-y-6">
+  <!-- Header -->
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+    <div>
+      <h1 class="text-2xl font-bold text-white">Outstanding, Grace &amp; Lapsed Policies</h1>
+      <p class="mt-1 text-sm text-slate-400">
+        Billing cycle <strong class="text-slate-200">{{ selected_month }}</strong> &middot; Due date:
+        <strong class="text-slate-200">{{ summary.due_date|date:"d M Y" }}</strong>.
+        Reminders are only sent when your scheme chooses to trigger them.
+      </p>
+    </div>
+    <div class="flex flex-wrap items-center gap-2 text-xs">
+      {% if whatsapp_configured %}
+      <span class="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-3 py-1 font-semibold text-emerald-300 ring-1 ring-inset ring-emerald-500/30">
+        <i class="fa-brands fa-whatsapp"></i> WhatsApp Ready
+      </span>
+      {% else %}
+      <span class="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 px-3 py-1 font-semibold text-amber-300 ring-1 ring-inset ring-amber-500/30">
+        <i class="fa-solid fa-triangle-exclamation"></i> WhatsApp Offline (Use SMS)
+      </span>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- KPI Cards -->
+  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+    <a href="?tab=outstanding&month={{ selected_month }}{% if selected_scheme_id %}&scheme={{ selected_scheme_id }}{% endif %}"
+       class="rounded-2xl border p-4 transition {% if active_tab == 'outstanding' %}border-amber-400/70 bg-amber-500/10{% else %}border-white/10 bg-slate-900/70 hover:bg-slate-900{% endif %}">
+      <div class="text-xs font-semibold uppercase tracking-wide text-amber-300">Outstanding (Due by 7th)</div>
+      <div class="mt-1 text-2xl font-bold text-white">{{ summary.outstanding_count }}</div>
+      <div class="mt-1 text-xs text-slate-400">R{{ summary.outstanding_amount|floatformat:2 }} expected</div>
+    </a>
+    <a href="?tab=grace&month={{ selected_month }}{% if selected_scheme_id %}&scheme={{ selected_scheme_id }}{% endif %}"
+       class="rounded-2xl border p-4 transition {% if active_tab == 'grace' %}border-orange-400/70 bg-orange-500/10{% else %}border-white/10 bg-slate-900/70 hover:bg-slate-900{% endif %}">
+      <div class="text-xs font-semibold uppercase tracking-wide text-orange-300">30-Day Grace Period</div>
+      <div class="mt-1 text-2xl font-bold text-white">{{ summary.grace_count }}</div>
+      <div class="mt-1 text-xs text-slate-400">R{{ summary.grace_amount|floatformat:2 }} overdue</div>
+    </a>
+    <a href="?tab=lapsed&month={{ selected_month }}{% if selected_scheme_id %}&scheme={{ selected_scheme_id }}{% endif %}"
+       class="rounded-2xl border p-4 transition {% if active_tab == 'lapsed' %}border-rose-400/70 bg-rose-500/10{% else %}border-white/10 bg-slate-900/70 hover:bg-slate-900{% endif %}">
+      <div class="text-xs font-semibold uppercase tracking-wide text-rose-300">Lapsed (2+ Months Unpaid)</div>
+      <div class="mt-1 text-2xl font-bold text-white">{{ summary.lapsed_count }}</div>
+      <div class="mt-1 text-xs text-slate-400">R{{ summary.lapsed_amount|floatformat:2 }} unpaid</div>
+    </a>
+    <div class="rounded-2xl border border-white/10 bg-slate-900/70 p-4">
+      <div class="text-xs font-semibold uppercase tracking-wide text-sky-300">Unverified / Missing Phones</div>
+      <div class="mt-1 text-2xl font-bold text-white">{{ summary.unverified_count }}</div>
+      <div class="mt-1 text-xs text-slate-400">Open policy to update or verify</div>
+    </div>
+  </div>
+
+  <!-- Filter Bar -->
+  <form method="get" class="rounded-2xl border border-white/10 bg-slate-900/70 p-4 flex flex-col md:flex-row md:items-end gap-3">
+    <input type="hidden" name="tab" value="{{ active_tab }}">
+    <div class="w-full md:w-44">
+      <label for="id_month" class="text-xs font-medium text-slate-300">Billing Month</label>
+      <input id="id_month" type="month" name="month" value="{{ selected_month }}" class="mt-1 text-sm">
+    </div>
+    {% if schemes.count > 1 %}
+    <div class="w-full md:w-64">
+      <label for="id_scheme" class="text-xs font-medium text-slate-300">Scheme</label>
+      <select id="id_scheme" name="scheme" class="mt-1 text-sm">
+        <option value="">All Accessible Schemes</option>
+        {% for s in schemes %}
+        <option value="{{ s.pk }}" {% if selected_scheme_id == s.pk %}selected{% endif %}>{{ s.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    {% endif %}
+    <div class="flex-1">
+      <label for="id_q" class="text-xs font-medium text-slate-300">Search</label>
+      <input id="id_q" type="text" name="q" value="{{ search_query }}" placeholder="Policy no, client name, phone..." class="mt-1 text-sm">
+    </div>
+    <button type="submit" class="inline-flex items-center justify-center rounded-xl bg-brand-secondary px-4 py-2.5 text-sm font-semibold text-white hover:opacity-90">
+      <i class="fa-solid fa-filter mr-2"></i> Filter
+    </button>
+  </form>
+
+  <!-- Notice Banner -->
+  <div class="rounded-xl border border-sky-500/30 bg-sky-500/10 px-4 py-3 text-xs text-sky-200 flex items-start gap-2.5">
+    <i class="fa-solid fa-shield-halved mt-0.5 text-sky-300"></i>
+    <span>
+      <strong>Privacy Assurance:</strong> LegacyCore will <strong>never</strong> contact your clients directly unless your scheme sends them a reminder here.
+      Policies showing the scheme's own office number or a missing number are automatically skipped when sending—click the policy number to update it first.
+    </span>
+  </div>
+
+  <!-- Tabs -->
+  <div class="flex flex-wrap gap-2 border-b border-white/10 pb-2">
+    <a href="?tab=outstanding&month={{ selected_month }}{% if selected_scheme_id %}&scheme={{ selected_scheme_id }}{% endif %}{% if search_query %}&q={{ search_query|urlencode }}{% endif %}"
+       class="rounded-xl px-4 py-2 text-sm font-semibold transition {% if active_tab == 'outstanding' %}bg-amber-500/20 text-amber-200 ring-1 ring-inset ring-amber-400/50{% else %}text-slate-400 hover:bg-white/5 hover:text-white{% endif %}">
+      Outstanding (Due by 7th) <span class="ml-1 rounded-full bg-black/30 px-2 py-0.5 text-xs">{{ summary.outstanding_count }}</span>
+    </a>
+    <a href="?tab=grace&month={{ selected_month }}{% if selected_scheme_id %}&scheme={{ selected_scheme_id }}{% endif %}{% if search_query %}&q={{ search_query|urlencode }}{% endif %}"
+       class="rounded-xl px-4 py-2 text-sm font-semibold transition {% if active_tab == 'grace' %}bg-orange-500/20 text-orange-200 ring-1 ring-inset ring-orange-400/50{% else %}text-slate-400 hover:bg-white/5 hover:text-white{% endif %}">
+      30-Day Grace Period <span class="ml-1 rounded-full bg-black/30 px-2 py-0.5 text-xs">{{ summary.grace_count }}</span>
+    </a>
+    <a href="?tab=lapsed&month={{ selected_month }}{% if selected_scheme_id %}&scheme={{ selected_scheme_id }}{% endif %}{% if search_query %}&q={{ search_query|urlencode }}{% endif %}"
+       class="rounded-xl px-4 py-2 text-sm font-semibold transition {% if active_tab == 'lapsed' %}bg-rose-500/20 text-rose-200 ring-1 ring-inset ring-rose-400/50{% else %}text-slate-400 hover:bg-white/5 hover:text-white{% endif %}">
+      Lapsed (2+ Months Unpaid) <span class="ml-1 rounded-full bg-black/30 px-2 py-0.5 text-xs">{{ summary.lapsed_count }}</span>
+    </a>
+  </div>
+
+  <!-- Table & Bulk Actions -->
+  <form method="post" id="bulkOutstandingForm" action="{% url 'payments:send_outstanding_reminder' %}" class="space-y-3">
+    {% csrf_token %}
+    <input type="hidden" name="bucket" value="{{ active_tab }}">
+    <input type="hidden" name="month" value="{{ selected_month }}">
+    {% if selected_scheme_id %}<input type="hidden" name="scheme" value="{{ selected_scheme_id }}">{% endif %}
+
+    {% if can_send and rows %}
+    <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-slate-900/70 px-4 py-3">
+      <div class="text-xs text-slate-300">
+        <span id="selectedCount">0</span> policy/policies selected
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <button type="submit" name="channel" value="sms"
+                class="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500">
+          <i class="fa-solid fa-comment-sms"></i> Send SMS to Selected
+        </button>
+        <button type="submit" name="channel" value="whatsapp"
+                class="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 {% if not whatsapp_configured %}opacity-60{% endif %}">
+          <i class="fa-brands fa-whatsapp"></i> Send WhatsApp to Selected
+        </button>
+        {% if active_tab == 'lapsed' %}
+        <button type="submit" formaction="{% url 'payments:mark_policies_lapsed' %}"
+                onclick="return confirm('Mark selected policies as Lapsed?');"
+                class="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-500">
+          <i class="fa-solid fa-ban"></i> Mark Selected Lapsed
+        </button>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
+
+    <div class="overflow-x-auto rounded-2xl border border-white/10 bg-slate-900/70">
+      <table class="min-w-full divide-y divide-white/10 text-sm">
+        <thead class="bg-slate-950/60 text-xs uppercase tracking-wide text-slate-400">
+          <tr>
+            {% if can_send %}
+            <th class="px-3 py-3 text-left w-10">
+              <input type="checkbox" id="selectAllPolicies" class="rounded border-white/20 bg-slate-900">
+            </th>
+            {% endif %}
+            <th class="px-3 py-3 text-left">Policy</th>
+            <th class="px-3 py-3 text-left">Client</th>
+            <th class="px-3 py-3 text-left">Scheme</th>
+            <th class="px-3 py-3 text-left">Contact Number</th>
+            <th class="px-3 py-3 text-right">Due</th>
+            <th class="px-3 py-3 text-left">Last Paid</th>
+            <th class="px-3 py-3 text-left">Sent This Month</th>
+            {% if can_send %}
+            <th class="px-3 py-3 text-right">Quick Send</th>
+            {% endif %}
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-white/5 text-slate-200">
+          {% for row in rows %}
+          <tr class="hover:bg-white/5">
+            {% if can_send %}
+            <td class="px-3 py-3">
+              <input type="checkbox" name="policy_ids" value="{{ row.policy.pk }}" class="policy-checkbox rounded border-white/20 bg-slate-900">
+            </td>
+            {% endif %}
+            <td class="px-3 py-3 whitespace-nowrap">
+              <a href="{% url 'members:policy_detail' row.policy.pk %}" class="font-mono font-semibold text-sky-300 hover:underline">
+                {{ row.policy.membership_number|default:row.policy.policy_number }}
+              </a>
+              <div class="text-[11px] text-slate-400">
+                {{ row.policy.get_status_display }} &middot; {{ row.months_unpaid }}m unpaid
+                {% if active_tab == 'grace' %} &middot; <span class="text-orange-300">{{ row.grace_days_remaining }}d left</span>{% endif %}
+              </div>
+            </td>
+            <td class="px-3 py-3">
+              <div class="font-medium text-white">{{ row.policy.member.full_name }}</div>
+              <div class="text-[11px] text-slate-400">{{ row.policy.plan.name|default:"No Plan" }}</div>
+            </td>
+            <td class="px-3 py-3 text-xs text-slate-300">
+              {{ row.policy.scheme.name|default:"—" }}
+            </td>
+            <td class="px-3 py-3 whitespace-nowrap">
+              <div class="font-mono text-xs">{{ row.phone_status.phone_number|default:"Missing" }}</div>
+              {% if row.phone_status.matches_scheme_phone %}
+                <a href="{% url 'members:policy_detail' row.policy.pk %}" class="inline-flex items-center gap-1 rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300 hover:underline">
+                  <i class="fa-solid fa-triangle-exclamation"></i> Scheme # — Update
+                </a>
+              {% elif row.phone_status.is_missing %}
+                <a href="{% url 'members:policy_detail' row.policy.pk %}" class="inline-flex items-center gap-1 rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300 hover:underline">
+                  <i class="fa-solid fa-phone-slash"></i> Missing — Update
+                </a>
+              {% elif row.phone_status.needs_verification %}
+                <a href="{% url 'members:policy_detail' row.policy.pk %}" class="inline-flex items-center gap-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300 hover:underline">
+                  Unverified — Confirm
+                </a>
+              {% else %}
+                <span class="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                  <i class="fa-solid fa-check"></i> Verified
+                </span>
+              {% endif %}
+              {% if row.wa_opted_out %}
+                <span class="ml-1 inline-flex items-center rounded bg-slate-700 px-1.5 py-0.5 text-[10px] text-slate-300">WA Opted Out</span>
+              {% endif %}
+            </td>
+            <td class="px-3 py-3 text-right font-semibold text-white whitespace-nowrap">
+              R{{ row.amount_due|floatformat:2 }}
+            </td>
+            <td class="px-3 py-3 text-xs text-slate-300 whitespace-nowrap">
+              {% if row.last_paid_month %}{{ row.last_paid_month|date:"M Y" }}{% else %}<span class="text-rose-300">Never</span>{% endif %}
+            </td>
+            <td class="px-3 py-3 text-xs whitespace-nowrap">
+              {% if row.sent_sms_this_month %}<span class="rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-sky-300">SMS</span>{% endif %}
+              {% if row.sent_wa_this_month %}<span class="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">WA</span>{% endif %}
+              {% if not row.sent_sms_this_month and not row.sent_wa_this_month %}<span class="text-slate-500">—</span>{% endif %}
+            </td>
+            {% if can_send %}
+            <td class="px-3 py-3 text-right whitespace-nowrap">
+              <div class="inline-flex gap-1.5">
+                <button type="button"
+                        onclick="sendSingleReminder({{ row.policy.pk }}, 'sms')"
+                        {% if row.phone_status.is_missing or row.phone_status.matches_scheme_phone %}disabled title="Update client phone number first"{% endif %}
+                        class="rounded-lg bg-sky-600/80 px-2.5 py-1 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-40 disabled:cursor-not-allowed">
+                  SMS
+                </button>
+                <button type="button"
+                        onclick="sendSingleReminder({{ row.policy.pk }}, 'whatsapp')"
+                        {% if row.phone_status.is_missing or row.phone_status.matches_scheme_phone or row.wa_opted_out or not whatsapp_configured %}disabled title="WhatsApp unavailable or phone invalid/opted-out"{% endif %}
+                        class="rounded-lg bg-emerald-600/80 px-2.5 py-1 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed">
+                  WA
+                </button>
+              </div>
+            </td>
+            {% endif %}
+          </tr>
+          {% empty %}
+          <tr>
+            <td colspan="9" class="px-4 py-10 text-center text-slate-400">
+              No policies in this bucket for {{ selected_month }}.
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </form>
+</div>
+
+<script>
+  (function () {
+    const selectAll = document.getElementById('selectAllPolicies');
+    const boxes = () => Array.from(document.querySelectorAll('.policy-checkbox'));
+    const countEl = document.getElementById('selectedCount');
+    function updateCount() {
+      if (countEl) {
+        countEl.textContent = boxes().filter(b => b.checked).length;
+      }
+    }
+    if (selectAll) {
+      selectAll.addEventListener('change', function () {
+        boxes().forEach(b => { b.checked = selectAll.checked; });
+        updateCount();
+      });
+    }
+    boxes().forEach(b => b.addEventListener('change', updateCount));
+
+    window.sendSingleReminder = function (policyId, channel) {
+      const form = document.getElementById('bulkOutstandingForm');
+      if (!form) return;
+      boxes().forEach(b => { b.checked = (String(b.value) === String(policyId)); });
+      const existing = form.querySelector('input[name="channel"][data-single="1"]');
+      if (existing) existing.remove();
+      const inp = document.createElement('input');
+      inp.type = 'hidden';
+      inp.name = 'channel';
+      inp.value = channel;
+      inp.setAttribute('data-single', '1');
+      form.appendChild(inp);
+      form.submit();
+    };
+  })();
+</script>
+{% endblock %}

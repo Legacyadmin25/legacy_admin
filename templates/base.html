@@ -231,6 +231,11 @@
                 <i class="fa-solid fa-clock-rotate-left mr-2"></i> Payment History
               </a>
             </li>
+            <li>
+              <a href="{% url 'payments:outstanding_policies' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-amber-300 transition hover:bg-white/5 hover:text-white" aria-label="Outstanding Policies">
+                <i class="fa-solid fa-circle-exclamation mr-2"></i> Outstanding Policies
+              </a>
+            </li>
             {% if can_view_reconciliation_report %}
             <li>
               <a href="{% url 'payments:paid_policies_input' %}" class="flex items-center rounded-xl px-3 py-2.5 text-sm text-emerald-300 transition hover:bg-white/5 hover:text-white" aria-label="Paid Policies Input">

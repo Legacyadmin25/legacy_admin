@@ -48,6 +48,15 @@ class Member(models.Model):
     date_of_birth = models.DateField(verbose_name=_('Date of Birth'))
     phone_number = models.CharField(max_length=20, verbose_name=_('Phone Number'))
     whatsapp_number = models.CharField(max_length=20, blank=True, verbose_name=_('WhatsApp Number'))
+    phone_verified_at = models.DateTimeField(null=True, blank=True, verbose_name=_('Phone Verified At'))
+    phone_verified_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='verified_member_phones',
+        verbose_name=_('Phone Verified By'),
+    )
     email = models.EmailField(blank=True, verbose_name=_('Email'), db_index=True)
     marital_status = models.CharField(max_length=10, choices=MARITAL_STATUS_CHOICES, verbose_name=_('Marital Status'), blank=True, null=True)
 

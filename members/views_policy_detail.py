@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import timedelta
 from decimal import Decimal
 from dateutil.relativedelta import relativedelta
@@ -52,7 +53,64 @@ from .forms import (
     PolicyEditForm,
     SpouseEditForm,
 )
-from .models import Beneficiary, Dependent, Policy, PolicyNote
+from .models import Beneficiary, Dependent, Member, Policy, PolicyNote
+
+
+def _normalized_digits(raw):
+    digits = re.sub(r'\D+', '', str(raw or ''))
+    if digits.startswith('00'):
+        digits = digits[2:]
+    if digits.startswith('0') and len(digits) == 10:
+        return f'27{digits[1:]}'
+    if len(digits) == 9 and not digits.startswith('0'):
+        return f'27{digits}'
+    if digits.startswith('270') and len(digits) == 12:
+        return f'27{digits[3:]}'
+    return digits
+
+
+def _get_scheme_phone_digits(scheme):
+    if not scheme:
+        return set()
+    out = set()
+    for raw in (getattr(scheme, 'phone', ''),):
+        d = _normalized_digits(raw)
+        if len(d) >= 9:
+            out.add(d)
+    return out
+
+
+def evaluate_member_phone_verification(policy):
+    """Evaluate whether the policy's main member has a verified, non-scheme phone number."""
+    member = getattr(policy, 'member', None)
+    phone_raw = (getattr(member, 'phone_number', '') or '').strip() if member else ''
+    wa_raw = (getattr(member, 'whatsapp_number', '') or '').strip() if member else ''
+    phone_digits = _normalized_digits(phone_raw)
+    wa_digits = _normalized_digits(wa_raw)
+    scheme_digits = _get_scheme_phone_digits(getattr(policy, 'scheme', None))
+
+    is_missing = len(phone_digits) < 9
+    matches_scheme_phone = bool(
+        (phone_digits and phone_digits in scheme_digits)
+        or (wa_digits and wa_digits in scheme_digits)
+    )
+    verified_at = getattr(member, 'phone_verified_at', None) if member else None
+    verified_by = getattr(member, 'phone_verified_by', None) if member else None
+    is_verified = (
+        bool(verified_at or getattr(policy, 'otp_confirmed', False))
+        and not is_missing
+        and not matches_scheme_phone
+    )
+    return {
+        'is_missing': is_missing,
+        'matches_scheme_phone': matches_scheme_phone,
+        'is_verified': is_verified,
+        'needs_verification': not is_verified,
+        'verified_at': verified_at,
+        'verified_by': verified_by,
+        'phone_number': phone_raw,
+        'whatsapp_number': wa_raw,
+    }
 
 
 def _get_scoped_policy_or_none(request, policy_id):
@@ -328,6 +386,36 @@ def policy_detail(request, policy_id):
             personal_form = PersonalDetailsEditForm(request.POST, instance=policy.member, prefix='personal')
             if personal_form.is_valid():
                 saved_member = personal_form.save()
+                scheme_digits = _get_scheme_phone_digits(policy.scheme)
+                new_phone_digits = _normalized_digits(saved_member.phone_number)
+                new_wa_digits = _normalized_digits(saved_member.whatsapp_number)
+                phone_matches_scheme = bool(
+                    (new_phone_digits and new_phone_digits in scheme_digits)
+                    or (new_wa_digits and new_wa_digits in scheme_digits)
+                )
+                old_phone_val = old_personal.get('phone_number', '—')
+                new_phone_val = _format_audit_value('phone_number', saved_member.phone_number)
+                if phone_matches_scheme:
+                    if saved_member.phone_verified_at:
+                        Member.objects.filter(pk=saved_member.pk).update(
+                            phone_verified_at=None, phone_verified_by=None
+                        )
+                        saved_member.phone_verified_at = None
+                        saved_member.phone_verified_by = None
+                    messages.warning(
+                        request,
+                        "This phone number matches the scheme's own office number. "
+                        "Please enter the client's personal cell/WhatsApp number.",
+                    )
+                elif len(new_phone_digits) >= 9 and (
+                    old_phone_val != new_phone_val or not saved_member.phone_verified_at
+                ):
+                    now_ts = timezone.now()
+                    Member.objects.filter(pk=saved_member.pk).update(
+                        phone_verified_at=now_ts, phone_verified_by=request.user
+                    )
+                    saved_member.phone_verified_at = now_ts
+                    saved_member.phone_verified_by = request.user
                 for f in personal_fields:
                     old_val = old_personal.get(f, '—')
                     new_val = _format_audit_value(f, getattr(saved_member, f, None))
@@ -1034,6 +1122,7 @@ def policy_detail(request, policy_id):
         'policy_data_issues': policy_data_issues,
         'policy_issue_tabs': policy_issue_tabs,
         'policy_has_error_issues': policy_has_error_issues,
+        'phone_verification': evaluate_member_phone_verification(policy),
         'referring_agent_commission': referring_agent_commission,
         'referring_agent_rule': referring_agent_rule,
         'total_beneficiary_share': total_beneficiary_share,
@@ -1522,6 +1611,85 @@ def delete_beneficiary(request, policy_id, ben_id):
     beneficiary.delete()
     messages.success(request, f"Beneficiary {beneficiary.first_name} {beneficiary.last_name} has been deleted.")
     return redirect(f"{reverse('members:policy_detail', args=[policy.id])}?tab=beneficiaries")
+
+
+@login_required
+@require_http_methods(['POST'])
+def verify_member_phone(request, policy_id):
+    """Confirm or update a policyholder's contact number without sending any OTP."""
+    policy = _get_scoped_policy_or_none(request, policy_id)
+    if policy is None or not _can_mutate_policy(request.user):
+        raise PermissionDenied('You do not have permission to update contact numbers for this policy.')
+
+    member = policy.member
+    action = (request.POST.get('action') or 'update').strip().lower()
+    if action == 'confirm':
+        new_phone = (member.phone_number or '').strip()
+        new_wa = (member.whatsapp_number or '').strip()
+    else:
+        new_phone = (request.POST.get('phone_number') or '').strip()
+        new_wa = (request.POST.get('whatsapp_number') or '').strip()
+
+    phone_digits = _normalized_digits(new_phone)
+    wa_digits = _normalized_digits(new_wa)
+    scheme_digits = _get_scheme_phone_digits(policy.scheme)
+
+    if len(phone_digits) < 9:
+        messages.error(request, "Please enter a valid client cellphone number (at least 9 digits).")
+        return redirect(reverse('members:policy_detail', args=[policy.id]))
+
+    if phone_digits in scheme_digits or (wa_digits and wa_digits in scheme_digits):
+        messages.error(
+            request,
+            "Please enter the client's own contact number — do not use the scheme's office number.",
+        )
+        return redirect(reverse('members:policy_detail', args=[policy.id]))
+
+    old_phone = (member.phone_number or '').strip()
+    old_wa = (member.whatsapp_number or '').strip()
+    now_ts = timezone.now()
+
+    member.phone_number = new_phone
+    member.whatsapp_number = new_wa
+    member.phone_verified_at = now_ts
+    member.phone_verified_by = request.user
+    member.save(update_fields=['phone_number', 'whatsapp_number', 'phone_verified_at', 'phone_verified_by'])
+
+    if old_phone != new_phone:
+        _log_policy_amendment(
+            policy,
+            request.user,
+            request,
+            field='member_phone_number',
+            old_value=old_phone or '—',
+            new_value=new_phone,
+            note_text=f"Client phone verified and updated from '{old_phone or '—'}' to '{new_phone}'.",
+            reason='Contact number verified on Policy Detail',
+        )
+    if old_wa != new_wa:
+        _log_policy_amendment(
+            policy,
+            request.user,
+            request,
+            field='member_whatsapp_number',
+            old_value=old_wa or '—',
+            new_value=new_wa or '—',
+            note_text=f"Client WhatsApp verified and updated from '{old_wa or '—'}' to '{new_wa or '—'}'.",
+            reason='Contact number verified on Policy Detail',
+        )
+    if old_phone == new_phone and old_wa == new_wa:
+        PolicyNote.objects.create(
+            policy=policy,
+            created_by=request.user,
+            category='servicing',
+            content=f"Client contact number ({new_phone}) confirmed as accurate (no OTP sent).",
+        )
+
+    messages.success(request, f"Client contact number verified ({new_phone}). No OTP was sent.")
+    next_url = (request.POST.get('next') or '').strip()
+    if next_url.startswith('/'):
+        return redirect(next_url)
+    return redirect(reverse('members:policy_detail', args=[policy.id]))
 
 
 def calculate_payment_statistics(policy):
