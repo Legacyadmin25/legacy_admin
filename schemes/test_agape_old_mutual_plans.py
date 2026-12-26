@@ -261,6 +261,27 @@ class AgapeOldMutualPlansTests(TestCase):
         self.assertEqual(_derive_sa_id_dob('602190414089'), ('0602190414089', date(2006, 2, 19)))
         self.assertEqual(_derive_sa_id_dob('1005310342082'), ('1005310342082', date(2010, 5, 31)))
 
+        # Extra active non-OMCNT policy (not in AGAPE_POLICY_PLAN_MAP) with placeholder 1900-01-01 DOB
+        non_omcnt_member = Member.objects.create(
+            first_name='Rodrick',
+            last_name='Klink',
+            id_number='7409245075086',
+            date_of_birth=date(1900, 1, 1),
+            gender='Male',
+            phone_number='0710000099',
+        )
+        non_omcnt_pol = Policy.objects.create(
+            member=non_omcnt_member,
+            scheme=self.agape,
+            plan=self.agape_regular_cnt,
+            policy_number='1055',
+            membership_number='1055',
+            status='active',
+            is_complete=True,
+            cover_amount=Decimal('10000.00'),
+            premium_amount=Decimal('50.00'),
+        )
+
         # Simulate placeholder 1900-01-02 DOB on ABS1400 main member (SA ID 6508170214080 -> 1965-08-17)
         Member.objects.filter(pk=pol_objs['ABS1400'].member_id).update(date_of_birth=date(1900, 1, 2))
 
@@ -326,7 +347,7 @@ class AgapeOldMutualPlansTests(TestCase):
         self.assertIn('updated=11', out_apply.getvalue())
         self.assertIn('dep_covers_updated=2', out_apply.getvalue())
         self.assertIn('dep_prems_zeroed=2', out_apply.getvalue())
-        self.assertIn('dobs_fixed=2', out_apply.getvalue())
+        self.assertIn('dobs_fixed=3', out_apply.getvalue())
         self.assertIn('created=4', out_apply.getvalue())
         self.assertIn('dependent_rows_removed=4', out_apply.getvalue())
 
@@ -340,6 +361,12 @@ class AgapeOldMutualPlansTests(TestCase):
         shakira = Dependent.objects.get(policy=pol_objs['ABS1407'], first_name='Shakira')
         self.assertEqual(shakira.date_of_birth, date(2010, 5, 31))
         self.assertEqual(shakira.premium_amount, Decimal('0.00'))
+
+        # Non-OMCNT policy member also has placeholder DOB repaired without altering their plan
+        non_omcnt_member.refresh_from_db()
+        non_omcnt_pol.refresh_from_db()
+        self.assertEqual(non_omcnt_member.date_of_birth, date(1974, 9, 24))
+        self.assertEqual(non_omcnt_pol.plan_id, self.agape_regular_cnt.pk)
 
         expected = {
             'ABS000017': ('OMCNT SINGLE MEMBER - (18 - 64) - R15 000', Decimal('38.00')),

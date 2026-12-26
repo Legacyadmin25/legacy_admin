@@ -487,6 +487,50 @@ class Command(BaseCommand):
             missing_pols = []
             plan_counts = {}
 
+            # Repair placeholder (<=1905) / missing DOBs and zero-stripped SA IDs across ALL Agape policies
+            seen_member_ids = set()
+            for mem in (
+                Member.objects.filter(policies__scheme=scheme)
+                .distinct()
+            ):
+                if mem.pk in seen_member_ids:
+                    continue
+                seen_member_ids.add(mem.pk)
+                member_updates = {}
+                raw_mem_id = (mem.id_number or '').strip()
+                id13, dob = _derive_sa_id_dob(raw_mem_id)
+                if dob and (mem.date_of_birth is None or mem.date_of_birth.year <= 1905):
+                    member_updates['date_of_birth'] = dob
+                    dobs_fixed += 1
+                if id13 and raw_mem_id.isdigit() and len(raw_mem_id) < 13:
+                    member_updates['id_number'] = id13
+                    ids_padded += 1
+
+                raw_sp_id = (mem.spouse_id_number or '').strip()
+                sp_id13, sp_dob = _derive_sa_id_dob(raw_sp_id)
+                if sp_dob and (mem.spouse_date_of_birth is None or mem.spouse_date_of_birth.year <= 1905):
+                    member_updates['spouse_date_of_birth'] = sp_dob
+                    dobs_fixed += 1
+                if sp_id13 and raw_sp_id.isdigit() and len(raw_sp_id) < 13:
+                    member_updates['spouse_id_number'] = sp_id13
+                    ids_padded += 1
+
+                if member_updates:
+                    Member.objects.filter(pk=mem.pk).update(**member_updates)
+
+            for dep in Dependent.objects.filter(policy__scheme=scheme):
+                raw_dep_id = (dep.id_number or '').strip()
+                dep_id13, dep_dob = _derive_sa_id_dob(raw_dep_id)
+                dep_updates = {}
+                if dep_dob and (dep.date_of_birth is None or dep.date_of_birth.year <= 1905):
+                    dep_updates['date_of_birth'] = dep_dob
+                    dobs_fixed += 1
+                if dep_id13 and raw_dep_id.isdigit() and len(raw_dep_id) < 13:
+                    dep_updates['id_number'] = dep_id13
+                    ids_padded += 1
+                if dep_updates:
+                    Dependent.objects.filter(pk=dep.pk).update(**dep_updates)
+
             for pol_no, uis_plan in sorted(AGAPE_POLICY_PLAN_MAP.items()):
                 omcnt_name = UIS_TO_OMCNT_PLAN[uis_plan]
                 target_plan = omcnt_by_name[omcnt_name]
@@ -516,44 +560,6 @@ class Command(BaseCommand):
                     pol.save(update_fields=['plan', 'cover_amount', 'premium_amount'])
                     updated += 1
                     plan_counts[omcnt_name] = plan_counts.get(omcnt_name, 0) + 1
-
-                # Repair placeholder (<=1905) / missing DOBs and zero-stripped SA IDs on member & inline spouse
-                if pol.member_id:
-                    member_updates = {}
-                    raw_mem_id = (pol.member.id_number or '').strip()
-                    id13, dob = _derive_sa_id_dob(raw_mem_id)
-                    if dob and (pol.member.date_of_birth is None or pol.member.date_of_birth.year <= 1905):
-                        member_updates['date_of_birth'] = dob
-                        dobs_fixed += 1
-                    if id13 and raw_mem_id.isdigit() and len(raw_mem_id) < 13:
-                        member_updates['id_number'] = id13
-                        ids_padded += 1
-
-                    raw_sp_id = (pol.member.spouse_id_number or '').strip()
-                    sp_id13, sp_dob = _derive_sa_id_dob(raw_sp_id)
-                    if sp_dob and (pol.member.spouse_date_of_birth is None or pol.member.spouse_date_of_birth.year <= 1905):
-                        member_updates['spouse_date_of_birth'] = sp_dob
-                        dobs_fixed += 1
-                    if sp_id13 and raw_sp_id.isdigit() and len(raw_sp_id) < 13:
-                        member_updates['spouse_id_number'] = sp_id13
-                        ids_padded += 1
-
-                    if member_updates:
-                        Member.objects.filter(pk=pol.member_id).update(**member_updates)
-
-                # Repair placeholder (<=1905) / missing DOBs and zero-stripped SA IDs on dependents
-                for dep in pol.dependents.all():
-                    raw_dep_id = (dep.id_number or '').strip()
-                    dep_id13, dep_dob = _derive_sa_id_dob(raw_dep_id)
-                    dep_updates = {}
-                    if dep_dob and (dep.date_of_birth is None or dep.date_of_birth.year <= 1905):
-                        dep_updates['date_of_birth'] = dep_dob
-                        dobs_fixed += 1
-                    if dep_id13 and raw_dep_id.isdigit() and len(raw_dep_id) < 13:
-                        dep_updates['id_number'] = dep_id13
-                        ids_padded += 1
-                    if dep_updates:
-                        Dependent.objects.filter(pk=dep.pk).update(**dep_updates)
 
                 # Normalize 'A Spouse' -> 'Spouse' and zero out stale premiums on included Spouse / Child dependents
                 Dependent.objects.filter(policy=pol, relationship__iexact='A Spouse').update(relationship='Spouse')
