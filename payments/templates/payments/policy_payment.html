@@ -116,7 +116,7 @@
           <div>
             <label for="{{ payment_form.coverage_month.id_for_label }}" class="block text-sm font-medium text-gray-700">Cover Month</label>
             {{ payment_form.coverage_month }}
-            <p class="text-xs text-gray-500 mt-1">Allocate this premium to the month the client should have cover for.</p>
+            <p class="text-xs text-gray-500 mt-1">Select the cover month from the dropdown. Paid months are marked <strong>(Paid)</strong> and the next unpaid month is pre-selected.</p>
             {% if payment_form.coverage_month.errors %}<p class="text-red-600 text-xs">{{ payment_form.coverage_month.errors.0 }}</p>{% endif %}
           </div>
           <div>

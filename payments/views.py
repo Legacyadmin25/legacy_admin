@@ -22,9 +22,14 @@ from config.permissions import filter_by_user_scope, user_has_role
 from members.models import Member, Policy
 from members.services_policy_search import find_exact_policy_redirect, search_policies
 from payments.models import Payment, PaymentAllocation, PaymentReceipt, PaymentImport, ImportRecord
-from .forms import PaymentForm, PaymentReceiptForm, PaymentFilterForm, PaymentImportForm
+from .forms import (
+    PaymentForm,
+    PaymentReceiptForm,
+    PaymentFilterForm,
+    PaymentImportForm,
+    get_next_unpaid_cover_month,
+)
 from .utils import (
-    get_billing_start_date,
     update_policy_status, 
     calculate_outstanding_balance,
     get_payment_summary_for_member,
@@ -62,9 +67,17 @@ def policy_payment(request):
     )
 
     if query or selected_policy_id:
+        exact_policy = None
         if query:
-            matched_qs, _ = search_policies(scoped_policies, query)
-            matched_policies = list(matched_qs.order_by('-created_at', '-id')[:10])
+            exact_policy = find_exact_policy_redirect(scoped_policies, query)
+            if exact_policy:
+                rel_q = Q(pk=exact_policy.pk) | Q(parent_policy_id=exact_policy.pk)
+                if exact_policy.base_policy_number:
+                    rel_q |= Q(base_policy_number__iexact=exact_policy.base_policy_number)
+                matched_policies = list(scoped_policies.filter(rel_q).order_by('id'))
+            else:
+                matched_qs, _ = search_policies(scoped_policies, query)
+                matched_policies = list(matched_qs.order_by('-created_at', '-id')[:10])
         elif selected_policy_id.isdigit():
             matched_policies = list(scoped_policies.filter(pk=int(selected_policy_id)))
 
@@ -74,9 +87,7 @@ def policy_payment(request):
                 matched_policies.insert(0, policy)
 
         if not policy and query:
-            policy = find_exact_policy_redirect(scoped_policies, query) or (
-                matched_policies[0] if matched_policies else None
-            )
+            policy = exact_policy or (matched_policies[0] if matched_policies else None)
 
         if not policy:
             error_message = "No policy or member found for the given search criteria."
@@ -116,6 +127,16 @@ def policy_payment(request):
             except Policy.DoesNotExist:
                 error_message = "No policy found for that member."
             else:
+                paid_months = {
+                    m.replace(day=1)
+                    for m in PaymentAllocation.objects.filter(
+                        policy=policy,
+                        allocation_status='ALLOCATED',
+                        coverage_month__isnull=False,
+                    ).values_list('coverage_month', flat=True)
+                }
+                next_unpaid_month = get_next_unpaid_cover_month(paid_months)
+
                 # Load existing payments with pagination
                 all_payments = Payment.objects.filter(member=member).prefetch_related('allocations').order_by('-date', '-id')
                 paginator = Paginator(all_payments, 25)  # Show 25 payments per page
@@ -125,7 +146,7 @@ def policy_payment(request):
                 # Handle payment form submission
                 if request.method == 'POST':
                     if 'submit_payment' in request.POST:
-                        payment_form = PaymentForm(request.POST, prefix='payment')
+                        payment_form = PaymentForm(request.POST, prefix='payment', paid_months=paid_months)
                         if payment_form.is_valid():
                             # Check for duplicate payments
                             amount = payment_form.cleaned_data['amount']
@@ -147,11 +168,14 @@ def policy_payment(request):
                                     'query': query,
                                     'member': member,
                                     'policy': policy,
+                                    'matched_policies': matched_policies,
                                     'payment_history': payment_history,
                                     'payment_form': payment_form,
                                     'receipt_form': receipt_form,
                                     'outstanding_balance': outstanding_balance,
                                     'last_payment': last_payment,
+                                    'plan_premium': plan_premium,
+                                    'allow_override': allow_override,
                                     'warning_message': "This appears to be a duplicate payment. Please confirm if you want to proceed.",
                                     'show_duplicate_warning': True,
                                 }
@@ -205,9 +229,23 @@ def policy_payment(request):
                                 f"{coverage_month.strftime('%B %Y')}."
                             )
                             show_receipt_modal = True
+
+                            # Refresh paid months & payment history so the UI reflects the new allocation
+                            paid_months.add(coverage_month.replace(day=1))
+                            next_unpaid_month = get_next_unpaid_cover_month(paid_months)
+                            all_payments = Payment.objects.filter(member=member).prefetch_related('allocations').order_by('-date', '-id')
+                            payment_history = Paginator(all_payments, 25).get_page(1)
                             
                             # Reset forms for new entry
-                            payment_form = PaymentForm(prefix='payment', initial={'date': timezone.now().date()})
+                            payment_form = PaymentForm(
+                                prefix='payment',
+                                paid_months=paid_months,
+                                initial={
+                                    'date': timezone.now().date(),
+                                    'status': 'COMPLETED',
+                                    'coverage_month': next_unpaid_month.strftime('%Y-%m-%d'),
+                                },
+                            )
                             
                     elif 'send_receipt' in request.POST:
                         receipt_id = request.POST.get('receipt_id')
@@ -238,17 +276,14 @@ def policy_payment(request):
                         except PaymentReceipt.DoesNotExist:
                             error_message = "Receipt not found."
                 else:
-                    # GET: initialize form with today's date (and at least the new-insurer billing start month)
-                    default_cov_month = max(
-                        timezone.now().date().replace(day=1),
-                        get_billing_start_date().replace(day=1),
-                    )
+                    # GET: initialize form with today's date and the next unpaid cover month
                     payment_form = PaymentForm(
                         prefix='payment',
+                        paid_months=paid_months,
                         initial={
                             'date': timezone.now().date(),
                             'status': 'COMPLETED',
-                            'coverage_month': default_cov_month,
+                            'coverage_month': next_unpaid_month.strftime('%Y-%m-%d'),
                         }
                     )
 

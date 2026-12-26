@@ -282,3 +282,114 @@ class Stage3BillingReversalsReceiptsAndBankReconTests(TestCase):
         self.assertNotContains(resp_user, 'bg-green-50/40')
         self.assertContains(resp_user, 'Agent Profile (Optional)')
         self.assertContains(resp_user, 'Client Signup Link (Optional)')
+
+    def test_alphanumeric_policy_search_no_false_id_matches_and_cover_month_dropdown(self):
+        from django.utils import timezone
+        from members.services_policy_search import search_policies
+
+        # Create ALBS00101 and an unrelated policy whose member ID contains '00101'
+        mem_albs = Member.objects.create(
+            first_name='Sue',
+            last_name='Strydom',
+            id_number='5401060072084',
+            date_of_birth=date(1954, 1, 6),
+            gender='Female',
+            phone_number='0820001111',
+        )
+        pol_albs = Policy.objects.create(
+            member=mem_albs,
+            scheme=self.scheme,
+            plan=self.plan,
+            policy_number='ALBS00101',
+            membership_number='ALBS00101',
+            status='active',
+            is_complete=True,
+            inception_date=date(2026, 12, 1),
+            start_date=date(2027, 1, 1),
+            cover_amount=Decimal('20000.00'),
+            premium_amount=Decimal('314.00'),
+        )
+        mem_decoy = Member.objects.create(
+            first_name='Decoy',
+            last_name='Member',
+            id_number='0001015009081',
+            date_of_birth=date(2000, 1, 1),
+            gender='Male',
+            phone_number='0820002222',
+        )
+        Policy.objects.create(
+            member=mem_decoy,
+            scheme=self.scheme,
+            plan=self.plan,
+            policy_number='TFIB50000918',
+            membership_number='TFIB50000918',
+            status='active',
+            is_complete=True,
+            inception_date=date(2026, 12, 1),
+            start_date=date(2027, 1, 1),
+            cover_amount=Decimal('15000.00'),
+            premium_amount=Decimal('150.00'),
+        )
+
+        # Alphanumeric query must NOT match decoy via stripped digits '00101'
+        qs, _ = search_policies(Policy.objects.all(), 'ALBS00101')
+        self.assertEqual(list(qs.values_list('policy_number', flat=True)), ['ALBS00101'])
+
+        # Numeric SA ID searches still work
+        qs_id, _ = search_policies(Policy.objects.all(), '0001015009081')
+        self.assertEqual(list(qs_id.values_list('policy_number', flat=True)), ['TFIB50000918'])
+        qs_part, _ = search_policies(Policy.objects.all(), '000101')
+        self.assertEqual(list(qs_part.values_list('policy_number', flat=True)), ['TFIB50000918'])
+
+        # Allocate January 2027 as already paid on ALBS00101
+        jan_pay = Payment.objects.create(
+            member=mem_albs,
+            policy=pol_albs,
+            amount=Decimal('314.00'),
+            date=date(2026, 12, 11),
+            payment_method='EFT',
+            status='COMPLETED',
+        )
+        PaymentAllocation.objects.create(
+            payment=jan_pay,
+            policy=pol_albs,
+            member=mem_albs,
+            scheme=self.scheme,
+            plan=self.plan,
+            coverage_month=date(2027, 1, 1),
+            allocated_amount=Decimal('314.00'),
+            allocation_status='ALLOCATED',
+        )
+
+        self.client.force_login(self.superuser)
+        pay_url = reverse('payments:policy_payment')
+        resp = self.client.get(pay_url, {'q': 'ALBS00101'})
+        self.assertEqual(resp.status_code, 200)
+        self.assertNotContains(resp, 'Multiple matching policies')
+        self.assertNotContains(resp, 'TFIB50000918')
+        self.assertContains(resp, 'select name="payment-coverage_month"')
+        self.assertNotContains(resp, 'type="month"')
+        self.assertContains(resp, 'January 2027 (Paid)')
+        self.assertContains(resp, 'value="2027-02-01" selected')
+
+        # Posting with dropdown value creates allocation for February 2027
+        post_resp = self.client.post(f'{pay_url}?q=ALBS00101', {
+            'submit_payment': '1',
+            'payment-amount': '314.00',
+            'payment-payment_method': 'BANK_TRANSFER',
+            'payment-date': timezone.now().date().isoformat(),
+            'payment-coverage_month': '2027-02-01',
+            'payment-status': 'COMPLETED',
+            'payment-reference_number': 'REF-FEB-27',
+            'payment-notes': '',
+        })
+        self.assertEqual(post_resp.status_code, 200)
+        self.assertTrue(
+            PaymentAllocation.objects.filter(
+                policy=pol_albs,
+                coverage_month=date(2027, 2, 1),
+                allocation_status='ALLOCATED',
+            ).exists()
+        )
+        self.assertContains(post_resp, 'February 2027 (Paid)')
+        self.assertContains(post_resp, 'value="2027-03-01" selected')

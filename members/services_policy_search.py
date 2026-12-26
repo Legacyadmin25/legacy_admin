@@ -92,13 +92,13 @@ def _safe_decrypted_value(obj, attr):
         return ''
 
 
-def _matches_query(candidate, norm_q, digits_q):
+def _matches_query(candidate, norm_q, digits_q, allow_digits=True):
     if not candidate:
         return False
     norm_val = _norm_token(candidate)
     if norm_q and norm_q in norm_val:
         return True
-    if digits_q and len(digits_q) >= 3:
+    if allow_digits and digits_q and len(digits_q) >= 3:
         cand_digits = _digits_only(candidate)
         if cand_digits and digits_q in cand_digits:
             return True
@@ -136,6 +136,8 @@ def _find_encrypted_matches(base_qs, q):
     """
     norm_q = _norm_token(q)
     digits_q = _digits_only(q)
+    has_alpha = any(ch.isalpha() for ch in (q or ''))
+    allow_digits = not has_alpha
     if len(norm_q) < 3 and len(digits_q) < 3:
         return {}
 
@@ -159,20 +161,22 @@ def _find_encrypted_matches(base_qs, q):
     for pol in lightweight_policies:
         member = getattr(pol, 'member', None)
         if member:
-            if _matches_query(_safe_decrypted_value(member, 'id_number'), norm_q, digits_q):
+            if _matches_query(_safe_decrypted_value(member, 'id_number'), norm_q, digits_q, allow_digits=allow_digits):
                 reasons[pol.id] = 'Main Member ID'
                 continue
-            if _matches_query(_safe_decrypted_value(member, 'passport_number'), norm_q, digits_q):
+            if _matches_query(_safe_decrypted_value(member, 'passport_number'), norm_q, digits_q, allow_digits=allow_digits):
                 reasons[pol.id] = 'Main Member Passport'
                 continue
-            if _matches_query(_safe_decrypted_value(member, 'spouse_id_number'), norm_q, digits_q):
+            if _matches_query(_safe_decrypted_value(member, 'spouse_id_number'), norm_q, digits_q, allow_digits=allow_digits):
                 reasons[pol.id] = 'Spouse ID'
                 continue
-            if _matches_query(_safe_decrypted_value(member, 'spouse_passport_number'), norm_q, digits_q):
+            if _matches_query(_safe_decrypted_value(member, 'spouse_passport_number'), norm_q, digits_q, allow_digits=allow_digits):
                 reasons[pol.id] = 'Spouse Passport'
                 continue
 
-        if len(digits_q) >= 4 and _matches_query(_safe_decrypted_value(pol, 'account_number'), norm_q, digits_q):
+        if allow_digits and len(digits_q) >= 4 and _matches_query(
+            _safe_decrypted_value(pol, 'account_number'), norm_q, digits_q, allow_digits=True
+        ):
             reasons[pol.id] = 'Bank Account No.'
 
     for dep in Dependent.objects.filter(policy__in=base_qs).only(
@@ -180,7 +184,7 @@ def _find_encrypted_matches(base_qs, q):
     ):
         if dep.policy_id in reasons:
             continue
-        if _matches_query(_safe_decrypted_value(dep, 'id_number'), norm_q, digits_q):
+        if _matches_query(_safe_decrypted_value(dep, 'id_number'), norm_q, digits_q, allow_digits=allow_digits):
             dep_name = f"{dep.first_name or ''} {dep.last_name or ''}".strip()
             reasons[dep.policy_id] = f'Dependent ID ({dep_name})' if dep_name else 'Dependent ID'
 
@@ -189,7 +193,7 @@ def _find_encrypted_matches(base_qs, q):
     ):
         if ben.policy_id in reasons:
             continue
-        if _matches_query(_safe_decrypted_value(ben, 'id_number'), norm_q, digits_q):
+        if _matches_query(_safe_decrypted_value(ben, 'id_number'), norm_q, digits_q, allow_digits=allow_digits):
             ben_name = f"{ben.first_name or ''} {ben.last_name or ''}".strip()
             reasons[ben.policy_id] = f'Beneficiary ID ({ben_name})' if ben_name else 'Beneficiary ID'
 
@@ -212,6 +216,7 @@ def search_policies(base_qs, q, include_reasons=False):
     parsed_date = _parse_search_date(cleaned)
 
     # Policy identifiers
+    has_alpha = any(ch.isalpha() for ch in cleaned)
     sql_q = (
         Q(policy_number__icontains=cleaned)
         | Q(membership_number__icontains=cleaned)
@@ -221,7 +226,7 @@ def search_policies(base_qs, q, include_reasons=False):
         | Q(base_policy_number__icontains=cleaned)
         | Q(easypay_number__icontains=cleaned)
     )
-    if len(digits) >= 4:
+    if not has_alpha and len(digits) >= 4:
         sql_q |= Q(easypay_number__icontains=digits)
 
     # Main member details
