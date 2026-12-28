@@ -90,7 +90,53 @@ class RetailMarkupRequestTests(TestCase):
         )
         self.auditor.groups.add(self.grp_auditor)
 
+    def test_default_auto_approve_above_wholesale_and_warn_below_wholesale(self):
+        # Default is now auto-approve for all schemes
+        self.assertTrue(self.scheme_a.allow_direct_retail_pricing)
+        self.client.force_login(self.scheme_mgr_a)
+        submit_url = reverse('schemes:request_retail_markup', args=[self.scheme_a.pk, self.plan_a.pk])
+
+        # Below wholesale (R90 < R100) shows warning to amend and does NOT save
+        bad_resp = self.client.post(
+            submit_url,
+            {'requested_retail_rate': '90.00', 'reason': 'Too low'},
+            follow=True,
+        )
+        self.assertEqual(bad_resp.status_code, 200)
+        self.assertContains(bad_resp, 'Warning:')
+        self.assertContains(bad_resp, 'amend')
+        self.plan_a.refresh_from_db()
+        self.assertEqual(self.plan_a.premium, Decimal('150.00'))
+        self.assertEqual(RetailMarkupRequest.objects.count(), 0)
+
+        # At or above wholesale (R175 >= R100) is auto-approved immediately
+        ok_resp = self.client.post(
+            submit_url,
+            {'requested_retail_rate': '175.00', 'reason': '2026 local pricing adjustment'},
+            follow=True,
+        )
+        self.assertEqual(ok_resp.status_code, 200)
+        self.assertContains(ok_resp, 'Auto-approved')
+        self.plan_a.refresh_from_db()
+        self.assertEqual(self.plan_a.premium, Decimal('175.00'))
+        self.assertEqual(self.plan_a.main_premium, Decimal('175.00'))
+        # Confidential upstream tiers stay completely untouched
+        self.assertEqual(self.plan_a.wholesale_rate, Decimal('100.00'))
+        self.assertEqual(self.plan_a.binder_rate, Decimal('80.00'))
+        self.assertEqual(self.plan_a.main_uw_premium, Decimal('60.00'))
+        req = RetailMarkupRequest.objects.get()
+        self.assertEqual(req.status, 'approved')
+        self.assertEqual(req.requested_retail_rate, Decimal('175.00'))
+        self.assertEqual(req.requested_markup, Decimal('75.00'))
+        self.assertIn('Auto-approved', req.review_notes)
+        self.assertTrue(
+            AuditLog.objects.filter(object_id=str(self.plan_a.pk), user=self.scheme_mgr_a).exists()
+        )
+
     def test_scheme_manager_can_submit_request_and_never_sees_confidential_tiers(self):
+        # Explicitly disable direct retail pricing to test approval-gated fallback mode
+        self.scheme_a.allow_direct_retail_pricing = False
+        self.scheme_a.save(update_fields=['allow_direct_retail_pricing'])
         self.client.force_login(self.scheme_mgr_a)
 
         # Scheme dashboard renders Request Markup button without leaking confidential rates

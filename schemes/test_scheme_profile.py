@@ -159,6 +159,8 @@ class SchemeProfileTests(TestCase):
         self.assertFalse(bool(self.scheme_a.logo))
 
     def test_locked_admin_fields_cannot_be_tampered_via_profile_post(self):
+        self.scheme_a.allow_direct_retail_pricing = False
+        self.scheme_a.save(update_fields=['allow_direct_retail_pricing'])
         self.client.force_login(self.mgr)
         url = reverse('schemes:scheme_profile', args=[self.scheme_a.pk])
         resp = self.client.post(url, {

@@ -289,8 +289,10 @@ def _apply_tier_retail_updates(request, plan):
         floor = Decimal(tier.wholesale_rate or 0)
         if new_val < floor:
             raise ValidationError(
-                f'Retail price for {tier.user_type} ({tier.age_from}-{tier.age_to}) '
-                f'(R{new_val:.2f}) cannot be lower than wholesale cost (R{floor:.2f}).'
+                f'Warning: Retail price for {tier.user_type} ({tier.age_from}-{tier.age_to}) '
+                f'(R{new_val:.2f}) is lower than your wholesale cost (R{floor:.2f}). '
+                f'Please amend it to at least R{floor:.2f} before saving.',
+                code='below_wholesale',
             )
         if new_val != Decimal(tier.premium or 0):
             member_updates.append((tier, Decimal(tier.premium or 0), new_val))
@@ -310,8 +312,10 @@ def _apply_tier_retail_updates(request, plan):
         floor = Decimal(pt.uw_premium or 0) + Decimal(pt.tier_admin_fee or 0)
         if new_val < floor:
             raise ValidationError(
-                f'Retail price for {pt.get_user_type_display()} ({pt.age_from}-{pt.age_to}) '
-                f'(R{new_val:.2f}) cannot be lower than wholesale cost (R{floor:.2f}).'
+                f'Warning: Retail price for {pt.get_user_type_display()} ({pt.age_from}-{pt.age_to}) '
+                f'(R{new_val:.2f}) is lower than your wholesale cost (R{floor:.2f}). '
+                f'Please amend it to at least R{floor:.2f} before saving.',
+                code='below_wholesale',
             )
         if new_val != Decimal(pt.premium_amount or 0):
             plan_tier_updates.append((pt, Decimal(pt.premium_amount or 0), new_val))
@@ -346,17 +350,21 @@ def submit_retail_markup_request(request, scheme_id, plan_id):
     current_retail = plan.effective_retail_rate
 
     if requested_rate < current_wholesale:
-        messages.error(
+        messages.warning(
             request,
-            f'Retail selling price (R{requested_rate:.2f}) cannot be lower than your '
-            f'wholesale cost (R{current_wholesale:.2f}).',
+            f'Warning: Retail selling price (R{requested_rate:.2f}) is lower than your '
+            f'Wholesale Cost (R{current_wholesale:.2f}) for "{plan.name}". '
+            f'Please amend your retail price to at least R{current_wholesale:.2f} before saving.',
         )
         return redirect(redirect_target)
 
     try:
         member_tier_updates, plan_tier_updates = _apply_tier_retail_updates(request, plan)
     except ValidationError as exc:
-        messages.error(request, '; '.join(exc.messages))
+        if any(err.code == 'below_wholesale' for err in exc.error_list):
+            messages.warning(request, '; '.join(exc.messages))
+        else:
+            messages.error(request, '; '.join(exc.messages))
         return redirect(redirect_target)
 
     has_main_change = requested_rate != current_retail
@@ -389,6 +397,7 @@ def submit_retail_markup_request(request, scheme_id, plan_id):
                     plan.main_premium = requested_rate
                     plan.save(update_fields=['premium', 'main_premium', 'modified'])
 
+                is_reviewer = can_review_retail_markup(request.user, scheme)
                 markup_req = RetailMarkupRequest(
                     plan=plan,
                     scheme=scheme,
@@ -400,7 +409,7 @@ def submit_retail_markup_request(request, scheme_id, plan_id):
                     status='approved',
                     reviewed_by=request.user,
                     reviewed_at=timezone.now(),
-                    review_notes='Applied directly (direct retail pricing enabled)',
+                    review_notes='Applied directly (retail >= wholesale)' if is_reviewer else 'Auto-approved (retail >= wholesale)',
                 )
                 markup_req.full_clean()
                 markup_req.save()
@@ -427,7 +436,7 @@ def submit_retail_markup_request(request, scheme_id, plan_id):
         extra = f' (+ {len(member_tier_updates) + len(plan_tier_updates)} tier rate(s))' if has_tier_changes else ''
         messages.success(
             request,
-            f'Retail price updated for "{plan.name}"{extra}: R{current_retail:.2f} -> R{requested_rate:.2f} '
+            f'Auto-approved: Retail price updated for "{plan.name}"{extra}: R{current_retail:.2f} -> R{requested_rate:.2f} '
             f'(Your markup: R{(requested_rate - current_wholesale):.2f}).',
         )
         return redirect(redirect_target)

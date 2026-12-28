@@ -16,7 +16,7 @@
       <h1 class="text-2xl font-bold text-white mt-0.5">{{ scheme.name }} &mdash; Retail Pricing</h1>
       <p class="mt-1 text-sm text-slate-300">
         {% if direct_update_enabled %}
-          Update your client-facing <strong>Retail Selling Prices</strong> directly. Your retail price must stay at or above your Wholesale Cost, and every change is audit-logged.
+          Retail selling prices at or above your Wholesale Cost are <strong>automatically approved</strong> and applied immediately (audit-logged). If you enter a price below Wholesale Cost, you will see a warning to amend it first.
         {% else %}
           Submit your desired client-facing <strong>Retail Selling Prices</strong> above your Wholesale Cost. Changes take effect as soon as your Branch Owner approves.
         {% endif %}
@@ -54,6 +54,8 @@
         wholesale: {{ card.wholesale_rate|floatformat:2 }},
         retail: {{ card.retail_rate|floatformat:2 }},
         showTiers: false,
+        tierFloors: { {% for t in card.tiers %}'{{ t.field_name }}': {{ t.wholesale_rate|floatformat:2 }}{% if not forloop.last %}, {% endif %}{% endfor %} },
+        tierValues: { {% for t in card.tiers %}'{{ t.field_name }}': {{ t.retail_rate|floatformat:2 }}{% if not forloop.last %}, {% endif %}{% endfor %} },
         get markup() {
           const r = parseFloat(this.retail) || 0;
           return (r - this.wholesale).toFixed(2);
@@ -66,6 +68,14 @@
         get belowWholesale() {
           const r = parseFloat(this.retail) || 0;
           return r < this.wholesale;
+        },
+        tierBelowWholesale(fieldName) {
+          const floor = parseFloat(this.tierFloors[fieldName]) || 0;
+          const val = parseFloat(this.tierValues[fieldName]);
+          return !isNaN(val) && val < floor;
+        },
+        get belowWholesaleTier() {
+          return Object.keys(this.tierFloors).some((k) => this.tierBelowWholesale(k));
         }
       }">
       <!-- Visibility & Active Status Bar (kept outside retail price form) -->
@@ -172,9 +182,10 @@
             <label class="block text-xs font-semibold text-gray-700 mb-1">Client Retail Selling Price (R)</label>
             <input type="number" step="0.01" min="{{ card.wholesale_rate|floatformat:2 }}" name="requested_retail_rate" x-model="retail" required
               class="!mt-0 !py-2 !px-3 !text-sm !rounded-lg font-semibold">
-            <p x-show="belowWholesale" x-cloak class="mt-1 text-xs font-medium text-rose-600">
-              Cannot be lower than your Wholesale Cost (R{{ card.wholesale_rate|floatformat:2 }}).
-            </p>
+            <div x-show="belowWholesale" x-cloak class="mt-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
+              <i class="fa-solid fa-triangle-exclamation text-amber-600 mr-1"></i>
+              <strong>Warning:</strong> Your retail price is less than your Wholesale Cost (R{{ card.wholesale_rate|floatformat:2 }}). Please amend it to at least <strong>R{{ card.wholesale_rate|floatformat:2 }}</strong> before saving.
+            </div>
           </div>
           <div class="md:col-span-5">
             <label class="block text-xs font-semibold text-gray-700 mb-1">Note / Reason (optional)</label>
@@ -187,7 +198,7 @@
               <span x-text="showTiers ? 'Hide Tiers' : 'Tiers ({{ card.tiers|length }})'"></span>
             </button>
             {% endif %}
-            <button type="submit" :disabled="belowWholesale" class="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">
+            <button type="submit" :disabled="belowWholesale || belowWholesaleTier" class="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">
               {% if direct_update_enabled %}Save Retail Price{% else %}Request Price Change{% endif %}
             </button>
           </div>
@@ -215,8 +226,11 @@
                 <td class="px-3 py-2 text-right text-amber-800 font-medium">R{{ t.wholesale_rate|floatformat:2 }}</td>
                 <td class="px-3 py-2 text-right">
                   {% if can_edit and direct_update_enabled %}
-                    <input type="number" step="0.01" min="{{ t.wholesale_rate|floatformat:2 }}" name="{{ t.field_name }}" value="{{ t.retail_rate|floatformat:2 }}"
+                    <input type="number" step="0.01" min="{{ t.wholesale_rate|floatformat:2 }}" name="{{ t.field_name }}" x-model="tierValues['{{ t.field_name }}']"
                       class="!mt-0 !w-28 ml-auto !py-1 !px-2 !text-xs !rounded text-right font-semibold">
+                    <div x-show="tierBelowWholesale('{{ t.field_name }}')" x-cloak class="mt-1 text-[11px] font-medium text-amber-800">
+                      Warning: below Wholesale (R{{ t.wholesale_rate|floatformat:2 }}). Please amend first.
+                    </div>
                   {% else %}
                     <span class="font-semibold text-gray-900">R{{ t.retail_rate|floatformat:2 }}</span>
                   {% endif %}

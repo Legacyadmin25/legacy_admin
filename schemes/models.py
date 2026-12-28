@@ -63,8 +63,8 @@ class Scheme(models.Model):
         help_text="If enabled, the OTP verification step is skipped for applications under this scheme."
     )
     allow_direct_retail_pricing = models.BooleanField(
-        default=False,
-        help_text="If enabled, Scheme / Parlour Managers can directly update their client-facing retail selling prices (at or above Wholesale Cost) with audit logging, without waiting for Branch Owner approval.",
+        default=True,
+        help_text="If enabled (default), Scheme / Parlour Managers' retail selling prices at or above Wholesale Cost are automatically approved and applied immediately with audit logging. Below-wholesale prices show a warning and must be amended before saving.",
     )
     allow_eft = models.BooleanField(
         default=True,

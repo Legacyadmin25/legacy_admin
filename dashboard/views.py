@@ -457,6 +457,7 @@ def scheme_dashboard(request, scheme_id):
         'scheme_markup_requests': scheme_markup_requests,
         'pending_markup_requests_count': pending_markup_requests_count,
         'can_request_retail_markup': can_request_retail_markup,
+        'direct_retail_pricing_enabled': bool(scheme.allow_direct_retail_pricing or can_see_binder),
         'scheme_enrollment_link': scheme_enrollment_link,
         'scheme_signup_url': scheme_signup_url,
         'scheme_full_signup_url': scheme_full_signup_url,
