@@ -21,6 +21,9 @@ from django.contrib.auth.models import Group
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.db.models import Q
+from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill
+from openpyxl.utils import get_column_letter
 
 from branches.models import Branch
 from schemes.models import Scheme
@@ -179,6 +182,81 @@ def _match_scheme(
     return None, []
 
 
+def _write_credentials_workbook(
+    out_path: Path,
+    matched_rows: list[dict[str, str]],
+    skipped_rows: list[tuple[str, str, str, str, str]],
+    ambiguous_rows: list[tuple[str, str, str, str, str, list[str]]],
+    branch_name: str,
+) -> None:
+    wb = Workbook()
+
+    # Sheet 1: Users & Credentials
+    ws_users = wb.active
+    ws_users.title = 'Users & Credentials'
+    user_headers = [
+        'Scheme', 'Role', 'Full Name', 'Username',
+        'Email', 'Phone', 'Temporary Password', 'Status',
+    ]
+    user_fill = PatternFill(fill_type='solid', fgColor='1F4E78')
+    header_font = Font(bold=True, color='FFFFFF')
+    for col_idx, header in enumerate(user_headers, start=1):
+        cell = ws_users.cell(row=1, column=col_idx, value=header)
+        cell.fill = user_fill
+        cell.font = header_font
+
+    for row_idx, r in enumerate(matched_rows, start=2):
+        values = [
+            r['scheme'], r['role'], r['full_name'], r['username'],
+            r['email'], r['phone'], r['temporary_password'], r['status'],
+        ]
+        for col_idx, val in enumerate(values, start=1):
+            ws_users.cell(row=row_idx, column=col_idx, value=val)
+
+    ws_users.freeze_panes = 'A2'
+    for col_idx in range(1, len(user_headers) + 1):
+        max_len = max(
+            (len(str(ws_users.cell(row=r_i, column=col_idx).value or '')) for r_i in range(1, ws_users.max_row + 1)),
+            default=10,
+        )
+        ws_users.column_dimensions[get_column_letter(col_idx)].width = min(max_len + 3, 45)
+
+    # Sheet 2: No Scheme Found
+    ws_skip = wb.create_sheet(title='No Scheme Found')
+    skip_headers = [
+        'Screenshot Branch / Scheme', 'Full Name', 'Email', 'Phone', 'Role', 'Reason',
+    ]
+    skip_fill = PatternFill(fill_type='solid', fgColor='B45309')
+    for col_idx, header in enumerate(skip_headers, start=1):
+        cell = ws_skip.cell(row=1, column=col_idx, value=header)
+        cell.fill = skip_fill
+        cell.font = header_font
+
+    skip_row_idx = 2
+    for label, name, email, phone, role_name in skipped_rows:
+        values = [label, name, email, phone, role_name, f'No matching {branch_name} scheme found']
+        for col_idx, val in enumerate(values, start=1):
+            ws_skip.cell(row=skip_row_idx, column=col_idx, value=val)
+        skip_row_idx += 1
+
+    for label, name, email, phone, role_name, hits in ambiguous_rows:
+        values = [label, name, email, phone, role_name, f"Ambiguous match: {', '.join(hits)}"]
+        for col_idx, val in enumerate(values, start=1):
+            ws_skip.cell(row=skip_row_idx, column=col_idx, value=val)
+        skip_row_idx += 1
+
+    ws_skip.freeze_panes = 'A2'
+    for col_idx in range(1, len(skip_headers) + 1):
+        max_len = max(
+            (len(str(ws_skip.cell(row=r_i, column=col_idx).value or '')) for r_i in range(1, ws_skip.max_row + 1)),
+            default=10,
+        )
+        ws_skip.column_dimensions[get_column_letter(col_idx)].width = min(max_len + 3, 50)
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(out_path)
+
+
 class Command(BaseCommand):
     help = 'Create or sync TFSG scheme users from the verified screenshot list (dry-run by default).'
 
@@ -198,11 +276,23 @@ class Command(BaseCommand):
             default='',
             help='Optional file path to export credentials CSV.',
         )
+        parser.add_argument(
+            '--output-xlsx',
+            default='',
+            help='Optional file path to export a 2-tab Excel workbook (Users & Credentials + No Scheme Found).',
+        )
+        parser.add_argument(
+            '--reset-existing-passwords',
+            action='store_true',
+            help='When combined with --apply, issue fresh temporary passwords for existing matched users too.',
+        )
 
     def handle(self, *args, **options):
         branch_name = (options['branch'] or 'TFSG').strip()
         apply = bool(options['apply'])
         output_csv = (options['output_csv'] or '').strip()
+        output_xlsx = (options['output_xlsx'] or '').strip()
+        reset_existing_passwords = bool(options['reset_existing_passwords'])
 
         branch = (
             Branch.objects.filter(name__iexact=branch_name).first()
@@ -229,8 +319,8 @@ class Command(BaseCommand):
         )
 
         matched_rows: list[dict[str, str]] = []
-        skipped_rows: list[tuple[str, str, str]] = []
-        ambiguous_rows: list[tuple[str, str, str, list[str]]] = []
+        skipped_rows: list[tuple[str, str, str, str, str]] = []
+        ambiguous_rows: list[tuple[str, str, str, str, str, list[str]]] = []
         created_count = 0
         updated_count = 0
 
@@ -243,11 +333,18 @@ class Command(BaseCommand):
                 matched_scheme, ambiguous = _match_scheme(schemes, raw_scheme_label, extra_aliases)
                 if ambiguous:
                     ambiguous_rows.append(
-                        (raw_scheme_label, full_name, email, [f'{s.name} (id={s.pk})' for s in ambiguous])
+                        (
+                            raw_scheme_label,
+                            full_name,
+                            email,
+                            phone,
+                            role_name,
+                            [f'{s.name} (id={s.pk})' for s in ambiguous],
+                        )
                     )
                     continue
                 if not matched_scheme:
-                    skipped_rows.append((raw_scheme_label, full_name, email))
+                    skipped_rows.append((raw_scheme_label, full_name, email, phone, role_name))
                     continue
 
                 group, _ = Group.objects.get_or_create(name=role_name)
@@ -275,10 +372,17 @@ class Command(BaseCommand):
                     if not (user.phone or '').strip() and phone:
                         user.phone = phone
                         update_fields.append('phone')
+                    if reset_existing_passwords:
+                        temp_pw = _generate_temp_password(12)
+                        user.set_password(temp_pw)
+                        update_fields.append('password')
+                        temp_pw_display = temp_pw if apply else '<GENERATED ON --apply>'
+                        status_label = 'PASSWORD RESET'
+                    else:
+                        temp_pw_display = '<UNCHANGED - EXISTING USER>'
+                        status_label = 'UPDATED'
                     if update_fields:
                         user.save(update_fields=update_fields)
-                    temp_pw_display = '<UNCHANGED - EXISTING USER>'
-                    status_label = 'UPDATED'
                     updated_count += 1
                 else:
                     temp_pw = _generate_temp_password(12)
@@ -346,13 +450,15 @@ class Command(BaseCommand):
 
         if skipped_rows:
             self.stdout.write(f'\nSKIPPED - No matching {branch.name} scheme ({len(skipped_rows)}):')
-            for label, name, email in skipped_rows:
-                self.stdout.write(f'  {label:<42} | {name:<26} | {email}')
+            for label, name, email, phone, role_name in skipped_rows:
+                self.stdout.write(f'  {label:<42} | {name:<26} | {email} | {phone} | {role_name}')
 
         if ambiguous_rows:
             self.stdout.write(self.style.WARNING(f'\nAMBIGUOUS - Skipped ({len(ambiguous_rows)}):'))
-            for label, name, email, hits in ambiguous_rows:
-                self.stdout.write(f"  {label:<42} | {name:<26} | {email} | matches={', '.join(hits)}")
+            for label, name, email, phone, role_name, hits in ambiguous_rows:
+                self.stdout.write(
+                    f"  {label:<42} | {name:<26} | {email} | {phone} | {role_name} | matches={', '.join(hits)}"
+                )
 
         if output_csv:
             out_path = Path(output_csv)
@@ -368,6 +474,17 @@ class Command(BaseCommand):
                 writer.writeheader()
                 writer.writerows(matched_rows)
             self.stdout.write(self.style.SUCCESS(f'\nCredentials CSV written to: {out_path}'))
+
+        if output_xlsx:
+            xlsx_path = Path(output_xlsx)
+            _write_credentials_workbook(
+                xlsx_path,
+                matched_rows=matched_rows,
+                skipped_rows=skipped_rows,
+                ambiguous_rows=ambiguous_rows,
+                branch_name=branch.name,
+            )
+            self.stdout.write(self.style.SUCCESS(f'\nCredentials Excel written to: {xlsx_path}'))
 
         self.stdout.write(
             f'\nSummary: Created={created_count}, ExistingUpdated={updated_count}, '

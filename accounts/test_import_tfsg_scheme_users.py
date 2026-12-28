@@ -6,6 +6,7 @@ from pathlib import Path
 from django.contrib.auth import authenticate, get_user_model
 from django.core.management import call_command
 from django.test import TestCase
+from openpyxl import load_workbook
 
 from branches.models import Bank, Branch
 from schemes.models import Scheme
@@ -112,15 +113,31 @@ class ImportTfsgSchemeUsersTests(TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             csv_path = Path(tmpdir) / 'tfsg_users.csv'
+            xlsx_path = Path(tmpdir) / 'tfsg_users.xlsx'
             out1 = StringIO()
             call_command(
                 'import_tfsg_scheme_users',
                 apply=True,
                 output_csv=str(csv_path),
+                output_xlsx=str(xlsx_path),
                 stdout=out1,
             )
             self.assertIn('Created=21, ExistingUpdated=1', out1.getvalue())
             self.assertTrue(csv_path.exists())
+            self.assertTrue(xlsx_path.exists())
+
+            wb = load_workbook(xlsx_path)
+            self.assertEqual(wb.sheetnames, ['Users & Credentials', 'No Scheme Found'])
+            ws_users = wb['Users & Credentials']
+            ws_skip = wb['No Scheme Found']
+            self.assertEqual(ws_users.max_row, 23)  # 1 header + 22 matched users
+            self.assertEqual(ws_skip.max_row, 21)   # 1 header + 20 skipped users
+            skip_text = '\n'.join(
+                str(ws_skip.cell(row=r, column=1).value or '')
+                for r in range(2, ws_skip.max_row + 1)
+            )
+            self.assertIn('LEGACY LIGHT FUNERAL HOME', skip_text)
+            self.assertIn('Prime Trading', skip_text)
 
             with csv_path.open('r', encoding='utf-8') as fh:
                 rows = list(csv.DictReader(fh))
@@ -187,3 +204,26 @@ class ImportTfsgSchemeUsersTests(TestCase):
             self.assertEqual(Agent.objects.filter(user=mamotse).count(), 1)
             self.assertEqual(UserProfile.objects.filter(user=authed).count(), 1)
             self.assertEqual(User.objects.count(), 22)
+
+            # Optional --reset-existing-passwords issues fresh working passwords into Excel
+            reset_xlsx = Path(tmpdir) / 'tfsg_reset.xlsx'
+            out3 = StringIO()
+            call_command(
+                'import_tfsg_scheme_users',
+                apply=True,
+                reset_existing_passwords=True,
+                output_xlsx=str(reset_xlsx),
+                stdout=out3,
+            )
+            wb_reset = load_workbook(reset_xlsx)
+            ws_reset = wb_reset['Users & Credentials']
+            reset_rows = list(ws_reset.iter_rows(min_row=2, values_only=True))
+            self.assertEqual(len(reset_rows), 22)
+            for row in reset_rows:
+                # username, email, phone, temp_pw, status
+                self.assertEqual(row[7], 'PASSWORD RESET')
+                self.assertEqual(len(row[6]), 12)
+            sara_row = next(r for r in reset_rows if r[4] == 'sarahendriks65@gmail.com')
+            existing.refresh_from_db()
+            self.assertTrue(existing.check_password(sara_row[6]))
+            self.assertFalse(existing.check_password('KeepMyPassword1!'))
