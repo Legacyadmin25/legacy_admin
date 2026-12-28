@@ -41,14 +41,17 @@ class TfsgSchemeRetailMarkupsTests(TestCase):
         self.lesiding = _make_scheme(self.tfsg, 'Lesiding Granite & tombstone', 'LES')
         self.dandelion = _make_scheme(self.tfsg, 'Dandelion', 'DAN')
         self.sammys = _make_scheme(self.tfsg, "Sammy's Funerals", 'SAM')
-        self.saralee = _make_scheme(self.tfsg, 'Sara Lee', 'SAR')
+        self.saralee = _make_scheme(self.tfsg, 'Saraliee', 'SAR')
+        self.umndeni = _make_scheme(self.tfsg, 'Umndeni', 'UMD')
+        self.bmn = _make_scheme(self.tfsg, 'BMN Funerals', 'BMN')
+        self.debt_removal = _make_scheme(self.tfsg, 'Debt Removal', 'DBT')
 
         # Untouched TFSG scheme & untouched LGGS scheme with matching name
         self.amabinda = _make_scheme(self.tfsg, 'Amabinda', 'AMA')
         self.lggs_bolokang = _make_scheme(self.lggs, 'Bolokang', 'LBOL')
 
     def test_rounding_formula_matches_spec(self):
-        self.assertEqual(len(TFSG_SCHEME_MARKUPS), 26)
+        self.assertEqual(len(TFSG_SCHEME_MARKUPS), 28)
         self.assertEqual(calc_scheme_retail_rate(Decimal('33.00'), 40), Decimal('56.00'))
         self.assertEqual(calc_scheme_retail_rate(Decimal('79.00'), 40), Decimal('121.00'))
         self.assertEqual(calc_scheme_retail_rate(Decimal('143.00'), 50), Decimal('225.00'))
@@ -152,6 +155,39 @@ class TfsgSchemeRetailMarkupsTests(TestCase):
             main_premium=Decimal('68.00'),
             is_active=True,
         )
+        # BMN Funerals (40% + R10), Debt Removal (50% + R10), Saraliee (30% + R10), Umndeni (40% + R10)
+        bmn_plan = Plan.objects.create(
+            scheme=self.bmn,
+            name='CNT SINGLE MEMBER - (18 - 64) - R10 000',
+            wholesale_rate=Decimal('33.00'),
+            premium=Decimal('33.00'),
+            main_premium=Decimal('33.00'),
+            is_active=True,
+        )
+        debt_plan = Plan.objects.create(
+            scheme=self.debt_removal,
+            name='CNT MEMBER + 6 PLAN - (18 - 64) - R10 000',
+            wholesale_rate=Decimal('143.00'),
+            premium=Decimal('143.00'),
+            main_premium=Decimal('143.00'),
+            is_active=True,
+        )
+        sar_plan = Plan.objects.create(
+            scheme=self.saralee,
+            name='CNT FAMILY PLAN - (18 - 64) - R10 000',
+            wholesale_rate=Decimal('68.00'),
+            premium=Decimal('68.00'),
+            main_premium=Decimal('68.00'),
+            is_active=True,
+        )
+        umd_plan = Plan.objects.create(
+            scheme=self.umndeni,
+            name='CNT SINGLE MEMBER - (18 - 64) - R10 000',
+            wholesale_rate=Decimal('33.00'),
+            premium=Decimal('33.00'),
+            main_premium=Decimal('33.00'),
+            is_active=True,
+        )
         # Untouched TFSG scheme (Amabinda) & LGGS scheme (Bolokang)
         ama_plan = Plan.objects.create(
             scheme=self.amabinda,
@@ -185,7 +221,7 @@ class TfsgSchemeRetailMarkupsTests(TestCase):
         out_dry = io.StringIO()
         call_command('apply_tfsg_scheme_retail_markups', stdout=out_dry)
         self.assertIn('DRY-RUN COMPLETE', out_dry.getvalue())
-        self.assertIn('matched_schemes=8/26', out_dry.getvalue())
+        self.assertIn('matched_schemes=11/28', out_dry.getvalue())
         self.assertIn('Amabinda', out_dry.getvalue())
         bol_cnt.refresh_from_db()
         pol_simple.refresh_from_db()
@@ -197,7 +233,7 @@ class TfsgSchemeRetailMarkupsTests(TestCase):
         call_command('apply_tfsg_scheme_retail_markups', apply=True, stdout=out_apply)
         self.assertIn('APPLIED: TFSG scheme retail markups updated.', out_apply.getvalue())
 
-        for obj in (bol_cnt, bol_rma, paid_ext_tier, included_ext_tier, zero_ws_plan, rhoda_plan, ecc_plan, ama_plan, lggs_plan, pol_simple, pol_with_dep, pol_cancelled):
+        for obj in (bol_cnt, bol_rma, paid_ext_tier, included_ext_tier, zero_ws_plan, rhoda_plan, ecc_plan, bmn_plan, debt_plan, sar_plan, umd_plan, ama_plan, lggs_plan, pol_simple, pol_with_dep, pol_cancelled):
             obj.refresh_from_db()
 
         # Bolokang: 33 -> 46 + 10 = 56; 52 -> 73 + 10 = 83; ext tier 42 -> 59 (no +10)
@@ -213,9 +249,13 @@ class TfsgSchemeRetailMarkupsTests(TestCase):
         self.assertEqual(included_ext_tier.premium, Decimal('0.00'))
         self.assertEqual(zero_ws_plan.premium, Decimal('99.00'))
 
-        # Rhoda & Ecclesa
+        # Rhoda, Ecclesa, BMN, Debt Removal, Saraliee, Umndeni
         self.assertEqual(rhoda_plan.premium, Decimal('225.00'))
         self.assertEqual(ecc_plan.premium, Decimal('98.00'))
+        self.assertEqual(bmn_plan.premium, Decimal('56.00'))
+        self.assertEqual(debt_plan.premium, Decimal('225.00'))
+        self.assertEqual(sar_plan.premium, Decimal('98.00'))
+        self.assertEqual(umd_plan.premium, Decimal('56.00'))
 
         # Active policies synced (bol_rma 83 + dependent 42 = 125); cancelled policy untouched
         self.assertEqual(pol_simple.premium_amount, Decimal('56.00'))

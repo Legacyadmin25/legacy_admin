@@ -1,5 +1,5 @@
 """
-Idempotent Django management command to apply the 26 TFSG schemes' retail markup rules:
+Idempotent Django management command to apply the 28 TFSG schemes' retail markup rules:
   - Plan retail rate = round(Wholesale * (1 + pct/100)) + R10.00 (ROUND_HALF_UP)
   - Paid extended add-on PlanMemberTier retail rate = round(Tier Wholesale * (1 + pct/100))
     (leaves included R0.00 Spouse/Child/Extended tiers untouched)
@@ -7,7 +7,7 @@ Idempotent Django management command to apply the 26 TFSG schemes' retail markup
 
 Never modifies Underwriter Premium (main_uw_premium), Binder Rate (binder_rate),
 or Wholesale Rate (wholesale_rate). Never touches schemes outside the target branch
-or schemes not in the 26-scheme list.
+or schemes not in the 28-scheme list.
 
 Usage (dry-run by default):
   python manage.py apply_tfsg_scheme_retail_markups
@@ -52,14 +52,16 @@ TFSG_SCHEME_MARKUPS: tuple[tuple[str, int, tuple[str, ...]], ...] = (
     ('RABBONI', 50, ('rabboni',)),
     ('ROBINSON', 50, ('robinson',)),
     ('SAMMYS FUNERALS', 50, ('sammys funerals', "sammy's funerals", 'sammys', "sammy's", 'sammy')),
-    ('SARALEE', 30, ('saralee', 'sara lee', 'sara-lee')),
+    ('SARALEE', 30, ('saralee', 'saraliee', 'saralie', 'sara lee', 'sara-lee', 'sara lie')),
     ('STUURMAN', 50, ('stuurman',)),
     ('TUMI FUNERAL HOUSE', 40, ('tumi funeral house', 'tumi')),
-    ('UMDENI', 40, ('umdeni',)),
+    ('UMDENI', 40, ('umdeni', 'umndeni', 'omdeni')),
     ('DIGNIFY', 40, ('dignify',)),
     ('DANDILION', 40, ('dandilion', 'dandelion')),
     ('KANANELO', 40, ('kananelo',)),
     ('APEX', 50, ('apex', 'apex memorial')),
+    ('BMN FUNERALS', 40, ('bmn funerals', 'bmn funeral', 'bmn')),
+    ('DEBT REVIEW', 50, ('debt review', 'debt removal')),
 )
 
 
@@ -111,7 +113,7 @@ def _match_tfsg_scheme(schemes: list[Scheme], aliases: tuple[str, ...]) -> tuple
 
 class Command(BaseCommand):
     help = (
-        'Apply the 26 TFSG schemes retail markup rules (round(Wholesale * (1 + %)) + R10) '
+        'Apply the 28 TFSG schemes retail markup rules (round(Wholesale * (1 + %)) + R10) '
         'across all plans (Clientele + RMA3 + paid extended tiers) and sync active policies.'
     )
 
