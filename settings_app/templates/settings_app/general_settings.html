@@ -1,8 +1,192 @@
-# settings_app/views/general.py
+{% extends 'base.html' %}
 
-from django.shortcuts import render
-from django.contrib.auth.decorators import login_required
+{% block content %}
+<div class="space-y-6">
+  <div class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+    <div>
+      <h1 class="text-2xl font-semibold text-gray-900">General Settings</h1>
+      <p class="mt-1 text-sm text-gray-600">
+        Manage system configuration, schemes, plans, agents, users, and compliance controls available to your role.
+      </p>
+    </div>
+    <div class="flex flex-wrap items-center gap-2 text-xs">
+      {% if user_primary_role %}
+        <span class="rounded-full bg-indigo-100 px-3 py-1 font-semibold text-indigo-800">{{ user_primary_role }}</span>
+      {% endif %}
+      {% if request.user.branch %}
+        <span class="rounded-full bg-slate-100 px-3 py-1 font-medium text-slate-700">Branch: {{ request.user.branch.name }}</span>
+      {% endif %}
+    </div>
+  </div>
 
-@login_required
-def general_settings(request):
-    return render(request, 'settings_app/general_settings.html')
+  <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+    {% if can_manage_branches %}
+    <a href="{% url 'settings:branch' %}" class="group block rounded-xl border border-gray-200 bg-white p-5 shadow-sm transition hover:border-indigo-400 hover:shadow-md">
+      <div class="flex items-start gap-3">
+        <span class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-indigo-100 text-indigo-700">
+          <i class="fa-solid fa-code-branch"></i>
+        </span>
+        <div>
+          <h2 class="text-base font-semibold text-gray-900 group-hover:text-indigo-700">Branch Setup</h2>
+          <p class="mt-1 text-sm text-gray-600">Create and manage branch offices, banking details, and access isolation.</p>
+        </div>
+      </div>
+    </a>
+    {% endif %}
+
+    {% if can_manage_schemes %}
+    <a href="{% url 'schemes:scheme_list' %}" class="group block rounded-xl border border-gray-200 bg-white p-5 shadow-sm transition hover:border-indigo-400 hover:shadow-md">
+      <div class="flex items-start gap-3">
+        <span class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-100 text-emerald-700">
+          <i class="fa-solid fa-building"></i>
+        </span>
+        <div>
+          <h2 class="text-base font-semibold text-gray-900 group-hover:text-indigo-700">Scheme Setup</h2>
+          <p class="mt-1 text-sm text-gray-600">Configure funeral parlours, FSP details, bank accounts, and sub-branches.</p>
+        </div>
+      </div>
+    </a>
+    {% endif %}
+
+    {% if is_admin or is_branch_owner %}
+    <a href="{% url 'settings:plan' %}" class="group block rounded-xl border border-gray-200 bg-white p-5 shadow-sm transition hover:border-indigo-400 hover:shadow-md">
+      <div class="flex items-start gap-3">
+        <span class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-sky-100 text-sky-700">
+          <i class="fa-solid fa-layer-group"></i>
+        </span>
+        <div>
+          <h2 class="text-base font-semibold text-gray-900 group-hover:text-indigo-700">Plan Creator</h2>
+          <p class="mt-1 text-sm text-gray-600">Create, edit, import, and manage scheme plans, tiers, and allowances.</p>
+        </div>
+      </div>
+    </a>
+    {% endif %}
+
+    {% if can_view_plan_catalog %}
+    <a href="{% url 'schemes:plan_catalog' %}" class="group block rounded-xl border border-gray-200 bg-white p-5 shadow-sm transition hover:border-indigo-400 hover:shadow-md">
+      <div class="flex items-start gap-3">
+        <span class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-purple-100 text-purple-700">
+          <i class="fa-solid fa-book-open"></i>
+        </span>
+        <div>
+          <h2 class="text-base font-semibold text-gray-900 group-hover:text-indigo-700">Central Plan Catalog</h2>
+          <p class="mt-1 text-sm text-gray-600">Browse master underwriter templates and pull plans into schemes.</p>
+        </div>
+      </div>
+    </a>
+    {% endif %}
+
+    {% if is_scheme_manager %}
+    <a href="{% url 'schemes:my_scheme_profile' %}" class="group block rounded-xl border border-gray-200 bg-white p-5 shadow-sm transition hover:border-indigo-400 hover:shadow-md">
+      <div class="flex items-start gap-3">
+        <span class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-teal-100 text-teal-700">
+          <i class="fa-solid fa-id-card"></i>
+        </span>
+        <div>
+          <h2 class="text-base font-semibold text-gray-900 group-hover:text-indigo-700">My Scheme Profile &amp; Logo</h2>
+          <p class="mt-1 text-sm text-gray-600">Update your parlour logo, contact numbers, address, and document branding.</p>
+        </div>
+      </div>
+    </a>
+    {% endif %}
+
+    {% if can_manage_retail_pricing %}
+    <a href="{% url 'schemes:retail_pricing' %}" class="group block rounded-xl border border-gray-200 bg-white p-5 shadow-sm transition hover:border-indigo-400 hover:shadow-md">
+      <div class="flex items-start gap-3">
+        <span class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-amber-100 text-amber-700">
+          <i class="fa-solid fa-tags"></i>
+        </span>
+        <div>
+          <h2 class="text-base font-semibold text-gray-900 group-hover:text-indigo-700">My Retail Pricing</h2>
+          <p class="mt-1 text-sm text-gray-600">Set client-facing retail selling prices and toggle plan availability.</p>
+        </div>
+      </div>
+    </a>
+    {% endif %}
+
+    {% if is_admin or is_branch_owner %}
+    <a href="{% url 'schemes:retail_markup_requests' %}" class="group block rounded-xl border border-gray-200 bg-white p-5 shadow-sm transition hover:border-indigo-400 hover:shadow-md">
+      <div class="flex items-start gap-3">
+        <span class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-orange-100 text-orange-700">
+          <i class="fa-solid fa-clipboard-check"></i>
+        </span>
+        <div>
+          <h2 class="text-base font-semibold text-gray-900 group-hover:text-indigo-700">Retail Markup Requests</h2>
+          <p class="mt-1 text-sm text-gray-600">Review and approve scheme retail pricing adjustments.</p>
+        </div>
+      </div>
+    </a>
+    {% endif %}
+
+    {% if can_manage_agents %}
+    <a href="{% url 'settings:agent' %}" class="group block rounded-xl border border-gray-200 bg-white p-5 shadow-sm transition hover:border-indigo-400 hover:shadow-md">
+      <div class="flex items-start gap-3">
+        <span class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-cyan-100 text-cyan-700">
+          <i class="fa-solid fa-user-tie"></i>
+        </span>
+        <div>
+          <h2 class="text-base font-semibold text-gray-900 group-hover:text-indigo-700">Agent Setup</h2>
+          <p class="mt-1 text-sm text-gray-600">Manage sales agents, DIY signup links, and commission settings.</p>
+        </div>
+      </div>
+    </a>
+    {% endif %}
+
+    {% if can_manage_users %}
+    <a href="{% url 'settings:user_setup' %}" class="group block rounded-xl border border-gray-200 bg-white p-5 shadow-sm transition hover:border-indigo-400 hover:shadow-md">
+      <div class="flex items-start gap-3">
+        <span class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-rose-100 text-rose-700">
+          <i class="fa-solid fa-users-gear"></i>
+        </span>
+        <div>
+          <h2 class="text-base font-semibold text-gray-900 group-hover:text-indigo-700">User Setup</h2>
+          <p class="mt-1 text-sm text-gray-600">Add, edit, deactivate, and assign branch or scheme permissions to users.</p>
+        </div>
+      </div>
+    </a>
+    {% endif %}
+
+    {% if is_admin %}
+    <a href="{% url 'settings:underwriter' %}" class="group block rounded-xl border border-gray-200 bg-white p-5 shadow-sm transition hover:border-indigo-400 hover:shadow-md">
+      <div class="flex items-start gap-3">
+        <span class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700">
+          <i class="fa-solid fa-shield-halved"></i>
+        </span>
+        <div>
+          <h2 class="text-base font-semibold text-gray-900 group-hover:text-indigo-700">Underwriter Setup</h2>
+          <p class="mt-1 text-sm text-gray-600">Maintain insurer/underwriter records, contacts, and active status.</p>
+        </div>
+      </div>
+    </a>
+    {% endif %}
+
+    {% if can_manage_settings or is_admin or is_branch_owner or is_scheme_manager %}
+    <a href="{% url 'settings:sms_sending' %}" class="group block rounded-xl border border-gray-200 bg-white p-5 shadow-sm transition hover:border-indigo-400 hover:shadow-md">
+      <div class="flex items-start gap-3">
+        <span class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-lime-100 text-lime-700">
+          <i class="fa-solid fa-comment-sms"></i>
+        </span>
+        <div>
+          <h2 class="text-base font-semibold text-gray-900 group-hover:text-indigo-700">SMS Sending</h2>
+          <p class="mt-1 text-sm text-gray-600">Configure and send member SMS notifications and templates.</p>
+        </div>
+      </div>
+    </a>
+    {% endif %}
+
+    {% if is_admin %}
+    <a href="{% url 'settings:ai_privacy_dashboard' %}" class="group block rounded-xl border border-gray-200 bg-white p-5 shadow-sm transition hover:border-indigo-400 hover:shadow-md">
+      <div class="flex items-start gap-3">
+        <span class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-violet-100 text-violet-700">
+          <i class="fa-solid fa-lock"></i>
+        </span>
+        <div>
+          <h2 class="text-base font-semibold text-gray-900 group-hover:text-indigo-700">AI Privacy Controls</h2>
+          <p class="mt-1 text-sm text-gray-600">Control POPIA consent, PII redaction, and AI provider preferences.</p>
+        </div>
+      </div>
+    </a>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

@@ -577,3 +577,14 @@ class UserSetupViewTests(TestCase):
 		self.assertContains(resp, 'shared_token_lggs')
 		self.assertNotContains(resp, 'shared_token_tfsg')
 
+	def test_general_settings_renders_hub_not_python_source(self):
+		from django.urls import reverse
+
+		self.client.force_login(self.superuser)
+		resp = self.client.get(reverse('settings:general_settings'))
+		self.assertEqual(resp.status_code, 200)
+		self.assertContains(resp, 'General Settings')
+		self.assertContains(resp, 'Plan Creator')
+		self.assertNotContains(resp, 'def general_settings')
+		self.assertNotContains(resp, 'from django.shortcuts import render')
+
