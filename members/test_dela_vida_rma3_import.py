@@ -165,6 +165,12 @@ class DelaVidaRma3ImportTests(TestCase):
             )
             self.assertEqual(pol.member.date_of_birth, exp_dob, f'DOB mismatch on {pol_no}')
 
+        # DVDEC018: corrected ID number for Joseph Beukes
+        p_018 = Policy.objects.select_related('member').get(
+            scheme=self.scheme, policy_number='DVDEC018'
+        )
+        self.assertEqual(p_018.member.id_number, '8102046345084')
+
         # Idempotent re-run
         out2 = StringIO()
         call_command('import_dela_vida_rma3_policies', apply=True, stdout=out2)
