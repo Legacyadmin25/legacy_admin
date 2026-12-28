@@ -1,7 +1,8 @@
 """
-Idempotent management command to create/update the 9 bespoke Clientele-backed plans
-ONLY on the "Pelo yo Kgomo" scheme with the scheme's exact plan names, client payouts,
-retail rates, and confirmed Clientele mappings.
+Idempotent management command to create/update all 54 bespoke Pelo yo Kgomo plans
+(26 Clientele-backed + 28 RMA3-backed) ONLY on the "Pelo yo Kgomo" scheme with
+the scheme's exact plan names, client payouts, retail rates, joining fees,
+waiting periods, and confirmed Clientele / RMA3 mappings.
 
 Because these plans are standalone scheme plans (is_master_template=False, master_plan=None):
   - They do NOT appear on any other scheme or in the Central Master Catalog.
@@ -16,6 +17,7 @@ Usage (dry-run by default):
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from decimal import Decimal
 
 from django.core.management.base import BaseCommand, CommandError
@@ -24,97 +26,208 @@ from django.db.models import Count, Q
 
 from members.models import Policy
 from members.services_policy_pricing import build_statutory_child_tier_specs
+from schemes.management.commands.import_rma3_catalog import (
+    RMA3_BASE_GROUPS,
+    RMA3_COVERS,
+    RMA3_EXTENDED_ADDONS,
+    RMA3_UNDERWRITER,
+)
 from schemes.management.commands.update_lggs_clientele_rates import LGGS_CLIENTELE_RATES
 from schemes.management.commands.update_tfsg_clientele_rates import TFSG_CLIENTELE_RATES
 from schemes.models import Plan, Scheme
 from settings_app.models import PlanMemberTier
 
 
-PLAN_TYPE_GROUP = 'PELO YO KGOMO BESPOKE'
+CLIENTELE_GROUP = 'PELO YO KGOMO BESPOKE'
+RMA3_GROUP = 'PELO YO KGOMO RMA3 BESPOKE'
 
-# Tuple layout:
-# (name, template_code, client_cover, uw_cover, retail_rate,
-#  min_age, max_age, max_members, spouses_allowed, children_allowed)
-PELO_YO_KGOMO_BESPOKE_PLANS: tuple[
-    tuple[str, str, Decimal, Decimal, Decimal, int, int, int, int, int], ...
-] = (
-    (
-        'BRONS FAMILY CASH PLAN - (18 - 64) - R10 000',
-        'CNTFAM1864R10K',
-        Decimal('10000.00'),
-        Decimal('10000.00'),
-        Decimal('135.00'),
-        18, 64, 8, 1, 6,
-    ),
-    (
-        'INKOMO FAMILY CASH PLAN - (18 - 64) - R14 000',
-        'CNTFAM1864R20K',
-        Decimal('14000.00'),
-        Decimal('20000.00'),
-        Decimal('185.00'),
-        18, 64, 8, 1, 6,
-    ),
-    (
-        'INKOMO SINGLE MEMBER CASH PLAN - (18 - 64) - R30 000',
-        'CNTSM1864R30K',
-        Decimal('30000.00'),
-        Decimal('30000.00'),
-        Decimal('350.00'),
-        18, 64, 1, 0, 0,
-    ),
-    (
-        'OM BRONS SINGLE PARENT CASH PLAN - (18 - 64) - R10 000',
-        'CNTFAM1864R10K',
-        Decimal('10000.00'),
-        Decimal('10000.00'),
-        Decimal('85.00'),
-        18, 64, 7, 0, 6,
-    ),
-    (
-        'OM INKOMO SINGLE MEMBER CASH PLAN - (18 - 64) - R40 000',
-        'CNTSM1864R30K+CNTSM1864R10K',
-        Decimal('40000.00'),
-        Decimal('40000.00'),
-        Decimal('450.00'),
-        18, 64, 1, 0, 0,
-    ),
-    (
-        'OM INKOMO SINGLE PARENT CASH PLAN - (18 - 64) - R14 000',
-        'CNTFAM1864R20K',
-        Decimal('14000.00'),
-        Decimal('20000.00'),
-        Decimal('186.00'),
-        18, 64, 7, 0, 6,
-    ),
-    (
-        'OM SINGLE MEMBER PENSIONER F1 GROCERY - (85+) - R7 500',
-        'CNTSM7584R10K',
-        Decimal('7500.00'),
-        Decimal('10000.00'),
-        Decimal('200.00'),
-        85, 99, 1, 0, 0,
-    ),
-    (
-        'YSTER FAMILY CASH PLAN - (18 - 64) - R8 000',
-        'CNTFAM1864R10K',
-        Decimal('8000.00'),
-        Decimal('10000.00'),
-        Decimal('85.00'),
-        18, 64, 8, 1, 6,
-    ),
-    (
-        'YSTER SINGLE PARENT CASH PLAN - (18 - 64) - R8 000',
-        'CNTFAM1864R10K',
-        Decimal('8000.00'),
-        Decimal('10000.00'),
-        Decimal('75.00'),
-        18, 64, 7, 0, 6,
-    ),
+
+@dataclass(frozen=True)
+class BespokePlanSpec:
+    name: str
+    template_code: str
+    underwriter: str
+    plan_type_group: str
+    client_cover: Decimal
+    uw_cover: Decimal
+    retail_rate: Decimal
+    joining_fee: Decimal = Decimal('0.00')
+    waiting_period: int = 6
+    min_age: int = 18
+    max_age: int = 64
+    max_members: int = 1
+    spouses_allowed: int = 0
+    children_allowed: int = 0
+    extended_allowed: int = 0
+    total_extended_and_spouse_allowed: int = 0
+    spouse_counts_as_extended: bool = False
+    extended_included_in_main: bool = False
+
+
+def _cnt(
+    name: str,
+    code: str,
+    client_cover: str | int,
+    uw_cover: str | int,
+    retail_rate: str | int,
+    *,
+    min_age: int = 18,
+    max_age: int = 64,
+    max_members: int = 1,
+    spouses: int = 0,
+    children: int = 0,
+    extended: int = 0,
+    total_es: int = 0,
+    spouse_as_ext: bool = False,
+    ext_included: bool = False,
+    waiting_period: int = 6,
+) -> BespokePlanSpec:
+    return BespokePlanSpec(
+        name=name,
+        template_code=code,
+        underwriter='CLIENTELE',
+        plan_type_group=CLIENTELE_GROUP,
+        client_cover=Decimal(str(client_cover)).quantize(Decimal('0.01')),
+        uw_cover=Decimal(str(uw_cover)).quantize(Decimal('0.01')),
+        retail_rate=Decimal(str(retail_rate)).quantize(Decimal('0.01')),
+        joining_fee=Decimal('0.00'),
+        waiting_period=waiting_period,
+        min_age=min_age,
+        max_age=max_age,
+        max_members=max_members,
+        spouses_allowed=spouses,
+        children_allowed=children,
+        extended_allowed=extended,
+        total_extended_and_spouse_allowed=total_es,
+        spouse_counts_as_extended=spouse_as_ext,
+        extended_included_in_main=ext_included,
+    )
+
+
+def _rma(
+    name: str,
+    code: str,
+    client_cover: str | int,
+    uw_cover: str | int,
+    retail_rate: str | int,
+    *,
+    joining_fee: str | int = 0,
+    waiting_period: int = 3,
+    min_age: int = 18,
+    max_age: int = 64,
+    max_members: int = 1,
+    spouses: int = 0,
+    children: int = 0,
+    extended: int = 0,
+) -> BespokePlanSpec:
+    return BespokePlanSpec(
+        name=name,
+        template_code=code,
+        underwriter=RMA3_UNDERWRITER,
+        plan_type_group=RMA3_GROUP,
+        client_cover=Decimal(str(client_cover)).quantize(Decimal('0.01')),
+        uw_cover=Decimal(str(uw_cover)).quantize(Decimal('0.01')),
+        retail_rate=Decimal(str(retail_rate)).quantize(Decimal('0.01')),
+        joining_fee=Decimal(str(joining_fee)).quantize(Decimal('0.01')),
+        waiting_period=waiting_period,
+        min_age=min_age,
+        max_age=max_age,
+        max_members=max_members,
+        spouses_allowed=spouses,
+        children_allowed=children,
+        extended_allowed=extended,
+        total_extended_and_spouse_allowed=0,
+        spouse_counts_as_extended=False,
+        extended_included_in_main=False,
+    )
+
+
+PELO_YO_KGOMO_BESPOKE_PLANS: tuple[BespokePlanSpec, ...] = (
+    # ── Batch 1: Original 9 Clientele Bespoke Plans ───────────────────────────
+    _cnt('BRONS FAMILY CASH PLAN - (18 - 64) - R10 000', 'CNTFAM1864R10K', 10000, 10000, 135, max_members=8, spouses=1, children=6),
+    _cnt('INKOMO FAMILY CASH PLAN - (18 - 64) - R14 000', 'CNTFAM1864R20K', 14000, 20000, 185, max_members=8, spouses=1, children=6),
+    _cnt('INKOMO SINGLE MEMBER CASH PLAN - (18 - 64) - R30 000', 'CNTSM1864R30K', 30000, 30000, 350, max_members=1),
+    _cnt('OM BRONS SINGLE PARENT CASH PLAN - (18 - 64) - R10 000', 'CNTFAM1864R10K', 10000, 10000, 85, max_members=7, children=6),
+    _cnt('OM INKOMO SINGLE MEMBER CASH PLAN - (18 - 64) - R40 000', 'CNTSM1864R30K+CNTSM1864R10K', 40000, 40000, 450, max_members=1),
+    _cnt('OM INKOMO SINGLE PARENT CASH PLAN - (18 - 64) - R14 000', 'CNTFAM1864R20K', 14000, 20000, 186, max_members=7, children=6),
+    _cnt('OM SINGLE MEMBER PENSIONER F1 GROCERY - (85+) - R7 500', 'CNTSM7584R10K', 7500, 10000, 200, min_age=85, max_age=99, max_members=1),
+    _cnt('YSTER FAMILY CASH PLAN - (18 - 64) - R8 000', 'CNTFAM1864R10K', 8000, 10000, 85, max_members=8, spouses=1, children=6),
+    _cnt('YSTER SINGLE PARENT CASH PLAN - (18 - 64) - R8 000', 'CNTFAM1864R10K', 8000, 10000, 75, max_members=7, children=6),
+
+    # ── Batch 2: 16 LOA + 1 Kgomo Cash Clientele Plans (6m waiting) ───────────
+    _cnt('LOA F1 GROCERY SCHEME M+5 PLAN - (18-64) - R8 000', 'CNTM61864R10K', 8000, 10000, 190, max_members=13, spouses=1, children=6, extended=6, total_es=6, spouse_as_ext=True, ext_included=True),
+    _cnt('LOA F2 GROCERY SCHEME M+5 PLAN - (18-64) - R8 000', 'CNTM61864R10K', 8000, 10000, 190, max_members=13, spouses=1, children=6, extended=6, total_es=6, spouse_as_ext=True, ext_included=True),
+    _cnt('LOA FUNERAL CASH PLAN-SINGLE-18-64R15K', 'CNTSM1864R15K', 15000, 15000, 130, max_members=1),
+    _cnt('LOA FUNERAL CASH PLAN-SINGLE-18-64R20KK', 'CNTSM1864R20K', 20000, 20000, 170, max_members=1),
+    _cnt('LOA GOLD PLAN FUNERAL M+9 PLAN - (18-64)', 'CNTM91864R15K', 0, 15000, 280, max_members=16, spouses=1, children=6, extended=9, total_es=9, spouse_as_ext=True, ext_included=True),
+    _cnt('LOA GROCERY PACKAGE M+9 PLAN - (18-64)', 'CNTM91864R10K', 1000, 10000, 185, max_members=16, spouses=1, children=6, extended=9, total_es=9, spouse_as_ext=True, ext_included=True),
+    _cnt('LOA INKOMO M+13 PLAN - (18-64)', 'CNTM131864R10K', 4500, 10000, 310, max_members=20, spouses=1, children=6, extended=13, total_es=13, spouse_as_ext=True, ext_included=True),
+    _cnt('LOA PENSIONER FAMILY CASH PLAN - (75 - 84) - R8 000', 'CNTFAM7584R10K', 8000, 10000, 180, min_age=75, max_age=84, max_members=8, spouses=1, children=6),
+    _cnt('LOA PENSIONER FAMILY FUNERAL PLAN - (65 - 74)', 'CNTFAM6574R10K', 0, 10000, 160, min_age=65, max_age=74, max_members=8, spouses=1, children=6),
+    _cnt('LOA SINGLE MEMBER PENSIONER CASH PLAN - (65 - 74) - R10 000', 'CNTSM6574R10K', 10000, 10000, 270, min_age=65, max_age=74, max_members=1),
+    _cnt('LOA SINGLE MEMBER PENSIONER CASH PLAN - (75 - 84) - R5000.00', 'CNTSM7584R10K', 5000, 10000, 110, min_age=75, max_age=84, max_members=1),
+    _cnt('LOA SINGLE MEMBER PENSIONER CASH PLAN (65-74)R15K', 'CNTSM6574R15K', 15000, 15000, 250, min_age=65, max_age=74, max_members=1),
+    _cnt('LOA SINGLE MEMBER PENSIONER F1 GROCERY PLAN - (65 - 74) - R7 500', 'CNTSM6574R10K', 7500, 10000, 140, min_age=65, max_age=74, max_members=1),
+    _cnt('LOA SINGLE MEMBER PENSIONER F1 GROCERY PLAN - (75 - 84) - R7 500', 'CNTSM7584R10K', 7500, 10000, 200, min_age=75, max_age=84, max_members=1),
+    _cnt('LOA TOMBSTONE & INKOMO M+5 PLAN - (18-64)', 'CNTM61864R15K', 15000, 15000, 300, max_members=13, spouses=1, children=6, extended=6, total_es=6, spouse_as_ext=True, ext_included=True),
+    _cnt('LOA TOMBSTONE SCHEME M+9 PLAN - (18-64)', 'CNTM91864R20K', 1500, 20000, 370, max_members=16, spouses=1, children=6, extended=9, total_es=9, spouse_as_ext=True, ext_included=True),
+    _cnt('KGOMO CASH PLAN 2026 - MAIN MEMBER (18-64)', 'CNTSM1864R20K', 20000, 20000, 210, max_members=1),
+
+    # ── Batch 3: 4 Combo + 2 Bespoke Family + 22 Three-Month RMA3 Plans ───────
+    _rma('COMBO PLAN 2026 - EXTENDED (75-84)', 'RMA3EXT7580R20K', 12500, 20000, 260, waiting_period=6, min_age=75, max_age=84, max_members=1, extended=20),
+    _rma('COMBO PLAN 2026 - MAIN MEMBER (18-64)', 'RMA3SM1864R20K', 12500, 20000, 100, waiting_period=6, min_age=18, max_age=64, max_members=1),
+    _rma('COMBO PLAN 2026 - MAIN MEMBER (65-74)', 'RMA3SM6574R15K', 12500, 15000, 110, waiting_period=3, min_age=65, max_age=74, max_members=1),
+    _rma('HAMPER & 2 SHEEP - MAIN MEMBER (18-64)', 'RMA3SM1864R25K', 15000, 25000, 130, waiting_period=3, min_age=18, max_age=64, max_members=1),
+    _rma('Family Members 3 Months cash Tom', 'RMA3MS1864R35K', 25000, 35000, 270, waiting_period=3, min_age=18, max_age=64, max_members=2, spouses=1),
+    _rma('Family Members EXTRA BENEFITS - (18 - 64) - R15 000', 'RMA3FAM1864R25K', 15000, 25000, 250, waiting_period=3, min_age=18, max_age=64, max_members=8, spouses=1, children=6),
+    _rma('3 MONTHS CASH KGOMO GROCERIES - (65 - 74) - R30 000', 'RMA3SM6574R30K', 30000, 30000, 320, joining_fee=40, waiting_period=3, min_age=65, max_age=74, max_members=10, extended=20),
+    _rma('3 MONTHS CASH KGOMO GROCERIES - (18 - 64) - R25 000', 'RMA3SM1864R25K', 25000, 25000, 190, joining_fee=40, waiting_period=3, min_age=18, max_age=64, max_members=10, extended=20),
+    _rma('3 MONTHS CASH KGOMO PLAN BROWN - (65 - 74) - R25 000', 'RMA3SM6574R25K', 25000, 25000, 260, joining_fee=40, waiting_period=3, min_age=65, max_age=74, max_members=10, extended=20),
+    _rma('3 MONTHS CASH KGOMO PLAN BROWN - (18 - 64) - R25 000', 'RMA3SM1864R25K', 25000, 25000, 125, joining_fee=40, waiting_period=3, min_age=18, max_age=64, max_members=1),
+    _rma('3 MONTHS CASH TOMBSTONE GEEL - (18 - 64) - R35 000', 'RMA3SM1864R35K', 35000, 35000, 160, waiting_period=3, min_age=18, max_age=64, max_members=10, extended=20),
+    _rma('3 MONTHS CASH TOMBSTONE GEEL - (18 - 64) - R50 000', 'RMA3SM1864R50K', 50000, 50000, 260, joining_fee=40, waiting_period=3, min_age=18, max_age=64, max_members=10, extended=20),
+    _rma('3 MONTHS CASH TOMBSTONE GEEL - (65 - 74) - R25 000', 'RMA3SM6574R25K', 25000, 25000, 290, waiting_period=3, min_age=65, max_age=74, max_members=10, extended=20),
+    _rma('3 MONTHS EXTENDED PLAN', 'RMA3EXT1864R10K', 30000, 10000, 50, waiting_period=3, min_age=18, max_age=64, max_members=10, extended=20),
+    _rma('Family Members 10 Sheep R10 000', 'RMA3FAM1864R15K', 20000, 15000, 150, joining_fee=40, waiting_period=3, min_age=18, max_age=64, max_members=10, spouses=1, children=6, extended=20),
+    _rma('Family Members 10 Sheep R15 000', 'RMA3FAM1864R20K', 20000, 20000, 200, waiting_period=3, min_age=18, max_age=64, max_members=10, spouses=1, children=6, extended=20),
+    _rma('Family Members 3 Months Cash Tomb - (18 - 64) - R35 000', 'RMA3FAM1864R25K', 35000, 25000, 240, waiting_period=6, min_age=18, max_age=64, max_members=10, spouses=1, children=6, extended=20),
+    _rma('Family Members 3 Months Cash Tomb - (18 - 64) - R30 000', 'RMA3FAM1864R30K', 30000, 30000, 270, waiting_period=6, min_age=18, max_age=64, max_members=10, spouses=1, children=6, extended=20),
+    _rma('Family Members EXTRA BENEFITS - (18 - 64) - R25 000', 'RMA3FAM1864R25K', 25000, 25000, 250, waiting_period=6, min_age=18, max_age=64, max_members=10, spouses=1, children=6, extended=20),
+    _rma('Member & Children 3 MONTHS CASH T', 'RMA3SP1864R35K', 35000, 35000, 240, waiting_period=6, min_age=18, max_age=64, max_members=10, children=6, extended=20),
+    _rma('Member & Children EXTRA BENEFITS', 'RMA3SP1864R25K', 25000, 25000, 180, waiting_period=6, min_age=18, max_age=64, max_members=10, children=6, extended=20),
+    _rma('Single Member 10 SHEEP R15 000 - (65 - 74) - R20 000', 'RMA3SM6574R20K', 20000, 20000, 220, waiting_period=6, min_age=65, max_age=74, max_members=10, extended=20),
+    _rma('Single Member 10 SHEEP R15 000 - (18 - 64) - R30 000', 'RMA3SM1864R30K', 30000, 30000, 150, waiting_period=6, min_age=18, max_age=64, max_members=10, extended=20),
+    _rma('Single Member 5 SHEEP R10 000 - (65 - 74) - R20 000', 'RMA3SM6574R15K', 20000, 15000, 160, waiting_period=6, min_age=65, max_age=74, max_members=10, extended=20),
+    _rma('Single Member 5 SHEEP R10 000 - (18 - 64) - R10 000', 'RMA3SM1864R20K', 10000, 20000, 80, waiting_period=3, min_age=18, max_age=64, max_members=1),
+    _rma('Single Member Beef (18-64) R20 000', 'RMA3SM1864R30K', 30000, 30000, 200, waiting_period=3, min_age=18, max_age=64, max_members=10, extended=20),
+    _rma('SINGLE Members EXTRA BENEFITS R15 000', 'RMA3SM1864R25K', 15000, 25000, 160, waiting_period=6, min_age=18, max_age=64, max_members=1),
+    _rma('Tent, Chairs, Tables, Pots, Burial Benefit, Tombstone', 'RMA3SM6574R25K', 15000, 25000, 280, waiting_period=3, min_age=65, max_age=74, max_members=1),
 )
 
 
 def _quantize_money(value: Decimal) -> Decimal:
     return Decimal(value or 0).quantize(Decimal('0.01'))
+
+
+def _build_canonical_rma3_rate_map() -> dict[str, tuple[Decimal, Decimal, Decimal]]:
+    rate_map: dict[str, tuple[Decimal, Decimal, Decimal]] = {}
+    for grp in RMA3_BASE_GROUPS:
+        for band, rows in grp['rates'].items():
+            for (_cov, _label, suffix), (uw, ws) in zip(RMA3_COVERS, rows):
+                code = f"{grp['code_prefix']}{band}{suffix}".upper()
+                uw_dec = _quantize_money(Decimal(uw))
+                ws_dec = _quantize_money(Decimal(ws))
+                rate_map[code] = (uw_dec, uw_dec, ws_dec)
+    for _age_from, _age_to, band, rows in RMA3_EXTENDED_ADDONS:
+        for _cov, _label, suffix, uw, ws in rows:
+            code = f'RMA3EXT{band}{suffix}'.upper()
+            uw_dec = _quantize_money(uw)
+            ws_dec = _quantize_money(ws)
+            rate_map[code] = (uw_dec, uw_dec, ws_dec)
+    return rate_map
+
+
+CANONICAL_RMA3_RATES = _build_canonical_rma3_rate_map()
 
 
 def _resolve_target_scheme(identifier: str) -> Scheme:
@@ -209,11 +322,48 @@ def _resolve_clientele_cost_rates(branch, template_code: str) -> tuple[Decimal, 
     return _quantize_money(tot_uw), _quantize_money(tot_binder), _quantize_money(tot_ws)
 
 
-def _sync_plan_member_tiers(plan: Plan, spouses_allowed: int, children_allowed: int) -> None:
-    """Sync Spouse / Child / Extended PlanMemberTier rows cleanly for a bespoke plan."""
-    PlanMemberTier.objects.filter(plan=plan, user_type__in=('Extended', 'Extended Child')).delete()
+def _resolve_rma3_cost_rates(branch, template_code: str) -> tuple[Decimal, Decimal, Decimal]:
+    """
+    Resolve (underwriter_premium, binder_rate, wholesale_rate) for an RMA3 code.
+    Checks the branch's RMA3 master template first, falling back to the canonical RMA3 map.
+    """
+    code = (template_code or '').strip().upper()
+    if not code:
+        raise CommandError(f'Empty RMA3 template_code supplied: {template_code!r}')
 
-    if spouses_allowed > 0:
+    if branch is not None:
+        mp = (
+            Plan.objects.filter(
+                is_master_template=True,
+                underwriter__iexact=RMA3_UNDERWRITER,
+                template_code__iexact=code,
+            )
+            .filter(Q(master_branch=branch) | Q(scheme__branch=branch))
+            .order_by('id')
+            .first()
+        )
+        if mp is not None:
+            return (
+                _quantize_money(mp.main_uw_premium),
+                _quantize_money(mp.effective_binder_rate),
+                _quantize_money(mp.effective_wholesale_rate),
+            )
+
+    rates = CANONICAL_RMA3_RATES.get(code)
+    if not rates:
+        raise CommandError(f'RMA3 rate not found for code "{code}".')
+    return rates
+
+
+def _resolve_cost_rates(branch, underwriter: str, template_code: str) -> tuple[Decimal, Decimal, Decimal]:
+    if (underwriter or '').strip().upper() == RMA3_UNDERWRITER:
+        return _resolve_rma3_cost_rates(branch, template_code)
+    return _resolve_clientele_cost_rates(branch, template_code)
+
+
+def _sync_plan_member_tiers(plan: Plan, spec: BespokePlanSpec) -> None:
+    """Sync Spouse / Child / Extended PlanMemberTier rows cleanly for a bespoke plan."""
+    if spec.spouses_allowed > 0:
         existing_spouses = list(
             PlanMemberTier.objects.filter(plan=plan, user_type='Spouse').order_by('id')
         )
@@ -249,29 +399,72 @@ def _sync_plan_member_tiers(plan: Plan, spouses_allowed: int, children_allowed: 
         PlanMemberTier.objects.filter(plan=plan, user_type='Spouse').delete()
 
     PlanMemberTier.objects.filter(plan=plan, user_type='Child').delete()
-    if children_allowed > 0:
+    if spec.children_allowed > 0:
         child_specs = build_statutory_child_tier_specs(plan.main_cover, plan.main_uw_cover)
         PlanMemberTier.objects.bulk_create([
             PlanMemberTier(
                 plan=plan,
                 user_type='Child',
-                age_from=spec['age_from'],
-                age_to=spec['age_to'],
-                cover=spec['cover_decimal'],
-                underwriter_cover=spec['uw_cover_decimal'],
+                age_from=child_spec['age_from'],
+                age_to=child_spec['age_to'],
+                cover=child_spec['cover_decimal'],
+                underwriter_cover=child_spec['uw_cover_decimal'],
                 underwriter_premium=Decimal('0.00'),
                 binder_rate=Decimal('0.00'),
                 wholesale_rate=Decimal('0.00'),
                 premium=Decimal('0.00'),
             )
-            for spec in child_specs
+            for child_spec in child_specs
         ])
+
+    PlanMemberTier.objects.filter(plan=plan, user_type__in=('Extended', 'Extended Child')).delete()
+    if spec.extended_allowed > 0:
+        if spec.extended_included_in_main:
+            PlanMemberTier.objects.create(
+                plan=plan,
+                user_type='Extended',
+                age_from=0,
+                age_to=99,
+                cover=plan.main_cover,
+                underwriter_cover=plan.main_uw_cover,
+                underwriter_premium=Decimal('0.00'),
+                binder_rate=Decimal('0.00'),
+                wholesale_rate=Decimal('0.00'),
+                premium=Decimal('0.00'),
+            )
+        elif spec.underwriter == RMA3_UNDERWRITER:
+            ext_objs: list[PlanMemberTier] = []
+            max_uw_cov = _quantize_money(plan.main_uw_cover)
+            for age_from, age_to, _band, rows in RMA3_EXTENDED_ADDONS:
+                user_type = 'Extended Child' if age_to <= 17 else 'Extended'
+                for cov_amt, _label, _suffix, uw_prem, ws_prem in rows:
+                    cov_dec = _quantize_money(Decimal(cov_amt))
+                    if max_uw_cov > Decimal('0.00') and cov_dec > max_uw_cov:
+                        continue
+                    uw_dec = _quantize_money(uw_prem)
+                    ws_dec = _quantize_money(ws_prem)
+                    ext_objs.append(
+                        PlanMemberTier(
+                            plan=plan,
+                            user_type=user_type,
+                            age_from=age_from,
+                            age_to=age_to,
+                            cover=cov_dec,
+                            underwriter_cover=cov_dec,
+                            underwriter_premium=uw_dec,
+                            binder_rate=uw_dec,
+                            wholesale_rate=ws_dec,
+                            premium=ws_dec,
+                        )
+                    )
+            if ext_objs:
+                PlanMemberTier.objects.bulk_create(ext_objs)
 
 
 class Command(BaseCommand):
     help = (
-        'Create or update the 9 bespoke Clientele-backed plans ONLY on the '
-        'Pelo yo Kgomo scheme with exact plan names, cover payouts, and retail rates.'
+        'Create or update all 54 bespoke Pelo yo Kgomo plans (26 Clientele + 28 RMA3) '
+        'ONLY on the Pelo yo Kgomo scheme with exact names, payouts, retail rates, and rules.'
     )
 
     def add_arguments(self, parser):
@@ -304,34 +497,31 @@ class Command(BaseCommand):
             created_count = 0
             updated_count = 0
             processed_plans: list[Plan] = []
-            bespoke_names_lower = {row[0].strip().lower() for row in PELO_YO_KGOMO_BESPOKE_PLANS}
+            below_wholesale_warnings: list[str] = []
+            bespoke_names_lower = {spec.name.strip().lower() for spec in PELO_YO_KGOMO_BESPOKE_PLANS}
 
-            for (
-                plan_name,
-                code,
-                client_cover,
-                uw_cover,
-                retail_rate,
-                min_age,
-                max_age,
-                max_members,
-                spouses_allowed,
-                children_allowed,
-            ) in PELO_YO_KGOMO_BESPOKE_PLANS:
-                uw_prem, binder_rate, ws_rate = _resolve_clientele_cost_rates(scheme.branch, code)
-                if retail_rate < ws_rate:
-                    raise CommandError(
-                        f'Retail rate R{retail_rate:.2f} for "{plan_name}" ({code}) '
-                        f'is below Wholesale rate R{ws_rate:.2f}.'
+            for spec in PELO_YO_KGOMO_BESPOKE_PLANS:
+                uw_prem, binder_rate, ws_rate = _resolve_cost_rates(
+                    scheme.branch, spec.underwriter, spec.template_code
+                )
+                if spec.retail_rate < ws_rate:
+                    below_wholesale_warnings.append(
+                        f'  [BELOW WS] {spec.name} ({spec.template_code}): '
+                        f'Retail R{spec.retail_rate:.2f} < Wholesale R{ws_rate:.2f} '
+                        f'(UW R{uw_prem:.2f}, gap -R{ws_rate - spec.retail_rate:.2f})'
                     )
 
-                dep_max_age = 99 if (spouses_allowed > 0 or children_allowed > 0) else 0
+                dep_max_age = (
+                    99
+                    if (spec.spouses_allowed > 0 or spec.children_allowed > 0 or spec.extended_allowed > 0)
+                    else 0
+                )
                 fields = {
                     'scheme': scheme,
-                    'name': plan_name,
-                    'plan_type_group': PLAN_TYPE_GROUP,
-                    'template_code': code,
-                    'underwriter': 'CLIENTELE',
+                    'name': spec.name,
+                    'plan_type_group': spec.plan_type_group,
+                    'template_code': spec.template_code,
+                    'underwriter': spec.underwriter,
                     'is_master_template': False,
                     'master_plan': None,
                     'master_branch': scheme.branch,
@@ -340,26 +530,27 @@ class Command(BaseCommand):
                     'is_active': True,
                     'is_diy_visible': True,
                     'policy_type': 'cash',
-                    'main_cover': client_cover,
-                    'main_uw_cover': uw_cover,
+                    'main_cover': spec.client_cover,
+                    'main_uw_cover': spec.uw_cover,
                     'main_uw_premium': uw_prem,
                     'binder_rate': binder_rate,
                     'wholesale_rate': ws_rate,
-                    'premium': retail_rate,
-                    'main_premium': retail_rate,
-                    'min_age': min_age,
-                    'max_age': max_age,
-                    'main_age_from': min_age,
-                    'main_age_to': max_age,
+                    'premium': spec.retail_rate,
+                    'main_premium': spec.retail_rate,
+                    'joining_fee': spec.joining_fee,
+                    'min_age': spec.min_age,
+                    'max_age': spec.max_age,
+                    'main_age_from': spec.min_age,
+                    'main_age_to': spec.max_age,
                     'dependent_min_age': 0,
                     'dependent_max_age': dep_max_age,
-                    'max_members': max_members,
-                    'spouses_allowed': spouses_allowed,
-                    'children_allowed': children_allowed,
-                    'extended_allowed': 0,
-                    'total_extended_and_spouse_allowed': 0,
-                    'spouse_counts_as_extended': False,
-                    'waiting_period': 6,
+                    'max_members': spec.max_members,
+                    'spouses_allowed': spec.spouses_allowed,
+                    'children_allowed': spec.children_allowed,
+                    'extended_allowed': spec.extended_allowed,
+                    'total_extended_and_spouse_allowed': spec.total_extended_and_spouse_allowed,
+                    'spouse_counts_as_extended': spec.spouse_counts_as_extended,
+                    'waiting_period': spec.waiting_period,
                     'lapse_period': 2,
                 }
 
@@ -367,7 +558,7 @@ class Command(BaseCommand):
                     Plan.objects.filter(
                         scheme=scheme,
                         is_master_template=False,
-                        name__iexact=plan_name,
+                        name__iexact=spec.name,
                     )
                     .order_by('id')
                     .first()
@@ -382,7 +573,7 @@ class Command(BaseCommand):
                     plan_obj = Plan.objects.create(**fields)
                     created_count += 1
 
-                _sync_plan_member_tiers(plan_obj, spouses_allowed, children_allowed)
+                _sync_plan_member_tiers(plan_obj, spec)
                 processed_plans.append(plan_obj)
 
             active_counts = {
@@ -392,27 +583,42 @@ class Command(BaseCommand):
                 .annotate(cnt=Count('id'))
             }
 
+            cnt_total = sum(1 for p in processed_plans if p.underwriter == 'CLIENTELE')
+            rma_total = sum(1 for p in processed_plans if p.underwriter == RMA3_UNDERWRITER)
             self.stdout.write(
-                f'Plans processed: created={created_count}, updated={updated_count}, total={len(processed_plans)}'
+                f'Plans processed: created={created_count}, updated={updated_count}, '
+                f'total={len(processed_plans)} (Clientele={cnt_total}, RMA3={rma_total})'
             )
             self.stdout.write(
-                f'{"CODE":<28} | {"PLAN NAME":<56} | {"CLIENT COV":>10} | {"UW COV":>10} | '
-                f'{"UW":>7} | {"BINDER":>7} | {"WS":>7} | {"RETAIL":>7} | {"MARKUP":>7} | {"S/C/E":<7} | {"ACTIVE":>6}'
+                f'{"UW":<5} | {"CODE":<28} | {"PLAN NAME":<64} | {"CLIENT COV":>10} | {"UW COV":>10} | '
+                f'{"UW":>7} | {"BINDER":>7} | {"WS":>7} | {"RETAIL":>7} | {"MARKUP":>8} | {"JF":>5} | {"WP":>2} | {"S/C/E":<8} | {"ACTIVE":>6}'
             )
             for p in processed_plans:
+                uw_tag = 'RMA3' if p.underwriter == RMA3_UNDERWRITER else 'CNT'
                 uw = _quantize_money(p.main_uw_premium)
                 binder = _quantize_money(p.binder_rate)
                 ws = _quantize_money(p.wholesale_rate)
                 retail = _quantize_money(p.premium)
+                jf = _quantize_money(p.joining_fee)
                 markup = retail - ws
                 act_cnt = active_counts.get(p.pk, 0)
                 sce = f'{p.spouses_allowed}/{p.children_allowed}/{p.extended_allowed}'
                 self.stdout.write(
-                    f'{p.template_code:<28} | {p.name:<56} | '
+                    f'{uw_tag:<5} | {p.template_code:<28} | {p.name:<64} | '
                     f'R{Decimal(p.main_cover or 0):>9.2f} | R{Decimal(p.main_uw_cover or 0):>9.2f} | '
-                    f'R{uw:>6.2f} | R{binder:>6.2f} | R{ws:>6.2f} | R{retail:>6.2f} | R{markup:>6.2f} | '
-                    f'{sce:<7} | {act_cnt:>6}'
+                    f'R{uw:>6.2f} | R{binder:>6.2f} | R{ws:>6.2f} | R{retail:>6.2f} | R{markup:>7.2f} | '
+                    f'R{jf:>4.0f} | {p.waiting_period:>2} | {sce:<8} | {act_cnt:>6}'
                 )
+
+            if below_wholesale_warnings:
+                self.stdout.write(
+                    self.style.WARNING(
+                        f'\nWARNING: {len(below_wholesale_warnings)} plan(s) have Retail < Wholesale '
+                        '(imported with exact screenshot codes & retail rates for review):'
+                    )
+                )
+                for line in below_wholesale_warnings:
+                    self.stdout.write(self.style.WARNING(line))
 
             other_active_plans = [
                 p
@@ -437,7 +643,7 @@ class Command(BaseCommand):
                 _execute()
             self.stdout.write(
                 self.style.SUCCESS(
-                    f'\nAPPLIED: {len(PELO_YO_KGOMO_BESPOKE_PLANS)} bespoke Clientele plans '
+                    f'\nAPPLIED: {len(PELO_YO_KGOMO_BESPOKE_PLANS)} bespoke plans '
                     f'imported ONLY into "{scheme.name}".'
                 )
             )
