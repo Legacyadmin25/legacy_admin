@@ -456,8 +456,10 @@ button[class*="bg-red-600"]:hover {
 .bg-slate-100,
 .bg-slate-200,
 .bg-slate-50\/40,
+.bg-slate-50\/70,
 .bg-gray-200,
 .bg-gray-50\/40,
+.bg-gray-50\/70,
 .bg-light {
   background-color: rgba(30, 41, 59, 0.72) !important;
   color: #F1F5F9 !important;
