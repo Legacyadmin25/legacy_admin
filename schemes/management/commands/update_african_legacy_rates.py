@@ -256,6 +256,8 @@ class Command(BaseCommand):
         created_count = 0
         updated_count = 0
         capped_extra_count = 0
+        rma_deactivated = 0
+        rma_total = 0
         policy_updates: list[str] = []
         report_rows: list[tuple[str, str, str, Decimal, Decimal, Decimal, Decimal, int, str]] = []
         touched_plans: list[Plan] = []
@@ -456,7 +458,20 @@ class Command(BaseCommand):
                     action,
                 ))
 
-            # 4. Sync active policies attached to touched plans
+            # 4. Deactivate and hide all RMA plans on African Legacy ONLY
+            rma_qs = Plan.objects.filter(scheme=scheme, is_master_template=False).filter(
+                Q(underwriter__icontains='rand mutual')
+                | Q(underwriter__icontains='rma')
+                | Q(template_code__istartswith='RMA')
+                | Q(name__istartswith='RMA')
+            )
+            rma_total = rma_qs.count()
+            rma_deactivated = rma_qs.filter(Q(is_active=True) | Q(is_diy_visible=True)).update(
+                is_active=False,
+                is_diy_visible=False,
+            )
+
+            # 5. Sync active policies attached to touched plans
             touched_ids = [p.pk for p in touched_plans]
             for policy in Policy.objects.select_related('member', 'plan').filter(
                 scheme=scheme, plan_id__in=touched_ids, status='active'
@@ -475,7 +490,8 @@ class Command(BaseCommand):
 
         self.stdout.write(
             f'\nPlans: created={created_count}, updated={updated_count}, '
-            f'extra_75_84_capped={capped_extra_count}, active_policies_repriced={len(policy_updates)}'
+            f'extra_75_84_capped={capped_extra_count}, rma_deactivated={rma_deactivated} (of {rma_total}), '
+            f'active_policies_repriced={len(policy_updates)}'
         )
         self.stdout.write(
             f"\n{'CODE':<15} | {'PLAN NAME':<42} | {'AGE':<5} | {'UW':>7} | {'WS':>7} | "

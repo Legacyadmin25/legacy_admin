@@ -100,6 +100,45 @@ class UpdateAfricanLegacyRatesTests(TestCase):
             max_members=1,
             is_active=True,
         )
+        # RMA3 plans on African Legacy (must be deactivated/hidden) and Koena (must stay active)
+        cls.al_rma = Plan.objects.create(
+            scheme=cls.scheme,
+            name='RMA3 SINGLE MEMBER - (18 - 64) - R10 000',
+            template_code='RMA3SM1864R10K',
+            underwriter='RAND MUTUAL ASSURANCE',
+            policy_type='cash',
+            main_cover=Decimal('10000.00'),
+            main_uw_cover=Decimal('10000.00'),
+            main_uw_premium=Decimal('26.50'),
+            binder_rate=Decimal('26.50'),
+            wholesale_rate=Decimal('34.00'),
+            premium=Decimal('34.00'),
+            main_premium=Decimal('34.00'),
+            main_age_from=18,
+            main_age_to=64,
+            max_members=1,
+            is_active=True,
+            is_diy_visible=True,
+        )
+        cls.koena_rma = Plan.objects.create(
+            scheme=cls.other_scheme,
+            name='RMA3 SINGLE MEMBER - (18 - 64) - R10 000',
+            template_code='RMA3SM1864R10K',
+            underwriter='RAND MUTUAL ASSURANCE',
+            policy_type='cash',
+            main_cover=Decimal('10000.00'),
+            main_uw_cover=Decimal('10000.00'),
+            main_uw_premium=Decimal('26.50'),
+            binder_rate=Decimal('26.50'),
+            wholesale_rate=Decimal('34.00'),
+            premium=Decimal('34.00'),
+            main_premium=Decimal('34.00'),
+            main_age_from=18,
+            main_age_to=64,
+            max_members=1,
+            is_active=True,
+            is_diy_visible=True,
+        )
         # Other scheme plan that must NOT be altered
         cls.other_plan = Plan.objects.create(
             scheme=cls.other_scheme,
@@ -146,6 +185,9 @@ class UpdateAfricanLegacyRatesTests(TestCase):
         self.assertEqual(self.sm_7589.name, 'CNT SINGLE MEMBER - (75 - 89) - R10 000')
         self.assertEqual(self.sm_7589.main_age_to, 99)
         self.assertEqual(Plan.objects.filter(scheme=self.scheme, name__icontains='85+').count(), 0)
+        self.al_rma.refresh_from_db()
+        self.assertTrue(self.al_rma.is_active)
+        self.assertTrue(self.al_rma.is_diy_visible)
 
     def test_apply_updates_rates_creates_85_plus_single_only_and_is_idempotent(self):
         out1 = StringIO()
@@ -202,8 +244,17 @@ class UpdateAfricanLegacyRatesTests(TestCase):
         self.assertEqual(self.other_plan.main_premium, Decimal('62.00'))
         self.assertEqual(self.other_plan.main_age_to, 99)
 
+        # African Legacy RMA3 plan deactivated & hidden; Koena RMA3 untouched
+        self.al_rma.refresh_from_db()
+        self.assertFalse(self.al_rma.is_active)
+        self.assertFalse(self.al_rma.is_diy_visible)
+        self.koena_rma.refresh_from_db()
+        self.assertTrue(self.koena_rma.is_active)
+        self.assertTrue(self.koena_rma.is_diy_visible)
+
         # Idempotent re-run
         out2 = StringIO()
         call_command('update_african_legacy_rates', apply=True, stdout=out2)
         self.assertIn('created=0, updated=0', out2.getvalue())
+        self.assertIn('rma_deactivated=0', out2.getvalue())
         self.assertEqual(Plan.objects.filter(scheme=self.scheme, name__icontains='85+').count(), 4)
