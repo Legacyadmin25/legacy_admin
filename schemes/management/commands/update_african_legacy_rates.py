@@ -76,10 +76,10 @@ STANDARD_PLAN_UPDATES: tuple[tuple[str, str, int, int, Decimal, Decimal], ...] =
 
 # Single Member 85+ plans reusing the exact same CNTSM7584R* Clientele codes
 SINGLE_MEMBER_85_PLUS_PLANS: tuple[tuple[str, str, Decimal, Decimal], ...] = (
-    ('CNTSM7584R10K', 'CNT SINGLE MEMBER - (85+) - R10 000', Decimal('10000.00'), Decimal('480.00')),
-    ('CNTSM7584R15K', 'CNT SINGLE MEMBER - (85+) - R15 000', Decimal('15000.00'), Decimal('715.00')),
-    ('CNTSM7584R20K', 'CNT SINGLE MEMBER - (85+) - R20 000', Decimal('20000.00'), Decimal('949.00')),
-    ('CNTSM7584R30K', 'CNT SINGLE MEMBER - (85+) - R30 000', Decimal('30000.00'), Decimal('1419.00')),
+    ('CNTSM7584R10K', 'CNT SINGLE MEMBER - (85+) - R10 000', Decimal('10000.00'), Decimal('313.00')),
+    ('CNTSM7584R15K', 'CNT SINGLE MEMBER - (85+) - R15 000', Decimal('15000.00'), Decimal('470.00')),
+    ('CNTSM7584R20K', 'CNT SINGLE MEMBER - (85+) - R20 000', Decimal('20000.00'), Decimal('626.00')),
+    ('CNTSM7584R30K', 'CNT SINGLE MEMBER - (85+) - R30 000', Decimal('30000.00'), Decimal('939.00')),
 )
 
 

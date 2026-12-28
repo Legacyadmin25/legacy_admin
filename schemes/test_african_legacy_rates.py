@@ -205,10 +205,10 @@ class UpdateAfricanLegacyRatesTests(TestCase):
         plans_85 = Plan.objects.filter(scheme=self.scheme, name__icontains='85+').order_by('main_cover')
         self.assertEqual(plans_85.count(), 4)
         expected_85 = [
-            ('CNTSM7584R10K', 'CNT SINGLE MEMBER - (85+) - R10 000', Decimal('480.00')),
-            ('CNTSM7584R15K', 'CNT SINGLE MEMBER - (85+) - R15 000', Decimal('715.00')),
-            ('CNTSM7584R20K', 'CNT SINGLE MEMBER - (85+) - R20 000', Decimal('949.00')),
-            ('CNTSM7584R30K', 'CNT SINGLE MEMBER - (85+) - R30 000', Decimal('1419.00')),
+            ('CNTSM7584R10K', 'CNT SINGLE MEMBER - (85+) - R10 000', Decimal('313.00')),
+            ('CNTSM7584R15K', 'CNT SINGLE MEMBER - (85+) - R15 000', Decimal('470.00')),
+            ('CNTSM7584R20K', 'CNT SINGLE MEMBER - (85+) - R20 000', Decimal('626.00')),
+            ('CNTSM7584R30K', 'CNT SINGLE MEMBER - (85+) - R30 000', Decimal('939.00')),
         ]
         for pl, (exp_code, exp_name, exp_ret) in zip(plans_85, expected_85):
             self.assertEqual(pl.template_code, exp_code)
