@@ -71,6 +71,7 @@ def _cnt(
     uw_cover: str | int,
     retail_rate: str | int,
     *,
+    joining_fee: str | int = 0,
     min_age: int = 18,
     max_age: int = 64,
     max_members: int = 1,
@@ -90,7 +91,7 @@ def _cnt(
         client_cover=Decimal(str(client_cover)).quantize(Decimal('0.01')),
         uw_cover=Decimal(str(uw_cover)).quantize(Decimal('0.01')),
         retail_rate=Decimal(str(retail_rate)).quantize(Decimal('0.01')),
-        joining_fee=Decimal('0.00'),
+        joining_fee=Decimal(str(joining_fee)).quantize(Decimal('0.01')),
         waiting_period=waiting_period,
         min_age=min_age,
         max_age=max_age,
@@ -202,7 +203,166 @@ PELO_YO_KGOMO_BESPOKE_PLANS: tuple[BespokePlanSpec, ...] = (
     _rma('Single Member Beef (18-64) R20 000', 'RMA3SM1864R30K', 30000, 30000, 200, waiting_period=3, min_age=18, max_age=64, max_members=10, extended=20),
     _rma('SINGLE Members EXTRA BENEFITS R15 000', 'RMA3SM1864R25K', 15000, 25000, 160, waiting_period=6, min_age=18, max_age=64, max_members=1),
     _rma('Tent, Chairs, Tables, Pots, Burial Benefit, Tombstone', 'RMA3SM6574R25K', 15000, 25000, 280, waiting_period=3, min_age=65, max_age=74, max_members=1),
+
+    # ── Batch 4: After Tears (3), Extra Benefits (1), Single Parent (2), Livestock (15) ──
+    _cnt('After Tears Plan 2026 - Extended (75-84)', 'CNTSM7584R10K', 8000, 10000, 180, joining_fee=40, min_age=75, max_age=84, max_members=1),
+    _cnt('After Tears Plan 2026 - Main Member (18-64)', 'CNTSM1864R10K', 6000, 10000, 80, joining_fee=40, min_age=18, max_age=64, max_members=1),
+    _cnt('After Tears Plan 2026 - Main Member (65-74)', 'CNTSM6574R10K', 6000, 10000, 95, joining_fee=40, min_age=65, max_age=74, max_members=1),
+    _cnt('Extra Benefits plan 2026', 'CNTSM1864R5K', 5000, 5000, 16, joining_fee=0, min_age=18, max_age=64, max_members=1),
+    _rma('Member & Children 3 MONTHS CASH Tombstone', 'RMA3SP1864R35K', 25000, 35000, 240, joining_fee=40, waiting_period=3, min_age=18, max_age=64, max_members=7, children=6),
+    _rma('Member & Children EXTRA BENEFITS - (18 - 64) - R15 000', 'RMA3SP1864R25K', 15000, 25000, 180, joining_fee=0, waiting_period=3, min_age=18, max_age=64, max_members=7, children=6),
+    _rma('Decor, Catering Equip, Burial & tombstone', 'RMA3SM6574R25K', 15000, 25000, 280, waiting_period=3, min_age=65, max_age=74, max_members=1),
+    _rma('Family Members 10 Sheep R10 000 (18 - 64)', 'RMA3FAM1864R20K', 10000, 20000, 150, waiting_period=3, min_age=18, max_age=64, max_members=8, spouses=1, children=6),
+    _rma('Family Members 10 Sheep R15 000 (18 - 64)', 'RMA3FAM1864R20K', 15000, 20000, 200, waiting_period=3, min_age=18, max_age=64, max_members=8, spouses=1, children=6),
+    _rma('Family Tombstone Cash (18 - 64) R25 000', 'RMA3FAM1864R30K', 25000, 30000, 270, waiting_period=3, min_age=18, max_age=64, max_members=8, spouses=1, children=6),
+    _rma('Member and Spouse Tombstone Cash (18 - 64) R20 000', 'RMA3MS1864R35K', 20000, 35000, 240, waiting_period=3, min_age=18, max_age=64, max_members=2, spouses=1),
+    _rma('RMA3 MEMBER & SPOUSE PLAN - (18 - 64) - R15 000 Extra Benefits', 'RMA3MS1864R25K', 15000, 25000, 250, waiting_period=3, min_age=18, max_age=64, max_members=2, spouses=1),
+    _rma('RMA3 SINGLE PARENT PLAN - (18 - 64) - R15 000 Extra Benefits', 'RMA3SP1864R25K', 15000, 25000, 180, waiting_period=3, min_age=18, max_age=64, max_members=7, children=6),
+    _rma('Single Member 10 SHEEP R15 000 (18 - 64)', 'RMA3SM1864R30K', 15000, 30000, 150, waiting_period=3, min_age=18, max_age=64, max_members=1),
+    _rma('Single Member 10 SHEEP R15 000 (65 - 74)', 'RMA3SM6574R20K', 15000, 20000, 220, waiting_period=3, min_age=65, max_age=74, max_members=1),
+    _rma('Single Member 5 SHEEP R10 000 (18 - 64)', 'RMA3SM1864R20K', 10000, 20000, 80, waiting_period=3, min_age=18, max_age=64, max_members=1),
+    _rma('Single Member 5 SHEEP R10 000 (65 - 74)', 'RMA3SM6574R15K', 10000, 15000, 160, waiting_period=3, min_age=65, max_age=74, max_members=1),
+    _rma('Single Member Tombstone Geel R20 000 (18 - 64)', 'RMA3SM1864R35K', 20000, 35000, 160, waiting_period=3, min_age=18, max_age=64, max_members=1),
+    _rma('Single Member Tombstone Geel R20 000 (65 - 74)', 'RMA3SM6574R25K', 20000, 25000, 290, waiting_period=3, min_age=65, max_age=74, max_members=1),
+    _rma('Single Member Tombstone Geel R35 000 (18 - 64)', 'RMA3SM1864R50K', 35000, 50000, 260, waiting_period=3, min_age=18, max_age=64, max_members=1),
+    _rma('SINGLE PARENT PLAN Tombstone Cash (18 - 64) R25 000', 'RMA3SP1864R35K', 25000, 35000, 240, waiting_period=3, min_age=18, max_age=64, max_members=7, children=6),
 )
+
+
+# Standard 97 RMA3 plans on Pelo yo Kgomo: CODE -> (expected_payout_cover, retail_rate)
+PELO_STANDARD_RMA3_RETAIL: dict[str, tuple[Decimal, Decimal]] = {
+    # RMA3 FAMILY (18)
+    'RMA3FAM1864R10K': (Decimal('10000.00'), Decimal('125.00')),
+    'RMA3FAM1864R15K': (Decimal('15000.00'), Decimal('186.00')),
+    'RMA3FAM1864R20K': (Decimal('20000.00'), Decimal('248.00')),
+    'RMA3FAM1864R25K': (Decimal('25000.00'), Decimal('311.00')),
+    'RMA3FAM1864R30K': (Decimal('30000.00'), Decimal('372.00')),
+    'RMA3FAM1864R35K': (Decimal('35000.00'), Decimal('434.00')),
+    'RMA3FAM1864R40K': (Decimal('40000.00'), Decimal('497.00')),
+    'RMA3FAM1864R45K': (Decimal('45000.00'), Decimal('558.00')),
+    'RMA3FAM1864R50K': (Decimal('50000.00'), Decimal('620.00')),
+    'RMA3FAM6574R10K': (Decimal('10000.00'), Decimal('341.00')),
+    'RMA3FAM6574R15K': (Decimal('15000.00'), Decimal('510.00')),
+    'RMA3FAM6574R20K': (Decimal('20000.00'), Decimal('681.00')),
+    'RMA3FAM6574R25K': (Decimal('25000.00'), Decimal('851.00')),
+    'RMA3FAM6574R30K': (Decimal('30000.00'), Decimal('1022.00')),
+    'RMA3FAM6574R35K': (Decimal('35000.00'), Decimal('1191.00')),
+    'RMA3FAM6574R40K': (Decimal('40000.00'), Decimal('1361.00')),
+    'RMA3FAM6574R45K': (Decimal('45000.00'), Decimal('1532.00')),
+    'RMA3FAM6574R50K': (Decimal('50000.00'), Decimal('1701.00')),
+    # RMA3 SINGLE PARENT (18)
+    'RMA3SP1864R10K': (Decimal('10000.00'), Decimal('78.00')),
+    'RMA3SP1864R15K': (Decimal('15000.00'), Decimal('117.00')),
+    'RMA3SP1864R20K': (Decimal('20000.00'), Decimal('155.00')),
+    'RMA3SP1864R25K': (Decimal('25000.00'), Decimal('194.00')),
+    'RMA3SP1864R30K': (Decimal('30000.00'), Decimal('233.00')),
+    'RMA3SP1864R35K': (Decimal('35000.00'), Decimal('272.00')),
+    'RMA3SP1864R40K': (Decimal('40000.00'), Decimal('311.00')),
+    'RMA3SP1864R45K': (Decimal('45000.00'), Decimal('350.00')),
+    'RMA3SP1864R50K': (Decimal('50000.00'), Decimal('387.00')),
+    'RMA3SP6574R10K': (Decimal('10000.00'), Decimal('213.00')),
+    'RMA3SP6574R15K': (Decimal('15000.00'), Decimal('320.00')),
+    'RMA3SP6574R20K': (Decimal('20000.00'), Decimal('426.00')),
+    'RMA3SP6574R25K': (Decimal('25000.00'), Decimal('531.00')),
+    'RMA3SP6574R30K': (Decimal('30000.00'), Decimal('638.00')),
+    'RMA3SP6574R35K': (Decimal('35000.00'), Decimal('744.00')),
+    'RMA3SP6574R40K': (Decimal('40000.00'), Decimal('851.00')),
+    'RMA3SP6574R45K': (Decimal('45000.00'), Decimal('957.00')),
+    'RMA3SP6574R50K': (Decimal('50000.00'), Decimal('1064.00')),
+    # RMA3 SINGLE MEMBER (18)
+    'RMA3SM1864R10K': (Decimal('10000.00'), Decimal('51.00')),
+    'RMA3SM1864R15K': (Decimal('15000.00'), Decimal('78.00')),
+    'RMA3SM1864R20K': (Decimal('20000.00'), Decimal('170.00')),
+    'RMA3SM1864R25K': (Decimal('25000.00'), Decimal('129.00')),
+    'RMA3SM1864R30K': (Decimal('30000.00'), Decimal('155.00')),
+    'RMA3SM1864R35K': (Decimal('35000.00'), Decimal('182.00')),
+    'RMA3SM1864R40K': (Decimal('40000.00'), Decimal('207.00')),
+    'RMA3SM1864R45K': (Decimal('45000.00'), Decimal('233.00')),
+    'RMA3SM1864R50K': (Decimal('50000.00'), Decimal('258.00')),
+    'RMA3SM6574R10K': (Decimal('10000.00'), Decimal('143.00')),
+    'RMA3SM6574R15K': (Decimal('15000.00'), Decimal('213.00')),
+    'RMA3SM6574R20K': (Decimal('20000.00'), Decimal('284.00')),
+    'RMA3SM6574R25K': (Decimal('25000.00'), Decimal('354.00')),
+    'RMA3SM6574R30K': (Decimal('30000.00'), Decimal('426.00')),
+    'RMA3SM6574R35K': (Decimal('35000.00'), Decimal('497.00')),
+    'RMA3SM6574R40K': (Decimal('40000.00'), Decimal('567.00')),
+    'RMA3SM6574R45K': (Decimal('45000.00'), Decimal('638.00')),
+    'RMA3SM6574R50K': (Decimal('50000.00'), Decimal('710.00')),
+    # RMA3 MEMBER & SPOUSE (18)
+    'RMA3MS1864R10K': (Decimal('10000.00'), Decimal('83.00')),
+    'RMA3MS1864R15K': (Decimal('15000.00'), Decimal('125.00')),
+    'RMA3MS1864R20K': (Decimal('20000.00'), Decimal('165.00')),
+    'RMA3MS1864R25K': (Decimal('25000.00'), Decimal('207.00')),
+    'RMA3MS1864R30K': (Decimal('30000.00'), Decimal('248.00')),
+    'RMA3MS1864R35K': (Decimal('35000.00'), Decimal('290.00')),
+    'RMA3MS1864R40K': (Decimal('40000.00'), Decimal('330.00')),
+    'RMA3MS1864R45K': (Decimal('45000.00'), Decimal('372.00')),
+    'RMA3MS1864R50K': (Decimal('50000.00'), Decimal('414.00')),
+    'RMA3MS6574R10K': (Decimal('10000.00'), Decimal('227.00')),
+    'RMA3MS6574R15K': (Decimal('15000.00'), Decimal('341.00')),
+    'RMA3MS6574R20K': (Decimal('20000.00'), Decimal('453.00')),
+    'RMA3MS6574R25K': (Decimal('25000.00'), Decimal('567.00')),
+    'RMA3MS6574R30K': (Decimal('30000.00'), Decimal('681.00')),
+    'RMA3MS6574R35K': (Decimal('35000.00'), Decimal('794.00')),
+    'RMA3MS6574R40K': (Decimal('40000.00'), Decimal('908.00')),
+    'RMA3MS6574R45K': (Decimal('45000.00'), Decimal('1022.00')),
+    'RMA3MS6574R50K': (Decimal('50000.00'), Decimal('1134.00')),
+    # RMA3 EXTENDED MEMBERS (25)
+    'RMA3EXT017R10K': (Decimal('10000.00'), Decimal('12.00')),
+    'RMA3EXT017R15K': (Decimal('15000.00'), Decimal('17.00')),
+    'RMA3EXT017R20K': (Decimal('20000.00'), Decimal('23.00')),
+    'RMA3EXT017R25K': (Decimal('25000.00'), Decimal('29.00')),
+    'RMA3EXT017R30K': (Decimal('30000.00'), Decimal('35.00')),
+    'RMA3EXT1864R10K': (Decimal('10000.00'), Decimal('63.00')),
+    'RMA3EXT1864R15K': (Decimal('15000.00'), Decimal('95.00')),
+    'RMA3EXT1864R20K': (Decimal('20000.00'), Decimal('125.00')),
+    'RMA3EXT1864R25K': (Decimal('25000.00'), Decimal('156.00')),
+    'RMA3EXT1864R30K': (Decimal('30000.00'), Decimal('188.00')),
+    'RMA3EXT6574R10K': (Decimal('10000.00'), Decimal('171.00')),
+    'RMA3EXT6574R15K': (Decimal('15000.00'), Decimal('255.00')),
+    'RMA3EXT6574R20K': (Decimal('20000.00'), Decimal('341.00')),
+    'RMA3EXT6574R25K': (Decimal('25000.00'), Decimal('426.00')),
+    'RMA3EXT6574R30K': (Decimal('30000.00'), Decimal('512.00')),
+    'RMA3EXT7580R10K': (Decimal('10000.00'), Decimal('389.00')),
+    'RMA3EXT7580R15K': (Decimal('15000.00'), Decimal('584.00')),
+    'RMA3EXT7580R20K': (Decimal('20000.00'), Decimal('777.00')),
+    'RMA3EXT7580R25K': (Decimal('25000.00'), Decimal('972.00')),
+    'RMA3EXT7580R30K': (Decimal('30000.00'), Decimal('1167.00')),
+    'RMA3EXT8185R10K': (Decimal('10000.00'), Decimal('612.00')),
+    'RMA3EXT8185R15K': (Decimal('15000.00'), Decimal('918.00')),
+    'RMA3EXT8185R20K': (Decimal('20000.00'), Decimal('1224.00')),
+    'RMA3EXT8185R25K': (Decimal('25000.00'), Decimal('1530.00')),
+    'RMA3EXT8185R30K': (Decimal('30000.00'), Decimal('1836.00')),
+}
+
+# (age_from, age_to, cover_decimal) -> retail_rate for RMA3 extended add-on PlanMemberTier rows
+PELO_RMA3_EXT_TIER_RETAIL: dict[tuple[int, int, Decimal], Decimal] = {
+    (0, 17, Decimal('10000.00')): Decimal('12.00'),
+    (0, 17, Decimal('15000.00')): Decimal('17.00'),
+    (0, 17, Decimal('20000.00')): Decimal('23.00'),
+    (0, 17, Decimal('25000.00')): Decimal('29.00'),
+    (0, 17, Decimal('30000.00')): Decimal('35.00'),
+    (18, 64, Decimal('10000.00')): Decimal('63.00'),
+    (18, 64, Decimal('15000.00')): Decimal('95.00'),
+    (18, 64, Decimal('20000.00')): Decimal('125.00'),
+    (18, 64, Decimal('25000.00')): Decimal('156.00'),
+    (18, 64, Decimal('30000.00')): Decimal('188.00'),
+    (65, 74, Decimal('10000.00')): Decimal('171.00'),
+    (65, 74, Decimal('15000.00')): Decimal('255.00'),
+    (65, 74, Decimal('20000.00')): Decimal('341.00'),
+    (65, 74, Decimal('25000.00')): Decimal('426.00'),
+    (65, 74, Decimal('30000.00')): Decimal('512.00'),
+    (75, 80, Decimal('10000.00')): Decimal('389.00'),
+    (75, 80, Decimal('15000.00')): Decimal('584.00'),
+    (75, 80, Decimal('20000.00')): Decimal('777.00'),
+    (75, 80, Decimal('25000.00')): Decimal('972.00'),
+    (75, 80, Decimal('30000.00')): Decimal('1167.00'),
+    (81, 85, Decimal('10000.00')): Decimal('612.00'),
+    (81, 85, Decimal('15000.00')): Decimal('918.00'),
+    (81, 85, Decimal('20000.00')): Decimal('1224.00'),
+    (81, 85, Decimal('25000.00')): Decimal('1530.00'),
+    (81, 85, Decimal('30000.00')): Decimal('1836.00'),
+}
 
 
 def _quantize_money(value: Decimal) -> Decimal:
@@ -443,6 +603,7 @@ def _sync_plan_member_tiers(plan: Plan, spec: BespokePlanSpec) -> None:
                         continue
                     uw_dec = _quantize_money(uw_prem)
                     ws_dec = _quantize_money(ws_prem)
+                    retail_ext = PELO_RMA3_EXT_TIER_RETAIL.get((age_from, age_to, cov_dec), ws_dec)
                     ext_objs.append(
                         PlanMemberTier(
                             plan=plan,
@@ -454,17 +615,67 @@ def _sync_plan_member_tiers(plan: Plan, spec: BespokePlanSpec) -> None:
                             underwriter_premium=uw_dec,
                             binder_rate=uw_dec,
                             wholesale_rate=ws_dec,
-                            premium=ws_dec,
+                            premium=retail_ext,
                         )
                     )
             if ext_objs:
                 PlanMemberTier.objects.bulk_create(ext_objs)
 
 
+def _sync_standard_rma3_retail_prices(scheme: Scheme) -> tuple[int, int, int]:
+    """
+    Update ONLY retail prices (premium, main_premium) on Pelo yo Kgomo's standard
+    RMA3 plans where name starts with 'RMA3 ', template_code matches, and main_cover
+    equals the expected payout cover. Also aligns extended add-on PlanMemberTier retail
+    premiums on those plans. Cost rates (UW/Binder/WS) are never modified.
+    """
+    std_updated = 0
+    std_unchanged = 0
+    tiers_updated = 0
+
+    candidates = Plan.objects.filter(
+        scheme=scheme,
+        is_master_template=False,
+        underwriter__iexact=RMA3_UNDERWRITER,
+    ).exclude(plan_type_group=RMA3_GROUP).order_by('id')
+
+    for plan in candidates:
+        name = (plan.name or '').strip()
+        if not name.upper().startswith('RMA3 '):
+            continue
+        code = (plan.template_code or '').strip().upper()
+        spec = PELO_STANDARD_RMA3_RETAIL.get(code)
+        if not spec:
+            continue
+        expected_cover, target_retail = spec
+        if _quantize_money(plan.main_cover) != expected_cover:
+            continue
+
+        cur_prem = _quantize_money(plan.premium)
+        cur_main_prem = _quantize_money(plan.main_premium)
+        if cur_prem != target_retail or cur_main_prem != target_retail:
+            plan.premium = target_retail
+            plan.main_premium = target_retail
+            plan.save(update_fields=['premium', 'main_premium'])
+            std_updated += 1
+        else:
+            std_unchanged += 1
+
+        for tier in PlanMemberTier.objects.filter(plan=plan, user_type__in=('Extended', 'Extended Child')):
+            tier_key = (int(tier.age_from), int(tier.age_to), _quantize_money(tier.cover))
+            target_tier_retail = PELO_RMA3_EXT_TIER_RETAIL.get(tier_key)
+            if target_tier_retail is not None and _quantize_money(tier.premium) != target_tier_retail:
+                tier.premium = target_tier_retail
+                tier.save(update_fields=['premium'])
+                tiers_updated += 1
+
+    return std_updated, std_unchanged, tiers_updated
+
+
 class Command(BaseCommand):
     help = (
-        'Create or update all 54 bespoke Pelo yo Kgomo plans (26 Clientele + 28 RMA3) '
-        'ONLY on the Pelo yo Kgomo scheme with exact names, payouts, retail rates, and rules.'
+        'Create or update all 75 bespoke Pelo yo Kgomo plans (30 Clientele + 45 RMA3) '
+        'and update retail prices on Pelo yo Kgomo standard RMA3 plans ONLY.'
     )
 
     def add_arguments(self, parser):
@@ -619,6 +830,12 @@ class Command(BaseCommand):
                 )
                 for line in below_wholesale_warnings:
                     self.stdout.write(self.style.WARNING(line))
+
+            std_updated, std_unchanged, tiers_updated = _sync_standard_rma3_retail_prices(scheme)
+            self.stdout.write(
+                f'Standard RMA3 retail updates: updated={std_updated}, unchanged={std_unchanged}, '
+                f'tiers_updated={tiers_updated}, matched={std_updated + std_unchanged}/{len(PELO_STANDARD_RMA3_RETAIL)}'
+            )
 
             other_active_plans = [
                 p

@@ -87,7 +87,7 @@ class PeloYoKgomoBespokePlansTests(TestCase):
         )
 
     def test_spec_names_are_unique_and_fit_model_field_limits(self):
-        self.assertEqual(len(PELO_YO_KGOMO_BESPOKE_PLANS), 54)
+        self.assertEqual(len(PELO_YO_KGOMO_BESPOKE_PLANS), 75)
         names_lower = [s.name.strip().lower() for s in PELO_YO_KGOMO_BESPOKE_PLANS]
         self.assertEqual(len(names_lower), len(set(names_lower)))
         for spec in PELO_YO_KGOMO_BESPOKE_PLANS:
@@ -112,15 +112,16 @@ class PeloYoKgomoBespokePlansTests(TestCase):
             stdout=out_apply,
         )
         output_text = out_apply.getvalue()
-        self.assertIn('created=54, updated=0, total=54 (Clientele=26, RMA3=28)', output_text)
-        # Verify the 2 below-wholesale Combo RMA3 plans import cleanly with warnings
+        self.assertIn('created=75, updated=0, total=75 (Clientele=30, RMA3=45)', output_text)
+        # Verify the 3 below-wholesale RMA3 plans import cleanly with warnings
         self.assertIn('[BELOW WS] COMBO PLAN 2026 - EXTENDED (75-84)', output_text)
         self.assertIn('[BELOW WS] COMBO PLAN 2026 - MAIN MEMBER (65-74)', output_text)
+        self.assertIn('[BELOW WS] Family Members 10 Sheep R10 000 (18 - 64)', output_text)
 
         plans = Plan.objects.filter(scheme=self.pelo_lggs, is_master_template=False)
-        self.assertEqual(plans.count(), 54)
-        self.assertEqual(plans.filter(underwriter='CLIENTELE').count(), 26)
-        self.assertEqual(plans.filter(underwriter=RMA3_UNDERWRITER).count(), 28)
+        self.assertEqual(plans.count(), 75)
+        self.assertEqual(plans.filter(underwriter='CLIENTELE').count(), 30)
+        self.assertEqual(plans.filter(underwriter=RMA3_UNDERWRITER).count(), 45)
         self.assertEqual(Plan.objects.filter(scheme=self.sibling_lggs).count(), 0)
         self.assertEqual(Plan.objects.filter(is_master_template=True).count(), 1)
 
@@ -204,6 +205,39 @@ class PeloYoKgomoBespokePlansTests(TestCase):
         self.assertEqual(PlanMemberTier.objects.filter(plan=fam_tomb, user_type='Child').count(), 4)
         self.assertEqual(PlanMemberTier.objects.filter(plan=fam_tomb, user_type__in=('Extended', 'Extended Child')).count(), 20)
 
+        # Batch 4 spot-checks (After Tears, Extra Benefits, Single Parent, Livestock)
+        after_tears = plans.get(name='After Tears Plan 2026 - Extended (75-84)')
+        self.assertEqual(after_tears.template_code, 'CNTSM7584R10K')
+        self.assertEqual(after_tears.joining_fee, Decimal('40.00'))
+        self.assertEqual(after_tears.main_cover, Decimal('8000.00'))
+        self.assertEqual(after_tears.main_uw_cover, Decimal('10000.00'))
+        self.assertEqual(after_tears.premium, Decimal('180.00'))
+
+        extra_ben = plans.get(name='Extra Benefits plan 2026')
+        self.assertEqual(extra_ben.template_code, 'CNTSM1864R5K')
+        self.assertEqual(extra_ben.main_cover, Decimal('5000.00'))
+        self.assertEqual(extra_ben.main_uw_premium, Decimal('9.00'))
+        self.assertEqual(extra_ben.wholesale_rate, Decimal('16.00'))
+        self.assertEqual(extra_ben.premium, Decimal('16.00'))
+
+        sp_tomb = plans.get(name='Member & Children 3 MONTHS CASH Tombstone')
+        self.assertEqual(sp_tomb.template_code, 'RMA3SP1864R35K')
+        self.assertEqual(sp_tomb.joining_fee, Decimal('40.00'))
+        self.assertEqual(sp_tomb.main_cover, Decimal('25000.00'))
+        self.assertEqual(sp_tomb.main_uw_cover, Decimal('35000.00'))
+        self.assertEqual(sp_tomb.premium, Decimal('240.00'))
+
+        sheep_10 = plans.get(name='Family Members 10 Sheep R10 000 (18 - 64)')
+        self.assertEqual(sheep_10.template_code, 'RMA3FAM1864R20K')
+        self.assertEqual(sheep_10.wholesale_rate, Decimal('165.00'))
+        self.assertEqual(sheep_10.premium, Decimal('150.00'))
+
+        tomb_geel_35 = plans.get(name='Single Member Tombstone Geel R35 000 (18 - 64)')
+        self.assertEqual(tomb_geel_35.template_code, 'RMA3SM1864R50K')
+        self.assertEqual(tomb_geel_35.main_cover, Decimal('35000.00'))
+        self.assertEqual(tomb_geel_35.main_uw_cover, Decimal('50000.00'))
+        self.assertEqual(tomb_geel_35.premium, Decimal('260.00'))
+
         # Idempotent re-run
         out_rerun = io.StringIO()
         call_command(
@@ -212,8 +246,8 @@ class PeloYoKgomoBespokePlansTests(TestCase):
             apply=True,
             stdout=out_rerun,
         )
-        self.assertIn('created=0, updated=54', out_rerun.getvalue())
-        self.assertEqual(Plan.objects.filter(scheme=self.pelo_lggs, is_master_template=False).count(), 54)
+        self.assertIn('created=0, updated=75', out_rerun.getvalue())
+        self.assertEqual(Plan.objects.filter(scheme=self.pelo_lggs, is_master_template=False).count(), 75)
 
         # Ensure allocate_branch_master_plans and update_lggs_clientele_rates do NOT overwrite bespoke plans
         call_command(
@@ -243,7 +277,7 @@ class PeloYoKgomoBespokePlansTests(TestCase):
             apply=True,
             stdout=out,
         )
-        self.assertIn('created=54, updated=0', out.getvalue())
+        self.assertIn('created=75, updated=0', out.getvalue())
 
         brons = Plan.objects.get(scheme=self.pelo_tfsg, name='BRONS FAMILY CASH PLAN - (18 - 64) - R10 000')
         inkomo_fam = Plan.objects.get(scheme=self.pelo_tfsg, name='INKOMO FAMILY CASH PLAN - (18 - 64) - R14 000')
@@ -310,7 +344,7 @@ class PeloYoKgomoBespokePlansTests(TestCase):
             apply=True,
             stdout=out,
         )
-        self.assertIn('created=53, updated=1', out.getvalue())
+        self.assertIn('created=74, updated=1', out.getvalue())
 
         existing_brons.refresh_from_db()
         policy.refresh_from_db()
@@ -322,3 +356,116 @@ class PeloYoKgomoBespokePlansTests(TestCase):
         self.assertEqual(PlanMemberTier.objects.filter(plan=existing_brons, user_type='Extended').count(), 0)
         self.assertEqual(PlanMemberTier.objects.filter(plan=existing_brons, user_type='Spouse').count(), 1)
         self.assertEqual(PlanMemberTier.objects.filter(plan=existing_brons, user_type='Child').count(), 4)
+
+    def test_standard_rma3_retail_prices_update_only_on_matching_pelo_plans(self):
+        std_fam = Plan.objects.create(
+            scheme=self.pelo_lggs,
+            name='RMA3 FAMILY PLAN - (18 - 64) - R10 000',
+            template_code='RMA3FAM1864R10K',
+            underwriter=RMA3_UNDERWRITER,
+            main_cover=Decimal('10000.00'),
+            main_uw_cover=Decimal('10000.00'),
+            main_uw_premium=Decimal('63.59'),
+            binder_rate=Decimal('63.59'),
+            wholesale_rate=Decimal('83.00'),
+            premium=Decimal('83.00'),
+            main_premium=Decimal('83.00'),
+            is_active=True,
+        )
+        ext_tier = PlanMemberTier.objects.create(
+            plan=std_fam,
+            user_type='Extended',
+            age_from=18,
+            age_to=64,
+            cover=Decimal('10000.00'),
+            underwriter_cover=Decimal('10000.00'),
+            underwriter_premium=Decimal('32.06'),
+            binder_rate=Decimal('32.06'),
+            wholesale_rate=Decimal('42.00'),
+            premium=Decimal('42.00'),
+        )
+        std_sm20 = Plan.objects.create(
+            scheme=self.pelo_lggs,
+            name='RMA3 SINGLE MEMBER - (18 - 64) - R20 000',
+            template_code='RMA3SM1864R20K',
+            underwriter=RMA3_UNDERWRITER,
+            main_cover=Decimal('20000.00'),
+            main_uw_cover=Decimal('20000.00'),
+            main_uw_premium=Decimal('52.99'),
+            binder_rate=Decimal('52.99'),
+            wholesale_rate=Decimal('69.00'),
+            premium=Decimal('69.00'),
+            main_premium=Decimal('69.00'),
+            is_active=True,
+        )
+        std_ext = Plan.objects.create(
+            scheme=self.pelo_lggs,
+            name='RMA3 EXTENDED MEMBER (18 - 64) R10 000',
+            template_code='RMA3EXT1864R10k',
+            underwriter=RMA3_UNDERWRITER,
+            main_cover=Decimal('10000.00'),
+            main_uw_cover=Decimal('10000.00'),
+            main_uw_premium=Decimal('32.06'),
+            binder_rate=Decimal('32.06'),
+            wholesale_rate=Decimal('42.00'),
+            premium=Decimal('42.00'),
+            main_premium=Decimal('42.00'),
+            is_active=True,
+        )
+        # Mismatched cover payout on Pelo -> MUST NOT update
+        mismatched = Plan.objects.create(
+            scheme=self.pelo_lggs,
+            name='RMA3 SINGLE MEMBER - (18 - 64) - R20 000',
+            template_code='RMA3SM1864R20K',
+            underwriter=RMA3_UNDERWRITER,
+            main_cover=Decimal('15000.00'),
+            main_uw_cover=Decimal('20000.00'),
+            main_uw_premium=Decimal('52.99'),
+            binder_rate=Decimal('52.99'),
+            wholesale_rate=Decimal('69.00'),
+            premium=Decimal('99.00'),
+            main_premium=Decimal('99.00'),
+            is_active=True,
+        )
+        # Sibling scheme plan -> MUST NOT update
+        sibling_std = Plan.objects.create(
+            scheme=self.sibling_lggs,
+            name='RMA3 FAMILY PLAN - (18 - 64) - R10 000',
+            template_code='RMA3FAM1864R10K',
+            underwriter=RMA3_UNDERWRITER,
+            main_cover=Decimal('10000.00'),
+            main_uw_cover=Decimal('10000.00'),
+            main_uw_premium=Decimal('63.59'),
+            binder_rate=Decimal('63.59'),
+            wholesale_rate=Decimal('83.00'),
+            premium=Decimal('83.00'),
+            main_premium=Decimal('83.00'),
+            is_active=True,
+        )
+
+        out = io.StringIO()
+        call_command(
+            'import_pelo_yo_kgomo_bespoke_plans',
+            scheme=str(self.pelo_lggs.pk),
+            apply=True,
+            stdout=out,
+        )
+        self.assertIn('Standard RMA3 retail updates: updated=3, unchanged=0, tiers_updated=1, matched=3/97', out.getvalue())
+
+        std_fam.refresh_from_db()
+        ext_tier.refresh_from_db()
+        std_sm20.refresh_from_db()
+        std_ext.refresh_from_db()
+        mismatched.refresh_from_db()
+        sibling_std.refresh_from_db()
+
+        self.assertEqual(std_fam.premium, Decimal('125.00'))
+        self.assertEqual(std_fam.main_premium, Decimal('125.00'))
+        self.assertEqual(std_fam.main_uw_premium, Decimal('63.59'))
+        self.assertEqual(std_fam.wholesale_rate, Decimal('83.00'))
+        self.assertEqual(ext_tier.premium, Decimal('63.00'))
+        self.assertEqual(ext_tier.wholesale_rate, Decimal('42.00'))
+        self.assertEqual(std_sm20.premium, Decimal('170.00'))
+        self.assertEqual(std_ext.premium, Decimal('63.00'))
+        self.assertEqual(mismatched.premium, Decimal('99.00'))
+        self.assertEqual(sibling_std.premium, Decimal('83.00'))
