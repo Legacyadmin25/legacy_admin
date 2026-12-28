@@ -1012,3 +1012,245 @@ class ReportSubBranchFilteringTests(TestCase):
         self.assertEqual(amd_resp.status_code, 200)
         self.assertContains(amd_resp, 'RAPH-POL1')
         self.assertNotContains(amd_resp, 'RAPH-THO1')
+
+
+class UnderwriterFilterRegressionTests(TestCase):
+    def setUp(self):
+        self.bank = Bank.objects.create(name='FNB', branch_code='250655')
+        self.branch = Branch.objects.create(
+            name='LGGS',
+            bank=self.bank,
+            code='LGGS',
+            phone='0110000000',
+            physical_address='1 Main St',
+        )
+        self.scheme = Scheme.objects.create(
+            branch=self.branch,
+            name='Mixed UW Scheme',
+            registration_no='REG-MIX',
+            fsp_number='12345',
+            email='mix@example.com',
+            phone='0110000001',
+            debit_order_no='DO-MIX',
+            account_no='200001',
+        )
+        User = get_user_model()
+        self.admin_user = User.objects.create_superuser(
+            username='uw_admin',
+            email='uwadmin@example.com',
+            password='password123',
+        )
+        self.scheme_manager = User.objects.create_user(
+            username='uw_scheme_mgr',
+            email='uwmgr@example.com',
+            password='password123',
+        )
+        scheme_group, _ = Group.objects.get_or_create(name='Scheme Manager')
+        self.scheme_manager.groups.add(scheme_group)
+        self.scheme_manager.assigned_schemes.add(self.scheme)
+
+        # Master RMA3 plan -> derived plan with blank own underwriter (must match via master_plan)
+        self.rma_master = Plan.objects.create(
+            scheme=self.scheme,
+            name='RMA3 Master SM',
+            template_code='RMA3SM1864R20K',
+            is_master_template=True,
+            underwriter='RAND MUTUAL ASSURANCE',
+            policy_type='cash',
+            premium=Decimal('69.00'),
+            main_premium=Decimal('69.00'),
+            main_cover=Decimal('20000.00'),
+            main_uw_premium=Decimal('52.99'),
+            main_uw_cover=Decimal('20000.00'),
+            wholesale_rate=Decimal('69.00'),
+            max_members=1,
+            main_age_from=18,
+            main_age_to=64,
+            waiting_period=3,
+            lapse_period=2,
+            is_active=True,
+        )
+        self.rma_plan = Plan.objects.create(
+            scheme=self.scheme,
+            master_plan=self.rma_master,
+            name='RMA3 SINGLE MEMBER - (18 - 64) - R20 000',
+            template_code='RMA3SM1864R20K',
+            underwriter='',
+            policy_type='cash',
+            premium=Decimal('69.00'),
+            main_premium=Decimal('69.00'),
+            main_cover=Decimal('20000.00'),
+            main_uw_premium=Decimal('52.99'),
+            main_uw_cover=Decimal('20000.00'),
+            wholesale_rate=Decimal('69.00'),
+            max_members=1,
+            main_age_from=18,
+            main_age_to=64,
+            waiting_period=3,
+            lapse_period=2,
+            is_active=True,
+        )
+        self.cnt_plan = Plan.objects.create(
+            scheme=self.scheme,
+            name='CNT SINGLE MEMBER - (18 - 64) - R20 000',
+            template_code='CNTSM1864R20K',
+            underwriter='CLIENTELE',
+            policy_type='cash',
+            premium=Decimal('67.00'),
+            main_premium=Decimal('67.00'),
+            main_cover=Decimal('20000.00'),
+            main_uw_premium=Decimal('30.00'),
+            main_uw_cover=Decimal('20000.00'),
+            wholesale_rate=Decimal('67.00'),
+            max_members=1,
+            main_age_from=18,
+            main_age_to=64,
+            waiting_period=3,
+            lapse_period=2,
+            is_active=True,
+        )
+
+        self.rma_member = Member.objects.create(
+            first_name='Rma', last_name='Holder', id_number='8001015009087',
+            gender='Male', date_of_birth=date(1980, 1, 1), phone_number='0820000001',
+        )
+        self.cnt_member = Member.objects.create(
+            first_name='Cnt', last_name='Sub', id_number='8502020009088',
+            gender='Female', date_of_birth=date(1985, 2, 2), phone_number='0820000002',
+        )
+        self.rma_policy = Policy.objects.create(
+            member=self.rma_member, scheme=self.scheme, plan=self.rma_plan,
+            policy_number='MIX001', membership_number='MIX001',
+            base_policy_number='MIX001',
+            start_date=date(2026, 1, 1), cover_date=date(2027, 1, 1),
+            status='active', cover_amount=Decimal('20000.00'), premium_amount=Decimal('69.00'),
+        )
+        # Linked sub-policy MIX001-1 under CLIENTELE to test bordereau sub-policy leak protection
+        self.cnt_policy = Policy.objects.create(
+            member=self.cnt_member, scheme=self.scheme, plan=self.cnt_plan,
+            parent_policy=self.rma_policy,
+            policy_number='MIX001-1', membership_number='MIX001-1',
+            base_policy_number='MIX001',
+            start_date=date(2026, 1, 1), cover_date=date(2027, 1, 1),
+            status='active', cover_amount=Decimal('20000.00'), premium_amount=Decimal('67.00'),
+        )
+
+        p1 = Payment.objects.create(
+            member=self.rma_member, policy=self.rma_policy, amount=Decimal('69.00'),
+            date=date(2026, 5, 1), payment_method='EFT', status='COMPLETED',
+            created_by=self.admin_user,
+        )
+        p1.create_default_allocation(date(2026, 5, 1), created_by=self.admin_user)
+        p2 = Payment.objects.create(
+            member=self.cnt_member, policy=self.cnt_policy, amount=Decimal('67.00'),
+            date=date(2026, 5, 1), payment_method='EFT', status='COMPLETED',
+            created_by=self.admin_user,
+        )
+        p2.create_default_allocation(date(2026, 5, 1), created_by=self.admin_user)
+
+    def test_all_members_underwriter_filter_preserved_across_exports_and_master_fallback(self):
+        self.client.force_login(self.admin_user)
+
+        # Report hub redirect preserves underwriter for both branch & scheme versions
+        redir = self.client.get(reverse('reports:report_hub'), {
+            'generate': '1',
+            'report': 'all_members_scheme',
+            'scheme': self.scheme.id,
+            'underwriter': 'RAND MUTUAL ASSURANCE',
+            'export': 'excel',
+        })
+        self.assertEqual(redir.status_code, 302)
+        self.assertIn('underwriter=RAND+MUTUAL+ASSURANCE', redir['Location'])
+
+        # Scheme-facing Excel export keeps ONLY RMA3 (derived via master_plan)
+        for params in (
+            {'scheme': self.scheme.id, 'underwriter': 'RAND MUTUAL ASSURANCE', 'version': 'branch', 'export': 'excel'},
+            {'scheme': self.scheme.id, 'underwriter': 'RAND MUTUAL ASSURANCE', 'version': 'scheme', 'export': 'excel'},
+            {'scheme': self.scheme.id, 'underwriter': 'RAND MUTUAL ASSURANCE', 'version': 'branch', 'export': 'lggs_excel'},
+        ):
+            resp = self.client.get(reverse('reports:all_members_report'), params)
+            self.assertEqual(resp.status_code, 200)
+            wb = load_workbook(io.BytesIO(resp.content))
+            ws = wb.active
+            sheet_text = '\n'.join(
+                str(ws.cell(row=r, column=c).value or '')
+                for r in range(1, ws.max_row + 1)
+                for c in range(1, ws.max_column + 1)
+            )
+            self.assertIn('MIX001', sheet_text)
+            self.assertNotIn('MIX001-1', sheet_text)
+            self.assertNotIn('CNT SINGLE MEMBER', sheet_text)
+
+        # Branch view HTML preserves underwriter on Scheme-Facing Excel export link
+        html_resp = self.client.get(reverse('reports:all_members_report'), {
+            'scheme': self.scheme.id,
+            'underwriter': 'RAND MUTUAL ASSURANCE',
+            'version': 'branch',
+        })
+        self.assertContains(html_resp, 'underwriter=RAND%20MUTUAL%20ASSURANCE')
+
+    def test_payment_allocation_and_bordereau_filter_out_clientele_and_sub_policy_leaks(self):
+        self.client.force_login(self.admin_user)
+
+        pa_html = self.client.get(reverse('reports:payment_allocation_report'), {
+            'scheme': self.scheme.id,
+            'underwriter': 'RAND MUTUAL ASSURANCE',
+            'cover_month': '2026-05',
+            'version': 'admin',
+        })
+        self.assertEqual(pa_html.status_code, 200)
+        self.assertContains(pa_html, 'Underwriter: RAND MUTUAL ASSURANCE')
+        self.assertContains(pa_html, 'underwriter=RAND%20MUTUAL%20ASSURANCE')
+        self.assertContains(pa_html, 'MIX001')
+        self.assertNotContains(pa_html, 'MIX001-1')
+
+        pa_xl = self.client.get(reverse('reports:payment_allocation_report'), {
+            'scheme': self.scheme.id,
+            'underwriter': 'RAND MUTUAL ASSURANCE',
+            'cover_month': '2026-05',
+            'version': 'admin',
+            'export': 'excel',
+        })
+        wb_pa = load_workbook(io.BytesIO(pa_xl.content))
+        ws_pa = wb_pa.active
+        pa_text = '\n'.join(
+            str(ws_pa.cell(row=r, column=c).value or '')
+            for r in range(1, ws_pa.max_row + 1)
+            for c in range(1, ws_pa.max_column + 1)
+        )
+        self.assertIn('MIX001', pa_text)
+        self.assertNotIn('MIX001-1', pa_text)
+
+        # Insurer Bordereau with expand_sub=1 must NOT pull in Clientele sub-policy MIX001-1
+        bord_xl = self.client.get(reverse('reports:insurer_bordereau_report'), {
+            'scheme': self.scheme.id,
+            'underwriter': 'RAND MUTUAL ASSURANCE',
+            'cover_month': '2026-05',
+            'expand_sub': '1',
+            'export': 'excel',
+        })
+        wb_b = load_workbook(io.BytesIO(bord_xl.content))
+        ws_b = wb_b.active
+        bord_text = '\n'.join(
+            str(ws_b.cell(row=r, column=c).value or '')
+            for r in range(1, ws_b.max_row + 1)
+            for c in range(1, ws_b.max_column + 1)
+        )
+        self.assertIn('MIX001', bord_text)
+        self.assertNotIn('MIX001-1', bord_text)
+        self.assertNotIn('CLIENTELE', bord_text.upper())
+
+    def test_scheme_manager_cannot_filter_by_underwriter_or_see_underwriter_labels(self):
+        self.client.force_login(self.scheme_manager)
+        resp = self.client.get(reverse('reports:all_members_report'), {
+            'scheme': self.scheme.id,
+            'underwriter': 'RAND MUTUAL ASSURANCE',
+            'version': 'scheme',
+            'show_policies': '1',
+        })
+        self.assertEqual(resp.status_code, 200)
+        # Ignored for scheme manager -> both policies remain visible & no UW text leaks
+        self.assertContains(resp, 'MIX001')
+        self.assertContains(resp, 'MIX001-1')
+        self.assertNotContains(resp, 'RAND MUTUAL ASSURANCE')
+        self.assertNotContains(resp, 'CLIENTELE')

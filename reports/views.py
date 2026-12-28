@@ -69,11 +69,36 @@ def payment_allocation_model():
     return apps.get_model('payments', 'PaymentAllocation')
 
 
+def _plan_underwriter_q(filter_underwriter, prefix='plan'):
+    """Match Plan.insurer_underwriter (master_plan.underwriter fallback to plan.underwriter)."""
+    uw = (filter_underwriter or '').strip()
+    if not uw:
+        return Q()
+    return (
+        Q(**{f'{prefix}__master_plan__underwriter__iexact': uw})
+        | (
+            (Q(**{f'{prefix}__master_plan__isnull': True}) | Q(**{f'{prefix}__master_plan__underwriter': ''}))
+            & Q(**{f'{prefix}__underwriter__iexact': uw})
+        )
+    )
+
+
+def _allocation_underwriter_q(filter_underwriter):
+    """Match allocation.underwriter_name with fallback to Plan.insurer_underwriter."""
+    uw = (filter_underwriter or '').strip()
+    if not uw:
+        return Q()
+    return (
+        Q(underwriter_name__iexact=uw)
+        | (Q(underwriter_name='') & _plan_underwriter_q(uw, prefix='plan'))
+    )
+
+
 def apply_policy_filters(queryset, filter_scheme, filter_status, filter_underwriter=''):
     if filter_scheme:
         queryset = queryset.filter(scheme_id=filter_scheme)
     if filter_underwriter:
-        queryset = queryset.filter(plan__underwriter__iexact=filter_underwriter)
+        queryset = queryset.filter(_plan_underwriter_q(filter_underwriter))
 
     today = timezone.now().date()
     if filter_status == 'active':
@@ -1489,8 +1514,13 @@ def require_reconciliation_access(user):
 
 def get_available_underwriters(user):
     plans_qs = filter_by_user_scope(Plan.objects.all(), user, Plan)
-    names = sorted({(name or '').strip() for name in plans_qs.values_list('underwriter', flat=True) if (name or '').strip()})
-    return names
+    seen = {}
+    for own_uw, master_uw in plans_qs.values_list('underwriter', 'master_plan__underwriter'):
+        for raw in (master_uw, own_uw):
+            clean = (raw or '').strip()
+            if clean and clean.lower() not in seen:
+                seen[clean.lower()] = clean
+    return sorted(seen.values(), key=str.lower)
 
 
 def get_available_sub_branches(user, filter_scheme='', filter_branch=''):
@@ -1587,6 +1617,8 @@ def build_report_redirect(report_key, request):
             'search': request.GET.get('search', '').strip(),
             'version': 'scheme',
         }
+        if can_view_all_members_report(request.user, 'branch'):
+            params['underwriter'] = request.GET.get('underwriter', '').strip()
         base_url = reverse('reports:all_members_report')
     elif report_key == 'payment_admin':
         params = {
@@ -1610,6 +1642,8 @@ def build_report_redirect(report_key, request):
             'cover_month': request.GET.get('cover_month', '').strip(),
             'version': 'scheme',
         }
+        if can_view_payment_allocation_report(request.user, 'admin'):
+            params['underwriter'] = request.GET.get('underwriter', '').strip()
         base_url = reverse('reports:payment_allocation_report')
     elif report_key == 'insurer_bordereau':
         params = {
@@ -1681,7 +1715,8 @@ def all_members_report(request):
     filter_sub_branch = request.GET.get('sub_branch', '').strip()
     sub_branches = get_available_sub_branches(request.user, filter_scheme=filter_scheme, filter_branch=filter_branch)
     filter_agent = request.GET.get('agent', '').strip()
-    filter_underwriter = '' if report_version == 'scheme' else request.GET.get('underwriter', '').strip()
+    can_filter_underwriter = can_view_all_members_report(request.user, 'branch')
+    filter_underwriter = request.GET.get('underwriter', '').strip() if can_filter_underwriter else ''
     filter_status = request.GET.get('status', '').strip()
     filter_dq = request.GET.get('dq', '').strip()
     search_term = request.GET.get('search', '').strip()
@@ -1916,7 +1951,11 @@ def payment_allocation_report(request):
     filter_sub_branch = request.GET.get('sub_branch', '').strip()
     sub_branches = get_available_sub_branches(request.user, filter_scheme=filter_scheme, filter_branch=filter_branch)
     filter_agent = request.GET.get('agent', '').strip()
-    filter_underwriter = request.GET.get('underwriter', '').strip()
+    filter_underwriter = (
+        request.GET.get('underwriter', '').strip()
+        if can_view_payment_allocation_report(request.user, 'admin')
+        else ''
+    )
     search_term = request.GET.get('search', '').strip()
     cover_month = parse_month_param(request.GET.get('cover_month')) or timezone.now().date().replace(day=1)
     payment_allocation = payment_allocation_model()
@@ -1940,9 +1979,7 @@ def payment_allocation_report(request):
     if filter_agent:
         allocations = allocations.filter(agent_id=filter_agent)
     if filter_underwriter:
-        allocations = allocations.filter(
-            Q(underwriter_name__iexact=filter_underwriter) | Q(plan__underwriter__iexact=filter_underwriter)
-        )
+        allocations = allocations.filter(_allocation_underwriter_q(filter_underwriter))
     if search_term:
         allocations = allocations.filter(
             Q(member__first_name__icontains=search_term)
@@ -2084,9 +2121,7 @@ def insurer_bordereau_report(request):
     if filter_scheme:
         allocations = allocations.filter(scheme_id=filter_scheme)
     if filter_underwriter:
-        allocations = allocations.filter(
-            Q(underwriter_name__iexact=filter_underwriter) | Q(plan__underwriter__iexact=filter_underwriter)
-        )
+        allocations = allocations.filter(_allocation_underwriter_q(filter_underwriter))
     if search_term:
         allocations = allocations.filter(
             Q(member__first_name__icontains=search_term)
@@ -2101,6 +2136,8 @@ def insurer_bordereau_report(request):
         request.user,
         Policy,
     )
+    if filter_underwriter:
+        candidate_policies = candidate_policies.filter(_plan_underwriter_q(filter_underwriter))
     rows, summary = build_insurer_bordereau_rows(
         allocations,
         expand_sub_policies=expand_sub,
@@ -2210,7 +2247,7 @@ def reconciliation_summary_report(request):
         Policy,
     ).filter(scheme__in=schemes)
     if filter_underwriter:
-        policies_qs = policies_qs.filter(plan__underwriter__iexact=filter_underwriter)
+        policies_qs = policies_qs.filter(_plan_underwriter_q(filter_underwriter))
 
     payment_allocation = payment_allocation_model()
     allocations_qs = payment_allocation.objects.select_related('scheme', 'plan', 'payment').filter(
@@ -2220,9 +2257,7 @@ def reconciliation_summary_report(request):
         scheme__in=schemes,
     )
     if filter_underwriter:
-        allocations_qs = allocations_qs.filter(
-            Q(underwriter_name__iexact=filter_underwriter) | Q(plan__underwriter__iexact=filter_underwriter)
-        )
+        allocations_qs = allocations_qs.filter(_allocation_underwriter_q(filter_underwriter))
 
     PaidPolicyEntry = apps.get_model('payments', 'PaidPolicyEntry')
     unmatched_qs = PaidPolicyEntry.objects.filter(

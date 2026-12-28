@@ -15,7 +15,10 @@
       <span class="rounded-full bg-gray-100 px-3 py-1 text-gray-700">Branch: {{ filter_branch|default:'All' }}</span>
       <span class="rounded-full bg-gray-100 px-3 py-1 text-gray-700">Sub-Branch: {{ filter_sub_branch|default:'All' }}</span>
       <span class="rounded-full bg-gray-100 px-3 py-1 text-gray-700">Scheme: {{ filter_scheme|default:'All' }}</span>
-      <span class="rounded-full bg-gray-100 px-3 py-1 text-gray-700">Underwriter: {{ filter_agent|default:'All' }}</span>
+      <span class="rounded-full bg-gray-100 px-3 py-1 text-gray-700">Agent: {{ filter_agent|default:'All' }}</span>
+      {% if report_version != 'scheme' %}
+      <span class="rounded-full bg-gray-100 px-3 py-1 text-gray-700">Underwriter: {{ filter_underwriter|default:'All' }}</span>
+      {% endif %}
       <span class="rounded-full bg-gray-100 px-3 py-1 text-gray-700">Cover Month: {{ cover_month|date:'F Y' }}</span>
       <span class="rounded-full bg-gray-100 px-3 py-1 text-gray-700">View: {{ report_version|title }}</span>
       <span class="rounded-full bg-gray-100 px-3 py-1 text-gray-700">Search: {{ search_term|default:'Any' }}</span>
@@ -57,9 +60,9 @@
       <div>
         <label class="block text-sm font-medium text-gray-700 mb-1">Report Export Type</label>
         <div class="flex flex-wrap gap-2">
-          <a href="?branch={{ filter_branch|urlencode }}&sub_branch={{ filter_sub_branch|urlencode }}&scheme={{ filter_scheme|urlencode }}&agent={{ filter_agent|urlencode }}&search={{ search_term|urlencode }}&cover_month={{ cover_month|date:'Y-m' }}&version={{ report_version }}&export=excel" class="inline-flex items-center rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700">Excel</a>
-          <a href="?branch={{ filter_branch|urlencode }}&sub_branch={{ filter_sub_branch|urlencode }}&scheme={{ filter_scheme|urlencode }}&agent={{ filter_agent|urlencode }}&search={{ search_term|urlencode }}&cover_month={{ cover_month|date:'Y-m' }}&version={{ report_version }}&export=csv" class="inline-flex items-center rounded-md bg-slate-600 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700">CSV</a>
-          <a href="?branch={{ filter_branch|urlencode }}&sub_branch={{ filter_sub_branch|urlencode }}&scheme={{ filter_scheme|urlencode }}&agent={{ filter_agent|urlencode }}&search={{ search_term|urlencode }}&cover_month={{ cover_month|date:'Y-m' }}&version={{ report_version }}&export=pdf" class="inline-flex items-center rounded-md bg-rose-600 px-4 py-2 text-sm font-medium text-white hover:bg-rose-700">PDF</a>
+          <a href="?branch={{ filter_branch|urlencode }}&sub_branch={{ filter_sub_branch|urlencode }}&scheme={{ filter_scheme|urlencode }}&agent={{ filter_agent|urlencode }}{% if filter_underwriter %}&underwriter={{ filter_underwriter|urlencode }}{% endif %}&search={{ search_term|urlencode }}&cover_month={{ cover_month|date:'Y-m' }}&version={{ report_version }}&export=excel" class="inline-flex items-center rounded-md bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700">Excel</a>
+          <a href="?branch={{ filter_branch|urlencode }}&sub_branch={{ filter_sub_branch|urlencode }}&scheme={{ filter_scheme|urlencode }}&agent={{ filter_agent|urlencode }}{% if filter_underwriter %}&underwriter={{ filter_underwriter|urlencode }}{% endif %}&search={{ search_term|urlencode }}&cover_month={{ cover_month|date:'Y-m' }}&version={{ report_version }}&export=csv" class="inline-flex items-center rounded-md bg-slate-600 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700">CSV</a>
+          <a href="?branch={{ filter_branch|urlencode }}&sub_branch={{ filter_sub_branch|urlencode }}&scheme={{ filter_scheme|urlencode }}&agent={{ filter_agent|urlencode }}{% if filter_underwriter %}&underwriter={{ filter_underwriter|urlencode }}{% endif %}&search={{ search_term|urlencode }}&cover_month={{ cover_month|date:'Y-m' }}&version={{ report_version }}&export=pdf" class="inline-flex items-center rounded-md bg-rose-600 px-4 py-2 text-sm font-medium text-white hover:bg-rose-700">PDF</a>
         </div>
       </div>
       <div>
