@@ -86,6 +86,7 @@
             <option value="waiting" {% if filter_status == 'waiting' %}selected{% endif %}>Waiting Period</option>
             <option value="grace" {% if filter_status == 'grace' %}selected{% endif %}>Grace Period</option>
             <option value="lapsed" {% if filter_status == 'lapsed' %}selected{% endif %}>Lapsed</option>
+            <option value="draft" {% if filter_status == 'draft' %}selected{% endif %}>Draft</option>
           </select>
         </div>
         <div x-show="selectedReport === 'payment_admin' || selectedReport === 'payment_scheme' || selectedReport === 'insurer_bordereau' || selectedReport === 'reconciliation_summary'" x-cloak>

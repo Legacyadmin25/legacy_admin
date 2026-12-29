@@ -155,6 +155,7 @@ def build_financial_snapshot(
         'lapsed': 0,
         'cancelled': 0,
         'claimed': 0,
+        'draft': 0,
         'new_this_month': 0,
     }
 
@@ -215,7 +216,7 @@ def build_financial_snapshot(
             if month_start <= ref_date < next_month:
                 status_counts['new_this_month'] += 1
 
-        is_in_force = st not in ('cancelled', 'claimed', 'lapsed')
+        is_in_force = st not in ('cancelled', 'claimed', 'lapsed', 'draft')
         pid = r['plan_id']
         if pid in plan_rates_cache:
             rates = plan_rates_cache[pid]
@@ -418,6 +419,7 @@ def build_financial_snapshot(
         'lapsed_policies': status_counts['lapsed'],
         'waiting_policies': status_counts['waiting'],
         'grace_policies': status_counts['grace'],
+        'draft_policies': status_counts['draft'],
         'new_signups_month': status_counts['new_this_month'],
         'total_members': len(member_ids),
         'total_dependents': dependents_count,

@@ -14,6 +14,11 @@
     <div class="font-semibold">Policy Lapsed</div>
     <p class="mt-1">Use the Reinstatement panel below to reinstate this policy once arrears or underwriting rules are satisfied.</p>
   </div>
+  {% elif policy.status == 'draft' %}
+  <div class="rounded-lg border border-slate-300 bg-slate-50 p-4 text-sm text-slate-900">
+    <div class="font-semibold">Draft Policy (Not Active / Pending Payment)</div>
+    <p class="mt-1">This policy is currently in Draft status pending payment. Capture a payment to activate it automatically, or use the Activate / Reinstate panel below.</p>
+  </div>
   {% elif policy.reinstated_at %}
   <div class="rounded-lg border border-emerald-300 bg-emerald-50 p-4 text-sm text-emerald-900">
     <div class="font-semibold">Policy Reinstated on {{ policy.reinstated_at|date:"d M Y H:i" }}{% if policy.reinstated_by %} by {{ policy.reinstated_by.get_full_name|default:policy.reinstated_by.username }}{% endif %}</div>
@@ -236,7 +241,7 @@
     </div>
     {% endif %}
 
-    {% if policy.status in 'lapsed,cancelled,grace' %}
+    {% if policy.status in 'lapsed,cancelled,grace,draft' %}
     <div class="rounded-lg border border-emerald-200 bg-emerald-50/40 p-5">
       <h4 class="text-sm font-bold text-emerald-800 mb-1"><i class="fa-solid fa-rotate-left mr-1.5"></i> Reinstate Policy</h4>
       <p class="text-xs text-emerald-700 mb-3">Reinstate this {{ policy.get_status_display|lower }} policy, clear lapse flags, and log an audit entry.</p>

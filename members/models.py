@@ -181,6 +181,7 @@ class Policy(models.Model):
     
     # Policy status & sub-policy grouping
     STATUS_CHOICES = [
+        ('draft', 'Draft'),
         ('active', 'Active'),
         ('waiting', 'Waiting Period'),
         ('grace', 'Grace Period'),
@@ -315,7 +316,7 @@ class Policy(models.Model):
         """
         from payments.models import Payment
 
-        if self.status in ('cancelled', 'claimed'):
+        if self.status in ('cancelled', 'claimed', 'draft'):
             if self.lapse_warning != 'none':
                 self.lapse_warning = 'none'
                 self.save(update_fields=['lapse_warning'])
@@ -357,7 +358,7 @@ class Policy(models.Model):
 
         if days_since_payment > lapse_days:
             self.lapse_warning = 'lapsed'
-            if self.status not in ('cancelled', 'claimed'):
+            if self.status not in ('cancelled', 'claimed', 'draft'):
                 self.status = 'lapsed'
         elif days_since_payment > warning_days:
             self.lapse_warning = 'warning'

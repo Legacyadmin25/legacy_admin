@@ -1195,7 +1195,7 @@ def reinstate_policy(request, policy_id):
     if policy is None or not _can_mutate_policy(request.user):
         raise PermissionDenied('You do not have permission to reinstate this policy.')
 
-    if policy.status not in ('lapsed', 'cancelled', 'grace'):
+    if policy.status not in ('lapsed', 'cancelled', 'grace', 'draft'):
         messages.info(request, f"Policy is already {policy.get_status_display()}.")
         return redirect(f"{reverse('members:policy_detail', args=[policy.id])}?tab=policy")
 

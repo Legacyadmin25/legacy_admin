@@ -40,7 +40,7 @@ def get_active_policies_queryset(queryset=None):
     if queryset is None:
         queryset = Policy.objects.all()
     today = timezone.now().date()
-    return queryset.exclude(status__in=['lapsed', 'cancelled', 'claimed']).exclude(lapse_warning='lapsed').filter(
+    return queryset.exclude(status__in=['lapsed', 'cancelled', 'claimed', 'draft']).exclude(lapse_warning='lapsed').filter(
         Q(cover_date__isnull=True) | Q(cover_date__gte=today)
     )
 
@@ -341,7 +341,7 @@ def scheme_dashboard(request, scheme_id):
     plans_qs = Plan.objects.select_related('master_plan').filter(scheme=scheme).order_by('name')
     plan_counts = {
         row['plan_id']: row['total']
-        for row in policies_qs.exclude(status__in=['cancelled', 'claimed', 'lapsed'])
+        for row in policies_qs.exclude(status__in=['cancelled', 'claimed', 'lapsed', 'draft'])
         .values('plan_id')
         .annotate(total=Count('id'))
     }

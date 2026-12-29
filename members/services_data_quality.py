@@ -233,7 +233,7 @@ def get_policy_data_issues(policy, dependents=None):
 def build_scheme_action_tasks(policies_qs, limit=25):
     """Scan active/in-force policies under a Scheme and summarize members needing fixes."""
     candidates = list(
-        policies_qs.exclude(status__in=['cancelled', 'claimed'])
+        policies_qs.exclude(status__in=['cancelled', 'claimed', 'draft'])
         .select_related('member', 'plan')
         .prefetch_related('dependents')
     )

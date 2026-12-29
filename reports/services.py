@@ -487,7 +487,7 @@ def build_profit_and_potential_summary(
         }
 
     # 1) Potential book from all active policies
-    for policy in policies_qs.exclude(status__in=['cancelled', 'claimed']):
+    for policy in policies_qs.exclude(status__in=['cancelled', 'claimed', 'draft']):
         if not policy.scheme_id or policy.scheme_id not in scheme_rows:
             continue
         row = scheme_rows[policy.scheme_id]

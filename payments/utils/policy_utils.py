@@ -58,18 +58,30 @@ def update_policy_status(policy):
             today = timezone.now().date()
             billing_start = get_billing_start_date()
 
-            if today < billing_start:
-                if policy.status not in ('cancelled', 'claimed') and policy.lapse_warning != 'none':
-                    policy.lapse_warning = 'none'
-                    policy.updated_at = timezone.now()
-                    policy.save(update_fields=['lapse_warning', 'updated_at'])
-                return True
-
             monthly_premium = get_policy_monthly_premium(policy)
             latest_payment = Payment.objects.filter(
                 policy=policy,
                 status='COMPLETED',
             ).order_by('-date').first()
+
+            if policy.status == 'draft':
+                if latest_payment and latest_payment.amount >= monthly_premium:
+                    policy.status = 'active'
+                    policy.lapse_warning = 'none'
+                    policy.updated_at = timezone.now()
+                    policy.save(update_fields=['status', 'lapse_warning', 'updated_at'])
+                elif policy.lapse_warning != 'none':
+                    policy.lapse_warning = 'none'
+                    policy.updated_at = timezone.now()
+                    policy.save(update_fields=['lapse_warning', 'updated_at'])
+                return True
+
+            if today < billing_start:
+                if policy.status not in ('cancelled', 'claimed', 'draft') and policy.lapse_warning != 'none':
+                    policy.lapse_warning = 'none'
+                    policy.updated_at = timezone.now()
+                    policy.save(update_fields=['lapse_warning', 'updated_at'])
+                return True
 
             if not latest_payment:
                 new_warning = 'warning' if (today - billing_start).days > 30 else 'none'
@@ -87,7 +99,7 @@ def update_policy_status(policy):
 
             if days_since_payment > lapse_days:
                 policy.lapse_warning = 'lapsed'
-                if policy.status not in ('cancelled', 'claimed'):
+                if policy.status not in ('cancelled', 'claimed', 'draft'):
                     policy.status = 'lapsed'
             elif days_since_payment > warning_days:
                 policy.lapse_warning = 'warning'

@@ -102,10 +102,10 @@ def apply_policy_filters(queryset, filter_scheme, filter_status, filter_underwri
 
     today = timezone.now().date()
     if filter_status == 'active':
-        queryset = queryset.filter(Q(cover_date__gte=today) | Q(cover_date__isnull=True, status='active')).exclude(status__in=['lapsed', 'cancelled'])
+        queryset = queryset.filter(Q(cover_date__gte=today) | Q(cover_date__isnull=True, status='active')).exclude(status__in=['lapsed', 'cancelled', 'claimed', 'draft'])
     elif filter_status == 'lapsed':
-        queryset = queryset.filter(Q(cover_date__lt=today) | Q(status='lapsed'))
-    elif filter_status in ('waiting', 'grace', 'cancelled', 'claimed'):
+        queryset = queryset.filter(Q(cover_date__lt=today) | Q(status='lapsed')).exclude(status='draft')
+    elif filter_status in ('waiting', 'grace', 'cancelled', 'claimed', 'draft'):
         queryset = queryset.filter(status=filter_status)
 
     return queryset

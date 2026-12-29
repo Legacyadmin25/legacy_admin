@@ -286,7 +286,7 @@ def _maybe_enhance_with_llm(query: str, user, base_filters: dict) -> Optional[di
     system_instruction = (
         "Convert a plain-English funeral policy search query into JSON filter fields. "
         f"Today is {today_str}. "
-        "Allowed status: active, waiting, grace, lapsed, cancelled, claimed. "
+        "Allowed status: draft, active, waiting, grace, lapsed, cancelled, claimed. "
         "Allowed payment_method: DEBIT_ORDER, EFT, EASYPAY. "
         "Allowed has_dependents / has_spouse: yes, no, or empty. "
         f"Accessible branches: {branches[:20]}. Accessible schemes: {schemes[:20]}. "

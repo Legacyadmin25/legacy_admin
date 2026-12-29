@@ -293,6 +293,7 @@
                   {% elif pol.status == 'grace' %}bg-amber-100 text-amber-800
                   {% elif pol.status == 'lapsed' %}bg-orange-100 text-orange-800
                   {% elif pol.status == 'cancelled' %}bg-rose-100 text-rose-800
+                  {% elif pol.status == 'draft' %}bg-slate-100 text-slate-700 ring-1 ring-inset ring-slate-300
                   {% else %}bg-gray-100 text-gray-800{% endif %}">
                   {{ pol.get_status_display }}
                 </span>

@@ -102,7 +102,7 @@ def _classify_outstanding_policies(user, *, year: int, month: int, scheme_id=Non
             Policy,
         )
         .filter(is_complete=True)
-        .exclude(status='cancelled')
+        .exclude(status__in=['cancelled', 'claimed', 'draft'])
     )
     if scheme_id:
         qs = qs.filter(scheme_id=scheme_id)
@@ -462,7 +462,7 @@ def mark_policies_lapsed(request):
             Policy,
         )
         .filter(pk__in=raw_ids)
-        .exclude(status__in=['cancelled', 'lapsed'])
+        .exclude(status__in=['cancelled', 'lapsed', 'claimed', 'draft'])
     )
 
     updated = 0
