@@ -6,13 +6,14 @@ Idempotent Django management command to set up MALOY FUNERAL PTY LTD under the T
   3. Allocates all active TFSG CLIENTELE master plans with:
        - UW & Binder rates copied verbatim from the master template
        - Wholesale Rate = round(Master Wholesale * (1 + markup_pct / 100))  [default +20%]
-       - Initial Retail Rate = Maloy Wholesale Rate so the manager can add his own retail markup
-       - Paid PlanMemberTier rows also marked up by +markup_pct (included R0.00 tiers stay R0.00)
-     On re-runs, any custom retail selling price >= Maloy wholesale is preserved.
+       - Retail Rate = round(Maloy Wholesale * (1 + retail_markup_pct / 100))  [default +50%]
+       - Paid PlanMemberTier rows also marked up (included R0.00 tiers stay R0.00)
+     On re-runs, any custom retail selling price >= calculated Maloy retail is preserved.
 
 Usage (dry-run by default):
   python manage.py setup_maloy_funeral_scheme
   python manage.py setup_maloy_funeral_scheme --apply
+  python manage.py setup_maloy_funeral_scheme --apply --output-xlsx /tmp/Maloy_Funeral_Retail_Rates.xlsx
   python manage.py setup_maloy_funeral_scheme --apply --reset-password
 """
 
@@ -20,12 +21,17 @@ from __future__ import annotations
 
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from pathlib import Path
+import re
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.db.models import Q
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
 
 from accounts.management.commands.import_tfsg_scheme_users import _generate_temp_password
 from branches.models import Branch
@@ -41,6 +47,221 @@ MANAGER_EMAIL = 'maloyfuneral@gmail.com'
 MANAGER_PHONE = '0643575538'
 ROLE_GROUP = 'Scheme Manager'
 DEFAULT_WHOLESALE_MARKUP_PCT = Decimal('20')
+DEFAULT_RETAIL_MARKUP_PCT = Decimal('50')
+
+_CATEGORY_ORDER: tuple[tuple[str, str, str], ...] = (
+    ('CNTSM', 'Single Member', 'Main Member only'),
+    ('CNTMC', 'Member + Children', 'Main Member + up to 6 Children (under 21)'),
+    ('CNTMS', 'Member + Spouse', 'Main Member + 1 Spouse'),
+    ('CNTFAM', 'Family Plan', 'Main Member + 1 Spouse + up to 6 Children (under 21)'),
+    ('CNTM6', 'Member + 6', 'Main Member + up to 6 Extended Family Members'),
+    ('CNTM9', 'Member + 9', 'Main Member + up to 9 Extended Family Members'),
+    ('CNTM13', 'Member + 13', 'Main Member + up to 13 Extended Family Members'),
+    ('CNTM15', 'Member + 15', 'Main Member + up to 15 Extended Family Members'),
+)
+_AGE_BANDS: tuple[tuple[str, str], ...] = (
+    ('1864', '18 - 64'),
+    ('6574', '65 - 74'),
+    ('7584', '75 - 84'),
+)
+_COVERS: tuple[tuple[str, int], ...] = (
+    ('R5K', 5000),
+    ('R10K', 10000),
+    ('R15K', 15000),
+    ('R20K', 20000),
+    ('R25K', 25000),
+    ('R30K', 30000),
+)
+_CODE_RE = re.compile(r'^(CNTM15|CNTM13|CNTM9|CNTM6|CNTFAM|CNTMS|CNTMC|CNTSM)(1864|6574|7584)(R\d+K)$')
+
+
+def build_marketing_rate_card_workbook(
+    rate_rows: list[tuple[str, str, Decimal]],
+    output_path: Path,
+    *,
+    scheme_name: str = SCHEME_NAME,
+) -> None:
+    """
+    Build a strictly marketing-safe Excel workbook containing ONLY retail selling prices.
+    `rate_rows`: list of (template_code, plan_name, retail_premium).
+    Never includes UW premium, binder rate, base wholesale, or internal markup columns.
+    """
+    wb = Workbook()
+
+    # Palette
+    navy_fill = PatternFill(fill_type='solid', fgColor='1B365D')
+    slate_fill = PatternFill(fill_type='solid', fgColor='2E5077')
+    sub_fill = PatternFill(fill_type='solid', fgColor='EEF2F7')
+    zebra_fill = PatternFill(fill_type='solid', fgColor='F8FAFC')
+    white_bold_16 = Font(bold=True, size=15, color='FFFFFF')
+    white_bold_11 = Font(bold=True, size=11, color='FFFFFF')
+    white_sub = Font(italic=True, size=10, color='E2E8F0')
+    cat_font = Font(bold=True, size=12, color='1B365D')
+    note_font = Font(italic=True, size=9, color='475569')
+    bold_font = Font(bold=True, size=10, color='0F172A')
+    normal_font = Font(size=10, color='0F172A')
+    thin_side = Side(style='thin', color='CBD5E1')
+    cell_border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
+
+    # Index rates by code
+    by_code: dict[str, tuple[str, Decimal]] = {
+        (code or '').strip().upper(): (name, _q2(retail))
+        for code, name, retail in rate_rows
+    }
+
+    # --- Sheet 1: Retail Rate Card ---
+    ws_card = wb.active
+    ws_card.title = 'Retail Rate Card'
+    ws_card.views.sheetView[0].showGridLines = False
+
+    ws_card.merge_cells('A1:G1')
+    c_title = ws_card['A1']
+    c_title.value = f'{scheme_name} — MONTHLY RETAIL RATE CARD'
+    c_title.fill = navy_fill
+    c_title.font = white_bold_16
+    c_title.alignment = Alignment(horizontal='center', vertical='center')
+    ws_card.row_dimensions[1].height = 34
+
+    ws_card.merge_cells('A2:G2')
+    c_sub = ws_card['A2']
+    c_sub.value = 'Monthly retail premiums per cover amount and main member age band (for marketing material)'
+    c_sub.fill = slate_fill
+    c_sub.font = white_sub
+    c_sub.alignment = Alignment(horizontal='center', vertical='center')
+    ws_card.row_dimensions[2].height = 20
+
+    row_ptr = 4
+    for prefix, cat_title, cat_desc in _CATEGORY_ORDER:
+        ws_card.merge_cells(start_row=row_ptr, start_column=1, end_row=row_ptr, end_column=7)
+        c_cat = ws_card.cell(row=row_ptr, column=1, value=cat_title.upper())
+        c_cat.font = cat_font
+        c_cat.fill = sub_fill
+        c_cat.alignment = Alignment(horizontal='left', vertical='center', indent=1)
+        for col in range(1, 8):
+            ws_card.cell(row=row_ptr, column=col).border = cell_border
+        ws_card.row_dimensions[row_ptr].height = 22
+        row_ptr += 1
+
+        ws_card.merge_cells(start_row=row_ptr, start_column=1, end_row=row_ptr, end_column=7)
+        c_desc = ws_card.cell(row=row_ptr, column=1, value=cat_desc)
+        c_desc.font = note_font
+        c_desc.alignment = Alignment(horizontal='left', vertical='center', indent=1)
+        ws_card.row_dimensions[row_ptr].height = 16
+        row_ptr += 1
+
+        # Table header
+        hdr_age = ws_card.cell(row=row_ptr, column=1, value='Age Band')
+        hdr_age.fill = slate_fill
+        hdr_age.font = white_bold_11
+        hdr_age.alignment = Alignment(horizontal='center', vertical='center')
+        hdr_age.border = cell_border
+        for idx, (_, cover_val) in enumerate(_COVERS, start=2):
+            hc = ws_card.cell(row=row_ptr, column=idx, value=f'R{cover_val:,.0f}'.replace(',', ' '))
+            hc.fill = slate_fill
+            hc.font = white_bold_11
+            hc.alignment = Alignment(horizontal='center', vertical='center')
+            hc.border = cell_border
+        ws_card.row_dimensions[row_ptr].height = 22
+        row_ptr += 1
+
+        for band_idx, (age_key, age_label) in enumerate(_AGE_BANDS):
+            ac = ws_card.cell(row=row_ptr, column=1, value=age_label)
+            ac.font = bold_font
+            ac.alignment = Alignment(horizontal='center', vertical='center')
+            ac.border = cell_border
+            if band_idx % 2 == 1:
+                ac.fill = zebra_fill
+            for col_idx, (cov_key, _) in enumerate(_COVERS, start=2):
+                code = f'{prefix}{age_key}{cov_key}'
+                entry = by_code.get(code)
+                vc = ws_card.cell(
+                    row=row_ptr,
+                    column=col_idx,
+                    value=int(entry[1]) if entry is not None else None,
+                )
+                vc.font = normal_font
+                vc.number_format = '"R "#,##0'
+                vc.alignment = Alignment(horizontal='center', vertical='center')
+                vc.border = cell_border
+                if band_idx % 2 == 1:
+                    vc.fill = zebra_fill
+            ws_card.row_dimensions[row_ptr].height = 20
+            row_ptr += 1
+
+        row_ptr += 1  # Blank spacer between category blocks
+
+    ws_card.column_dimensions['A'].width = 16
+    for col_idx in range(2, 8):
+        ws_card.column_dimensions[get_column_letter(col_idx)].width = 14
+    ws_card.freeze_panes = 'A3'
+
+    # --- Sheet 2: Full Plan Schedule ---
+    ws_sched = wb.create_sheet(title='Full Plan Schedule')
+    sched_headers = [
+        'Category',
+        'Plan Code',
+        'Plan Name',
+        'Age Band',
+        'Cover Amount',
+        'Monthly Retail Premium',
+    ]
+    for col_idx, header in enumerate(sched_headers, start=1):
+        hc = ws_sched.cell(row=1, column=col_idx, value=header)
+        hc.fill = navy_fill
+        hc.font = white_bold_11
+        hc.alignment = Alignment(horizontal='center' if col_idx >= 4 else 'left', vertical='center')
+        hc.border = cell_border
+    ws_sched.row_dimensions[1].height = 24
+
+    cat_map = {prefix: title for prefix, title, _ in _CATEGORY_ORDER}
+    age_map = dict(_AGE_BANDS)
+    cov_map = dict(_COVERS)
+    cat_rank = {prefix: idx for idx, (prefix, _, _) in enumerate(_CATEGORY_ORDER)}
+    age_rank = {key: idx for idx, (key, _) in enumerate(_AGE_BANDS)}
+
+    ordered_entries: list[tuple[tuple[int, int, int, str], str, str, str, str, int, Decimal]] = []
+    for code, (pname, retail) in by_code.items():
+        m = _CODE_RE.match(code)
+        if m:
+            prefix, age_key, cov_key = m.groups()
+            cat_label = cat_map.get(prefix, 'Other')
+            age_label = age_map.get(age_key, age_key)
+            cover_amt = cov_map.get(cov_key, 0)
+            sort_key = (cat_rank.get(prefix, 99), age_rank.get(age_key, 99), cover_amt, code)
+        else:
+            cat_label = 'Other'
+            age_label = ''
+            cover_amt = 0
+            sort_key = (99, 99, 0, code)
+        ordered_entries.append((sort_key, cat_label, code, pname, age_label, cover_amt, retail))
+
+    ordered_entries.sort(key=lambda item: item[0])
+
+    for idx, (_, cat_label, code, pname, age_label, cover_amt, retail) in enumerate(ordered_entries, start=2):
+        row_vals = [cat_label, code, pname, age_label, cover_amt, float(retail)]
+        for col_idx, val in enumerate(row_vals, start=1):
+            cell = ws_sched.cell(row=idx, column=col_idx, value=val)
+            cell.font = normal_font
+            cell.border = cell_border
+            if idx % 2 == 1:
+                cell.fill = zebra_fill
+            if col_idx == 4:
+                cell.alignment = Alignment(horizontal='center', vertical='center')
+            elif col_idx == 5:
+                cell.number_format = '"R "#,##0'
+                cell.alignment = Alignment(horizontal='right', vertical='center')
+            elif col_idx == 6:
+                cell.number_format = '"R "#,##0'
+                cell.font = bold_font
+                cell.alignment = Alignment(horizontal='right', vertical='center')
+
+    ws_sched.freeze_panes = 'A2'
+    ws_sched.auto_filter.ref = f'A1:F{max(2, len(ordered_entries) + 1)}'
+    for col_idx, width in enumerate((22, 18, 52, 12, 16, 24), start=1):
+        ws_sched.column_dimensions[get_column_letter(col_idx)].width = width
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(output_path)
 
 
 def _q2(value: Decimal) -> Decimal:
@@ -130,7 +351,7 @@ def _find_existing_scheme_plan(
 class Command(BaseCommand):
     help = (
         'Create/sync MALOY FUNERAL PTY LTD under TFSG with Scheme Manager Quinton Mac Pherson '
-        'and allocate all active CLIENTELE master plans at Clientele Wholesale + 20%.'
+        'and allocate all active CLIENTELE master plans at Wholesale (+20%) and Retail (+50% above wholesale).'
     )
 
     def add_arguments(self, parser):
@@ -143,6 +364,16 @@ class Command(BaseCommand):
             '--markup-pct',
             default='20',
             help='Percentage added on top of Clientele wholesale rate (default: 20).',
+        )
+        parser.add_argument(
+            '--retail-markup-pct',
+            default='50',
+            help='Percentage added on top of Maloy wholesale rate to set retail (default: 50).',
+        )
+        parser.add_argument(
+            '--output-xlsx',
+            default='',
+            help='Optional file path to export a marketing-ready Retail Rate Card Excel workbook.',
         )
         parser.add_argument(
             '--apply',
@@ -159,12 +390,22 @@ class Command(BaseCommand):
         branch_name = (options['branch'] or 'TFSG').strip()
         apply = bool(options['apply'])
         reset_password = bool(options['reset_password'])
+        output_xlsx = (options['output_xlsx'] or '').strip()
         try:
             markup_pct = Decimal(str(options['markup_pct']).strip())
         except (InvalidOperation, ValueError) as exc:
             raise CommandError(f'Invalid --markup-pct value: {options["markup_pct"]!r}') from exc
         if markup_pct < Decimal('0'):
             raise CommandError('--markup-pct must be >= 0.')
+
+        try:
+            retail_markup_pct = Decimal(str(options['retail_markup_pct']).strip())
+        except (InvalidOperation, ValueError) as exc:
+            raise CommandError(
+                f'Invalid --retail-markup-pct value: {options["retail_markup_pct"]!r}'
+            ) from exc
+        if retail_markup_pct < Decimal('0'):
+            raise CommandError('--retail-markup-pct must be >= 0.')
 
         branch = (
             Branch.objects.filter(name__iexact=branch_name).first()
@@ -192,7 +433,8 @@ class Command(BaseCommand):
         self.stdout.write(
             self.style.NOTICE(
                 f'=== MALOY FUNERAL Setup ({mode}) | Branch: {branch.name} (id={branch.pk}) '
-                f'| Wholesale Markup: +{markup_pct}% | CLIENTELE Masters: {len(master_plans)} ==='
+                f'| Wholesale Markup: +{markup_pct}% | Retail Markup: +{retail_markup_pct}% '
+                f'| CLIENTELE Masters: {len(master_plans)} ==='
             )
         )
 
@@ -206,6 +448,7 @@ class Command(BaseCommand):
         updated_member_tiers = 0
         created_legacy_tiers = 0
         sample_rows: list[tuple[str, str, Decimal, Decimal, Decimal, Decimal, Decimal]] = []
+        export_rate_rows: list[tuple[str, str, Decimal]] = []
 
         with transaction.atomic():
             # 1. Scheme create / sync
@@ -338,6 +581,7 @@ class Command(BaseCommand):
                 eff_binder = _q2(source.effective_binder_rate)
                 base_ws = _q2(source.effective_wholesale_rate)
                 maloy_ws = calc_wholesale_with_markup(base_ws, markup_pct)
+                maloy_retail = calc_wholesale_with_markup(maloy_ws, retail_markup_pct)
 
                 existing = _find_existing_scheme_plan(source, by_master_id, by_code, by_name)
 
@@ -362,13 +606,13 @@ class Command(BaseCommand):
                         existing.wholesale_rate = maloy_ws
                         p_fields.append('wholesale_rate')
 
-                    # Preserve custom retail price if >= new Maloy wholesale; only raise if below.
+                    # Preserve custom retail price if strictly above calculated Maloy retail; raise if below.
                     cur_retail = _q2(existing.effective_retail_rate)
-                    if cur_retail < maloy_ws:
-                        existing.premium = maloy_ws
-                        existing.main_premium = maloy_ws
+                    if cur_retail < maloy_retail:
+                        existing.premium = maloy_retail
+                        existing.main_premium = maloy_retail
                         p_fields.extend(['premium', 'main_premium'])
-                        final_retail = maloy_ws
+                        final_retail = maloy_retail
                     else:
                         final_retail = cur_retail
 
@@ -387,16 +631,16 @@ class Command(BaseCommand):
                         t_key = (src_tier.user_type, src_tier.age_from, src_tier.age_to, _q2(src_tier.cover))
                         src_t_ws = _q2(src_tier.wholesale_rate)
                         new_t_ws = calc_wholesale_with_markup(src_t_ws, markup_pct) if src_t_ws > 0 else Decimal('0.00')
+                        new_t_retail = calc_wholesale_with_markup(new_t_ws, retail_markup_pct) if new_t_ws > 0 else Decimal('0.00')
                         cur_tier = existing_tiers.get(t_key)
                         if cur_tier is None:
-                            new_t_prem = new_t_ws if new_t_ws > 0 else Decimal('0.00')
                             PlanMemberTier.objects.create(
                                 plan=existing,
                                 user_type=src_tier.user_type,
                                 age_from=src_tier.age_from,
                                 age_to=src_tier.age_to,
                                 cover=src_tier.cover,
-                                premium=new_t_prem,
+                                premium=new_t_retail,
                                 underwriter_cover=src_tier.underwriter_cover,
                                 underwriter_premium=src_tier.underwriter_premium,
                                 binder_rate=src_tier.binder_rate,
@@ -415,14 +659,14 @@ class Command(BaseCommand):
                             if _q2(cur_tier.wholesale_rate) != new_t_ws:
                                 cur_tier.wholesale_rate = new_t_ws
                                 t_fields.append('wholesale_rate')
-                            if new_t_ws > 0 and _q2(cur_tier.premium) < new_t_ws:
-                                cur_tier.premium = new_t_ws
+                            if new_t_retail > 0 and _q2(cur_tier.premium) < new_t_retail:
+                                cur_tier.premium = new_t_retail
                                 t_fields.append('premium')
                             if t_fields:
                                 cur_tier.save(update_fields=t_fields)
                                 updated_member_tiers += 1
                 else:
-                    final_retail = maloy_ws
+                    final_retail = maloy_retail
                     new_plan = Plan.objects.create(
                         name=(source.name or '').strip(),
                         plan_type_group=source.plan_type_group,
@@ -439,8 +683,8 @@ class Command(BaseCommand):
                         min_age=source.min_age,
                         max_age=source.max_age,
                         main_cover=source.main_cover,
-                        main_premium=maloy_ws,
-                        premium=maloy_ws,
+                        main_premium=maloy_retail,
+                        premium=maloy_retail,
                         main_uw_cover=source.main_uw_cover,
                         main_uw_premium=eff_uw,
                         binder_rate=eff_binder,
@@ -478,7 +722,7 @@ class Command(BaseCommand):
                     for src_tier in member_tiers_by_master.get(source.pk, ()):
                         src_t_ws = _q2(src_tier.wholesale_rate)
                         new_t_ws = calc_wholesale_with_markup(src_t_ws, markup_pct) if src_t_ws > 0 else Decimal('0.00')
-                        new_t_prem = new_t_ws if new_t_ws > 0 else Decimal('0.00')
+                        new_t_retail = calc_wholesale_with_markup(new_t_ws, retail_markup_pct) if new_t_ws > 0 else Decimal('0.00')
                         mt_batch.append(
                             PlanMemberTier(
                                 plan=new_plan,
@@ -486,7 +730,7 @@ class Command(BaseCommand):
                                 age_from=src_tier.age_from,
                                 age_to=src_tier.age_to,
                                 cover=src_tier.cover,
-                                premium=new_t_prem,
+                                premium=new_t_retail,
                                 underwriter_cover=src_tier.underwriter_cover,
                                 underwriter_premium=src_tier.underwriter_premium,
                                 binder_rate=src_tier.binder_rate,
@@ -517,6 +761,7 @@ class Command(BaseCommand):
                         PlanTier.objects.bulk_create(lt_batch, batch_size=200)
                         created_legacy_tiers += len(lt_batch)
 
+                export_rate_rows.append((code, (source.name or '').strip(), final_retail))
                 if len(sample_rows) < 15:
                     sample_rows.append(
                         (code or '-', source.name, eff_uw, eff_binder, base_ws, maloy_ws, final_retail)
@@ -550,11 +795,23 @@ class Command(BaseCommand):
                     f'{base_ws:>8.2f} | {maloy_ws:>8.2f} | {retail:>8.2f}'
                 )
 
+        if output_xlsx:
+            xlsx_path = Path(output_xlsx)
+            build_marketing_rate_card_workbook(
+                export_rate_rows,
+                xlsx_path,
+                scheme_name=SCHEME_NAME,
+            )
+            self.stdout.write(
+                self.style.SUCCESS(f'\nMarketing Retail Rate Card Excel written to: {xlsx_path}')
+            )
+
         if apply:
             self.stdout.write(
                 self.style.SUCCESS(
                     f'\nAPPLIED: {SCHEME_NAME} configured under "{branch.name}" '
-                    f'with {created_plans + updated_plans + unchanged_plans} CLIENTELE plans (+{markup_pct}% wholesale).'
+                    f'with {created_plans + updated_plans + unchanged_plans} CLIENTELE plans '
+                    f'(+{markup_pct}% wholesale, +{retail_markup_pct}% retail).'
                 )
             )
         else:

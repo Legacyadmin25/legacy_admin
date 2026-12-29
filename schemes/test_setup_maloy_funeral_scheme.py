@@ -1,10 +1,13 @@
 from decimal import Decimal
 from io import StringIO
+from pathlib import Path
 import re
+import tempfile
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.test import TestCase
+from openpyxl import load_workbook
 
 from branches.models import Bank, Branch
 from schemes.management.commands.setup_maloy_funeral_scheme import (
@@ -222,40 +225,83 @@ class SetupMaloyFuneralSchemeTests(TestCase):
         self.assertEqual(plans['CNTSM1864R10K'].main_uw_premium, Decimal('15.00'))
         self.assertEqual(plans['CNTSM1864R10K'].binder_rate, Decimal('17.00'))
         self.assertEqual(plans['CNTSM1864R10K'].wholesale_rate, Decimal('40.00'))
-        self.assertEqual(plans['CNTSM1864R10K'].premium, Decimal('40.00'))
-        self.assertEqual(plans['CNTSM1864R10K'].main_premium, Decimal('40.00'))
+        self.assertEqual(plans['CNTSM1864R10K'].premium, Decimal('60.00'))
+        self.assertEqual(plans['CNTSM1864R10K'].main_premium, Decimal('60.00'))
 
         self.assertEqual(plans['CNTSM1864R15K'].wholesale_rate, Decimal('59.00'))
+        self.assertEqual(plans['CNTSM1864R15K'].premium, Decimal('89.00'))
         self.assertEqual(plans['CNTSM1864R20K'].wholesale_rate, Decimal('80.00'))
+        self.assertEqual(plans['CNTSM1864R20K'].premium, Decimal('120.00'))
 
         tiers = {t.user_type: t for t in PlanMemberTier.objects.filter(plan=plans['CNTSM1864R10K'])}
         self.assertEqual(tiers['child'].wholesale_rate, Decimal('0.00'))
         self.assertEqual(tiers['child'].premium, Decimal('0.00'))
         self.assertEqual(tiers['extended'].wholesale_rate, Decimal('40.00'))
-        self.assertEqual(tiers['extended'].premium, Decimal('40.00'))
+        self.assertEqual(tiers['extended'].premium, Decimal('60.00'))
 
-        # Simulate manager setting custom retail price and re-running idempotently
+        # Simulate manager setting higher custom retail price and re-running idempotently
         p10 = plans['CNTSM1864R10K']
-        p10.premium = Decimal('75.00')
-        p10.main_premium = Decimal('75.00')
+        p10.premium = Decimal('95.00')
+        p10.main_premium = Decimal('95.00')
         p10.save(update_fields=['premium', 'main_premium'])
 
         ext_tier = tiers['extended']
-        ext_tier.premium = Decimal('65.00')
+        ext_tier.premium = Decimal('75.00')
         ext_tier.save(update_fields=['premium'])
 
-        out2 = StringIO()
-        call_command('setup_maloy_funeral_scheme', '--apply', stdout=out2)
-        output2 = out2.getvalue()
-        self.assertIn('<UNCHANGED - EXISTING USER>', output2)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            xlsx_out = Path(tmpdir) / 'maloy_rates.xlsx'
+            out2 = StringIO()
+            call_command(
+                'setup_maloy_funeral_scheme',
+                '--apply',
+                '--output-xlsx',
+                str(xlsx_out),
+                stdout=out2,
+            )
+            output2 = out2.getvalue()
+            self.assertIn('<UNCHANGED - EXISTING USER>', output2)
+            self.assertTrue(xlsx_out.exists())
+            wb = load_workbook(xlsx_out)
+            self.assertEqual(wb.sheetnames, ['Retail Rate Card', 'Full Plan Schedule'])
+            all_text = ' '.join(
+                str(cell.value or '')
+                for ws in wb.worksheets
+                for row in ws.iter_rows()
+                for cell in row
+            ).lower()
+            for forbidden in ('underwriter', 'binder', 'wholesale', 'markup'):
+                self.assertNotIn(forbidden, all_text)
 
         user.refresh_from_db()
         self.assertTrue(user.check_password(temp_pw))
         p10.refresh_from_db()
         self.assertEqual(p10.wholesale_rate, Decimal('40.00'))
-        self.assertEqual(p10.premium, Decimal('75.00'))
-        self.assertEqual(p10.main_premium, Decimal('75.00'))
+        self.assertEqual(p10.premium, Decimal('95.00'))
+        self.assertEqual(p10.main_premium, Decimal('95.00'))
         ext_tier.refresh_from_db()
         self.assertEqual(ext_tier.wholesale_rate, Decimal('40.00'))
-        self.assertEqual(ext_tier.premium, Decimal('65.00'))
+        self.assertEqual(ext_tier.premium, Decimal('75.00'))
         self.assertEqual(Plan.objects.filter(scheme=scheme, is_master_template=False).count(), 3)
+
+    def test_upgrades_existing_wholesale_only_retail_to_50pct_markup(self):
+        # First simulate the previous run where retail equaled Maloy wholesale (+0% retail)
+        call_command('setup_maloy_funeral_scheme', '--retail-markup-pct', '0', '--apply', stdout=StringIO())
+        scheme = Scheme.objects.get(name=SCHEME_NAME)
+        p10 = Plan.objects.get(scheme=scheme, template_code='CNTSM1864R10K')
+        p15 = Plan.objects.get(scheme=scheme, template_code='CNTSM1864R15K')
+        self.assertEqual(p10.premium, Decimal('40.00'))
+        self.assertEqual(p15.premium, Decimal('59.00'))
+
+        # Re-run with default +50% retail markup
+        call_command('setup_maloy_funeral_scheme', '--apply', stdout=StringIO())
+        p10.refresh_from_db()
+        p15.refresh_from_db()
+        self.assertEqual(p10.wholesale_rate, Decimal('40.00'))
+        self.assertEqual(p10.premium, Decimal('60.00'))
+        self.assertEqual(p10.main_premium, Decimal('60.00'))
+        self.assertEqual(p15.wholesale_rate, Decimal('59.00'))
+        self.assertEqual(p15.premium, Decimal('89.00'))
+        ext_tier = PlanMemberTier.objects.get(plan=p10, user_type='extended')
+        self.assertEqual(ext_tier.wholesale_rate, Decimal('40.00'))
+        self.assertEqual(ext_tier.premium, Decimal('60.00'))
