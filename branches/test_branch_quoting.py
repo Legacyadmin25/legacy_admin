@@ -345,6 +345,11 @@ class BranchBookQuotingTests(TestCase):
             # Case 4: Future DOB typo (2027/07/18) with valid SA ID 2607185770088 -> corrected to 2026-07-18 (Child)
             'FUT-1\tA Main member\tLebogang\tNomvolo\t9210215613080\t1992/10/21\t15000',
             'FUT-1\t\tKeatlegile\tMosiamole\t2607185770088\t2027/07/18\t15000',
+            # Case 5: Exact age-21 cutoff regardless of Member Type (<21 Child, 21+ Extended)
+            'AGE-1\tA Main member\tThuli\tDube\t8001010000081\t1980-01-01\t15000',
+            'AGE-1\tExtended Family\tTwentyYearOld\tDube\t0605105619080\t2006-05-10\t15000',
+            'AGE-1\tChild\tTwentyOneChild\tDube\t\t2005-09-05\t15000',
+            'AGE-1\t\tTwentyOneBlank\tDube\t\t2005-01-01\t15000',
         ])
 
         parsed = parse_quote_input(raw_text=tsv)
@@ -371,6 +376,12 @@ class BranchBookQuotingTests(TestCase):
         self.assertEqual(by_ref['FUT-1']['children_count'], 1)
         self.assertEqual(len(by_ref['FUT-1']['extended_members']), 0)
         self.assertTrue(any('Future Date of Birth corrected' in n for n in by_ref['FUT-1']['parse_notes']))
+
+        # Case 5 assertions: strict <21 cutoff regardless of Member Type label
+        self.assertEqual(by_ref['AGE-1']['children_count'], 1)
+        self.assertEqual(len(by_ref['AGE-1']['extended_members']), 2)
+        self.assertTrue(any('classified as Child' in n for n in by_ref['AGE-1']['parse_notes']))
+        self.assertTrue(any('21+' in n and 'Extended Family' in n for n in by_ref['AGE-1']['parse_notes']))
 
         # Quote against CLIENTELE 6m and verify FAM-1 -> CNTFAM (R97) and SP-1 -> CNTMCH (R62)
         quote = BranchBookQuote.objects.create(

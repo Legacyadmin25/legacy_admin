@@ -186,10 +186,10 @@ def build_quote_template_workbook() -> Workbook:
     instructions = [
         ('How to Use', 'Replace the sample rows on the "Quote Data" sheet and either upload this .xlsx/.csv file OR copy-paste the rows directly into the Book Quoting tab.'),
         ('Columns', 'Policy Number | Member Type | Name | Surname | ID Number | Date of Birth | Cover Amount'),
-        ('Member Type', 'Accepted values: Main Member, Spouse, Child, Extended Family (variations like Main, Dep, Parent, Mother, Father, Brother, Sister are recognized automatically). If left blank on dependent rows, age 0–21 is automatically classified as Child and over 21 as Extended Family.'),
+        ('Member Type', 'Accepted values: Main Member, Spouse, Child, Extended Family (variations like Main, Dep, Parent, Mother, Father, Brother, Sister are recognized automatically). For non-main, non-spouse dependents, anyone aged under 21 (0–20) is quoted as Child and 21 or over as Extended Family regardless of Member Type.'),
         ('ID Number', 'Optional when Date of Birth is provided. Accepts a 13-digit SA ID number (stored as text in Excel and auto-masked on save — raw IDs are never stored).'),
         ('Date of Birth', 'Optional when a 13-digit SA ID is provided. Accepts a Date of Birth (YYYY-MM-DD or DD/MM/YYYY) or an integer Age (e.g. 42).'),
-        ('Automatic Rules', 'Blank Member Type rows aged 0–21 are classified as Child and over 21 as Extended Family. Children aged over 21 are automatically reclassified as Extended Family. Extra spouses beyond 1 are counted as Extended Family. If an exact cover band is unavailable, the next higher cover band is used and flagged.'),
+        ('Automatic Rules', 'Any non-main, non-spouse dependent aged under 21 (0–20) is quoted as Child, and 21 or over is quoted as Extended Family (regardless of Member Type). Extra spouses beyond 1 are counted as Extended Family. If an exact cover band is unavailable, the next higher cover band is used and flagged.'),
         ('Retention (POPIA)', 'Quotes not marked as Taken Up are automatically deleted after 3 months (90 days). Raw 13-digit SA ID numbers are masked immediately when quoted.'),
     ]
     for idx, (label, text) in enumerate(instructions, start=3):
@@ -453,24 +453,23 @@ def parse_quote_input(*, raw_text: str = '', uploaded_file=None) -> list[dict]:
                 else:
                     extended_members.append({'age': r_age, 'cover': float(r_cover or main_cov)})
                     parse_notes.append('Extra spouse counted as Extended Family.')
-            elif r_role == 'child':
-                if r_age is not None and r_age > 21:
-                    extended_members.append({'age': r_age, 'cover': float(r_cover or main_cov)})
-                    parse_notes.append(f'Child age {r_age} (>21) reclassified as Extended Family.')
-                else:
-                    children_count += 1
-            elif r_role == '':
-                if r_age is not None and 0 <= r_age <= 21:
-                    children_count += 1
+            elif r_age is not None and 0 <= r_age < 21:
+                children_count += 1
+                if r_role == '':
                     auto_child_count += 1
-                else:
-                    extended_members.append({'age': r_age, 'cover': float(r_cover)})
+                elif r_role != 'child':
+                    parse_notes.append(f'Dependent age {r_age} (<21) classified as Child.')
+            elif r_age is not None and r_age >= 21:
+                extended_members.append({'age': r_age, 'cover': float(r_cover or main_cov)})
+                if r_role == 'child':
+                    parse_notes.append(f'Child age {r_age} (21+) reclassified as Extended Family.')
+            elif r_role == 'child':
+                children_count += 1
             else:
-                # Explicit extended, or a second 'main' row on the same policy
-                extended_members.append({'age': r_age, 'cover': float(r_cover)})
+                extended_members.append({'age': None, 'cover': float(r_cover or main_cov)})
 
         if auto_child_count > 0:
-            parse_notes.append(f'{auto_child_count} blank-type dependent(s) age <= 21 auto-classified as Child.')
+            parse_notes.append(f'{auto_child_count} blank-type dependent(s) under 21 auto-classified as Child.')
         if any_future_dob_fixed:
             parse_notes.append('Future Date of Birth corrected from SA ID.')
 
