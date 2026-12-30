@@ -270,6 +270,107 @@ def paid_policies_input(request, batch_id=None):
     })
 
 
+def allocate_batch_entry_with_sub_policies(
+    batch: PaidPolicyBatch,
+    entry: PaidPolicyEntry,
+    *,
+    user=None,
+) -> tuple[int, int, int, list[dict]]:
+    """
+    Allocate a matched PaidPolicyEntry AND any active linked split sub-policies
+    (-1/-2, /1//2, or parent_policy) for `batch.coverage_month`.
+    Prevents double-allocation per (policy, coverage_month).
+
+    Returns (primary_created, sub_created, skipped, created_details).
+    """
+    cover_month = normalize_coverage_month(batch.coverage_month)
+    primary = entry.matched_policy
+    if not primary:
+        return 0, 0, 0, []
+
+    related_subs = [
+        s
+        for s in find_related_sub_policies(primary)
+        if s.pk != primary.pk and s.status not in ('cancelled', 'claimed', 'lapsed', 'draft')
+    ]
+    targets = [(primary, True)] + [(s, False) for s in related_subs]
+
+    primary_created = 0
+    sub_created = 0
+    skipped = 0
+    created_details: list[dict] = []
+    primary_payment = entry.allocated_payment
+
+    for pol, is_primary in targets:
+        already_allocated = PaymentAllocation.objects.filter(
+            policy=pol,
+            coverage_month=cover_month,
+            allocation_status='ALLOCATED',
+        ).exists()
+        if already_allocated:
+            skipped += 1
+            continue
+
+        if is_primary:
+            amount = entry.amount_override if entry.amount_override is not None else get_policy_monthly_premium(pol)
+            ref_no = f'BATCH-{batch.pk}-{entry.raw_policy_number}'
+            note_txt = f'Allocated via Paid Policies Batch #{batch.pk} ({cover_month:%Y-%m})'
+        else:
+            amount = get_policy_monthly_premium(pol)
+            ref_no = f'BATCH-{batch.pk}-{pol.effective_policy_number}'
+            note_txt = (
+                f'Allocated via Paid Policies Batch #{batch.pk} ({cover_month:%Y-%m}) '
+                f'— linked sub-policy of {primary.effective_policy_number}'
+            )
+
+        payment = Payment.objects.create(
+            member=pol.member,
+            policy=pol,
+            amount=amount,
+            date=batch.payment_date,
+            payment_method=batch.payment_method,
+            status='COMPLETED',
+            reference_number=ref_no,
+            notes=note_txt,
+            created_by=user,
+        )
+        payment.create_default_allocation(coverage_month=cover_month, created_by=user)
+        update_policy_status(pol)
+
+        if is_primary:
+            primary_payment = payment
+            primary_created += 1
+        else:
+            sub_created += 1
+
+        created_details.append({
+            'parent_policy_no': primary.effective_policy_number,
+            'policy_no': pol.effective_policy_number,
+            'is_primary': is_primary,
+            'member_name': pol.member.full_name if pol.member_id else '',
+            'plan_name': pol.plan.name if pol.plan_id else '',
+            'amount': amount,
+            'payment_id': payment.pk,
+        })
+
+    if primary_created or sub_created:
+        parts = []
+        if primary_payment is not None:
+            parts.append(f'Payment #{primary_payment.pk}')
+        total_subs = sub_created
+        if total_subs:
+            parts.append(f'+ {total_subs} sub-policy payment(s)')
+        entry.allocated_payment = primary_payment
+        entry.notes = f"Allocated ({' '.join(parts)})" if parts else 'Allocated'
+        entry.save(update_fields=['allocated_payment', 'notes'])
+    elif skipped:
+        if not entry.allocated_payment_id:
+            entry.notes = 'Already allocated for this coverage month'
+            entry.save(update_fields=['notes'])
+
+    return primary_created, sub_created, skipped, created_details
+
+
 @login_required
 def apply_paid_policy_batch(request, batch_id):
     if not can_view_reconciliation_report(request.user):
@@ -282,7 +383,8 @@ def apply_paid_policy_batch(request, batch_id):
         messages.info(request, f'Batch #{batch.pk} has already been allocated to the payment ledger.')
         return redirect('payments:paid_policies_batch', batch_id=batch.pk)
 
-    created_count = 0
+    primary_count = 0
+    sub_count = 0
     skipped_count = 0
     cover_month = normalize_coverage_month(batch.coverage_month)
 
@@ -290,46 +392,23 @@ def apply_paid_policy_batch(request, batch_id):
         for entry in batch.entries.filter(match_status='MATCHED', matched_policy__isnull=False).select_related(
             'matched_policy__member', 'matched_policy__plan', 'matched_policy__scheme'
         ):
-            policy = entry.matched_policy
-            # Prevent double allocation for the same policy & coverage month
-            already_allocated = PaymentAllocation.objects.filter(
-                policy=policy,
-                coverage_month=cover_month,
-                allocation_status='ALLOCATED',
-            ).exists()
-            if already_allocated:
-                skipped_count += 1
-                entry.notes = 'Already allocated for this coverage month'
-                entry.save(update_fields=['notes'])
-                continue
-
-            amount = entry.amount_override if entry.amount_override is not None else get_policy_monthly_premium(policy)
-            payment = Payment.objects.create(
-                member=policy.member,
-                policy=policy,
-                amount=amount,
-                date=batch.payment_date,
-                payment_method=batch.payment_method,
-                status='COMPLETED',
-                reference_number=f'BATCH-{batch.pk}-{entry.raw_policy_number}',
-                notes=f'Allocated via Paid Policies Batch #{batch.pk} ({cover_month:%Y-%m})',
-                created_by=request.user,
+            p_cnt, s_cnt, sk_cnt, _ = allocate_batch_entry_with_sub_policies(
+                batch,
+                entry,
+                user=request.user,
             )
-            payment.create_default_allocation(coverage_month=cover_month, created_by=request.user)
-            update_policy_status(policy)
-
-            entry.allocated_payment = payment
-            entry.notes = f'Allocated (Payment #{payment.pk})'
-            entry.save(update_fields=['allocated_payment', 'notes'])
-            created_count += 1
+            primary_count += p_cnt
+            sub_count += s_cnt
+            skipped_count += sk_cnt
 
         batch.status = 'APPLIED'
         batch.applied_at = timezone.now()
         batch.save(update_fields=['status', 'applied_at'])
 
+    sub_msg = f' (+ {sub_count} linked sub-policy payment(s))' if sub_count else ''
+    skip_msg = f' ({skipped_count} already allocated and skipped).' if skipped_count else '.'
     messages.success(
         request,
-        f'Batch #{batch.pk} applied: {created_count} payment(s) allocated for {cover_month:%B %Y}'
-        + (f' ({skipped_count} already allocated and skipped).' if skipped_count else '.'),
+        f'Batch #{batch.pk} applied: {primary_count} main payment(s){sub_msg} allocated for {cover_month:%B %Y}{skip_msg}',
     )
     return redirect('payments:paid_policies_batch', batch_id=batch.pk)

@@ -331,52 +331,60 @@ def build_insurer_bordereau_rows(allocations_qs, expand_sub_policies=True, candi
     """
     rows = []
     seen_policy_ids = set()
+    allocations_list = list(allocations_qs)
 
-    for allocation in allocations_qs:
+    # Pass 1: emit all directly allocated policies first so allocated sub-policies keep their real amount
+    for allocation in allocations_list:
         policy = allocation.policy
-        if not policy:
+        if not policy or policy.pk in seen_policy_ids:
             continue
+        seen_policy_ids.add(policy.pk)
+        primary_plan = allocation.plan or policy.plan
+        wholesale = allocation.wholesale_amount
+        uw_payable = Decimal(allocation.underwriter_premium or 0)
+        lg_portion = allocation.legacy_guard_portion
+        margin_pct = allocation.net_margin_pct
+        is_sub = bool(policy.parent_policy_id)
+        rows.append({
+            'policy_id': policy.pk,
+            'policy_number': policy.effective_policy_number,
+            'underwriter_policy_number': policy.underwriter_policy_number or '',
+            'base_policy_number': policy.base_policy_number or policy.effective_policy_number,
+            'is_sub_policy': is_sub,
+            'scheme_name': allocation.scheme.name if allocation.scheme else '',
+            'sub_branch': policy.member_branch or '',
+            'branch_name': allocation.branch.name if allocation.branch else '',
+            'underwriter': allocation.underwriter_name or (primary_plan.insurer_underwriter if primary_plan else ''),
+            'main_member': f"{allocation.member.first_name} {allocation.member.last_name}".strip(),
+            'plan_name': primary_plan.insurer_plan_name if primary_plan else (allocation.product_name or ''),
+            'client_plan_name': allocation.product_name or (primary_plan.name if primary_plan else ''),
+            'plan_code': primary_plan.insurer_plan_code if primary_plan else '',
+            'underwriter_cover': primary_plan.insurer_uw_cover if primary_plan else Decimal('0.00'),
+            'payment_date': allocation.payment.date,
+            'payment_method': (
+                f"{allocation.payment.get_payment_method_display()} (Sub-policy)"
+                if is_sub
+                else allocation.payment.get_payment_method_display()
+            ),
+            'allocated_amount': Decimal(allocation.allocated_amount or 0),
+            'retail_premium': Decimal(allocation.retail_premium or 0),
+            'wholesale_premium': wholesale,
+            'underwriter_payable': uw_payable,
+            'legacy_guard_portion': lg_portion,
+            'net_margin_pct': margin_pct,
+            'agent_commission': Decimal(allocation.agent_commission or 0),
+            'agent_name': allocation.agent_name,
+        })
 
-        # Primary paid policy row from allocation snapshot
-        if policy.pk not in seen_policy_ids:
-            seen_policy_ids.add(policy.pk)
-            primary_plan = allocation.plan or policy.plan
-            wholesale = allocation.wholesale_amount
-            uw_payable = Decimal(allocation.underwriter_premium or 0)
-            lg_portion = allocation.legacy_guard_portion
-            margin_pct = allocation.net_margin_pct
-            rows.append({
-                'policy_id': policy.pk,
-                'policy_number': policy.effective_policy_number,
-                'underwriter_policy_number': policy.underwriter_policy_number or '',
-                'base_policy_number': policy.base_policy_number or policy.effective_policy_number,
-                'is_sub_policy': False,
-                'scheme_name': allocation.scheme.name if allocation.scheme else '',
-                'sub_branch': policy.member_branch or '',
-                'branch_name': allocation.branch.name if allocation.branch else '',
-                'underwriter': allocation.underwriter_name or (primary_plan.insurer_underwriter if primary_plan else ''),
-                'main_member': f"{allocation.member.first_name} {allocation.member.last_name}".strip(),
-                'plan_name': primary_plan.insurer_plan_name if primary_plan else (allocation.product_name or ''),
-                'client_plan_name': allocation.product_name or (primary_plan.name if primary_plan else ''),
-                'plan_code': primary_plan.insurer_plan_code if primary_plan else '',
-                'underwriter_cover': primary_plan.insurer_uw_cover if primary_plan else Decimal('0.00'),
-                'payment_date': allocation.payment.date,
-                'payment_method': allocation.payment.get_payment_method_display(),
-                'allocated_amount': Decimal(allocation.allocated_amount or 0),
-                'retail_premium': Decimal(allocation.retail_premium or 0),
-                'wholesale_premium': wholesale,
-                'underwriter_payable': uw_payable,
-                'legacy_guard_portion': lg_portion,
-                'net_margin_pct': margin_pct,
-                'agent_commission': Decimal(allocation.agent_commission or 0),
-                'agent_name': allocation.agent_name,
-            })
-
-        # Sub-policy expansion (-1/-2 or /1//2 or parent_policy link)
-        if expand_sub_policies:
+    # Pass 2: expand any linked sub-policies that do not yet have their own direct allocation
+    if expand_sub_policies:
+        for allocation in allocations_list:
+            policy = allocation.policy
+            if not policy:
+                continue
             related = find_related_sub_policies(policy, candidate_queryset=candidate_policies_qs)
             for sub in related:
-                if sub.pk in seen_policy_ids:
+                if sub.pk in seen_policy_ids or sub.status in ('cancelled', 'claimed', 'lapsed', 'draft'):
                     continue
                 seen_policy_ids.add(sub.pk)
                 rates = get_plan_rate_breakdown(sub.plan, sub)
