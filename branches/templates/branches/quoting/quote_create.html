@@ -92,13 +92,13 @@
     <div class="space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="text-sm font-bold text-gray-800">Prospective Book Data (Paste from Excel OR Upload File)</div>
-        <div class="text-xs text-gray-500">Columns: <code>Policy Number | Member Type | Full Name | ID Number or DOB | Cover Amount</code></div>
+        <div class="text-xs text-gray-500">Columns: <code>Policy Number | Member Type | Name | Surname | ID Number | Date of Birth | Cover Amount</code></div>
       </div>
 
       <div>
         <label for="raw_text" class="!text-xs !font-semibold !text-gray-700">Option A: Copy &amp; Paste from Excel (Tab / CSV)</label>
         <textarea id="raw_text" name="raw_text" rows="9"
-                  placeholder="Policy Number	Member Type	Full Name	ID Number or DOB	Cover Amount&#10;POL-001	Main Member	John Mokoena	1980-05-14	15000&#10;POL-001	Spouse	Mary Mokoena	1982-08-22	15000&#10;POL-001	Child	Lerato Mokoena	2012-03-10	15000&#10;POL-001	Extended Family	Gogo Mokoena	1954-11-01	15000"
+                  placeholder="Policy Number	Member Type	Name	Surname	ID Number	Date of Birth	Cover Amount&#10;POL-001	Main Member	John	Mokoena	8005145000081	1980-05-14	15000&#10;POL-001	Spouse	Mary	Mokoena	8208220000082	1982-08-22	15000&#10;POL-001	Child	Lerato	Mokoena		2012-03-10	15000&#10;POL-001	Extended Family	Gogo	Mokoena	5411010000084	1954-11-01	15000"
                   class="!bg-white !text-gray-900 !border-gray-300 font-mono text-xs">{{ form_state.raw_text }}</textarea>
       </div>
 

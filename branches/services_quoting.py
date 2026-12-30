@@ -143,7 +143,7 @@ def build_quote_template_workbook() -> Workbook:
 
     ws = wb.active
     ws.title = 'Quote Data'
-    headers = ['Policy Number', 'Member Type', 'Full Name', 'ID Number or DOB', 'Cover Amount']
+    headers = ['Policy Number', 'Member Type', 'Name', 'Surname', 'ID Number', 'Date of Birth', 'Cover Amount']
     for col_idx, header in enumerate(headers, start=1):
         cell = ws.cell(row=1, column=col_idx, value=header)
         cell.fill = navy_fill
@@ -153,12 +153,12 @@ def build_quote_template_workbook() -> Workbook:
     ws.row_dimensions[1].height = 24
 
     samples = [
-        ('POL-001', 'Main Member', 'John Mokoena', '1980-05-14', 15000),
-        ('POL-001', 'Spouse', 'Mary Mokoena', '1982-08-22', 15000),
-        ('POL-001', 'Child', 'Lerato Mokoena', '2012-03-10', 15000),
-        ('POL-001', 'Extended Family', 'Gogo Mokoena', '1954-11-01', 15000),
-        ('POL-002', 'Main Member', 'David Ndlovu', '1960-02-19', 20000),
-        ('POL-003', 'Main Member', 'Sarah Dlamini', '1991-07-04', 10000),
+        ('POL-001', 'Main Member', 'John', 'Mokoena', '8005145000081', '1980-05-14', 15000),
+        ('POL-001', 'Spouse', 'Mary', 'Mokoena', '8208220000082', '1982-08-22', 15000),
+        ('POL-001', 'Child', 'Lerato', 'Mokoena', '', '2012-03-10', 15000),
+        ('POL-001', 'Extended Family', 'Gogo', 'Mokoena', '5411010000084', '1954-11-01', 15000),
+        ('POL-002', 'Main Member', 'David', 'Ndlovu', '6002195000085', '1960-02-19', 20000),
+        ('POL-003', 'Main Member', 'Sarah', 'Dlamini', '9107040000086', '1991-07-04', 10000),
     ]
     for r_idx, vals in enumerate(samples, start=2):
         for c_idx, val in enumerate(vals, start=1):
@@ -167,13 +167,13 @@ def build_quote_template_workbook() -> Workbook:
             cell.border = border
             if r_idx % 2 == 1:
                 cell.fill = zebra_fill
-            if c_idx == 5:
+            if c_idx == 7:
                 cell.number_format = '"R "#,##0'
-            elif c_idx == 4:
+            elif c_idx in (5, 6):
                 cell.number_format = '@'
 
     ws.freeze_panes = 'A2'
-    for col_idx, width in enumerate((18, 18, 28, 22, 16), start=1):
+    for col_idx, width in enumerate((18, 18, 18, 20, 18, 16, 16), start=1):
         ws.column_dimensions[get_column_letter(col_idx)].width = width
 
     ws_info = wb.create_sheet(title='Instructions')
@@ -185,9 +185,10 @@ def build_quote_template_workbook() -> Workbook:
 
     instructions = [
         ('How to Use', 'Replace the sample rows on the "Quote Data" sheet and either upload this .xlsx/.csv file OR copy-paste the rows directly into the Book Quoting tab.'),
-        ('Columns', 'Policy Number | Member Type | Full Name | ID Number or DOB | Cover Amount'),
+        ('Columns', 'Policy Number | Member Type | Name | Surname | ID Number | Date of Birth | Cover Amount'),
         ('Member Type', 'Accepted values: Main Member, Spouse, Child, Extended Family (variations like Main, Dep, Parent, Mother, Father, Brother, Sister are recognized automatically).'),
-        ('ID Number or DOB', 'Accepts a 13-digit SA ID (auto-masked on save — raw IDs are never stored), a Date of Birth (YYYY-MM-DD or DD/MM/YYYY), or an integer Age (e.g. 42).'),
+        ('ID Number', 'Optional when Date of Birth is provided. Accepts a 13-digit SA ID number (stored as text in Excel and auto-masked on save — raw IDs are never stored).'),
+        ('Date of Birth', 'Optional when a 13-digit SA ID is provided. Accepts a Date of Birth (YYYY-MM-DD or DD/MM/YYYY) or an integer Age (e.g. 42).'),
         ('Automatic Rules', 'Children aged over 21 are automatically reclassified as Extended Family. Extra spouses beyond 1 are counted as Extended Family. If an exact cover band is unavailable, the next higher cover band is used and flagged.'),
         ('Retention (POPIA)', 'Quotes not marked as Taken Up are automatically deleted after 3 months (90 days). Raw 13-digit SA ID numbers are masked immediately when quoted.'),
     ]
@@ -269,11 +270,11 @@ def _normalize_role(raw: str) -> str:
 _HEADER_ALIASES = {
     'policy': ('policy number', 'policy no', 'policy #', 'policy_no', 'policy_number', 'membership no', 'membership number', 'pol no', 'ref'),
     'role': ('member type', 'role', 'relationship', 'relation', 'member_type', 'type'),
-    'name': ('full name', 'fullname', 'fullnames', 'name', 'member name', 'names'),
-    'first_name': ('first name', 'firstname', 'first names', 'given name'),
-    'last_name': ('last name', 'lastname', 'surname', 'family name'),
-    'id_or_dob': ('id number or dob', 'id/dob', 'id number', 'id no', 'id_number', 'sa id', 'dob', 'date of birth', 'birth date', 'birthdate', 'age'),
-    'dob': ('dob', 'date of birth', 'birth date', 'birthdate'),
+    'full_name': ('full name', 'fullname', 'fullnames', 'member name', 'names'),
+    'first_name': ('first name', 'firstname', 'first_name', 'first names', 'given name', 'name'),
+    'last_name': ('last name', 'lastname', 'last_name', 'surname', 'family name'),
+    'id_number': ('id number', 'id no', 'id_number', 'sa id', 'id', 'identity number', 'id number or dob', 'id/dob'),
+    'dob': ('date of birth', 'dob', 'date_of_birth', 'birth date', 'birthdate'),
     'age': ('age', 'current age'),
     'cover': ('cover amount', 'cover', 'sum assured', 'benefit', 'payout', 'uw cover', 'uw cover amount'),
 }
@@ -291,7 +292,7 @@ def _detect_header_map(row_vals: list[str]) -> dict[str, int] | None:
             if cell in aliases or any(cell == a for a in aliases):
                 col_map[field] = idx
                 break
-    if 'policy' in col_map or 'cover' in col_map or ('role' in col_map and ('id_or_dob' in col_map or 'dob' in col_map)):
+    if 'policy' in col_map or 'cover' in col_map or ('role' in col_map and ('id_number' in col_map or 'dob' in col_map)):
         return col_map
     return None
 
@@ -334,7 +335,13 @@ def parse_quote_input(*, raw_text: str = '', uploaded_file=None) -> list[dict]:
     header_map = _detect_header_map([str(c or '') for c in non_empty[0]])
     data_rows = non_empty[1:] if header_map is not None else non_empty
     if header_map is None:
-        header_map = {'policy': 0, 'role': 1, 'name': 2, 'id_or_dob': 3, 'cover': 4}
+        max_cols = max((len(r) for r in data_rows), default=0)
+        if max_cols >= 7:
+            header_map = {'policy': 0, 'role': 1, 'first_name': 2, 'last_name': 3, 'id_number': 4, 'dob': 5, 'cover': 6}
+        elif max_cols == 6:
+            header_map = {'policy': 0, 'role': 1, 'first_name': 2, 'last_name': 3, 'id_number': 4, 'cover': 5}
+        else:
+            header_map = {'policy': 0, 'role': 1, 'full_name': 2, 'id_number': 3, 'cover': 4}
 
     if not data_rows:
         raise ValidationError('No policy data rows found below the header row.')
@@ -355,20 +362,21 @@ def parse_quote_input(*, raw_text: str = '', uploaded_file=None) -> list[dict]:
         key = pol_ref.upper()
 
         role = _normalize_role(_get(row, 'role'))
-        full_name = str(_get(row, 'name') or '').strip()
+        full_name = str(_get(row, 'full_name') or '').strip()
         if not full_name:
             fn = str(_get(row, 'first_name') or '').strip()
             ln = str(_get(row, 'last_name') or '').strip()
             full_name = f'{fn} {ln}'.strip()
 
-        id_or_dob_raw = _get(row, 'id_or_dob')
+        id_raw = _get(row, 'id_number')
         dob_raw = _get(row, 'dob')
         age_raw = _get(row, 'age')
 
-        dob, age, masked_id = _parse_dob_or_age(id_or_dob_raw)
-        if dob is None and age is None and dob_raw:
-            dob, age, masked_2 = _parse_dob_or_age(dob_raw)
-            masked_id = masked_id or masked_2
+        dob_id, age_id, masked_id = _parse_dob_or_age(id_raw)
+        dob_col, age_col, masked_dob = _parse_dob_or_age(dob_raw)
+        masked_id = masked_id or masked_dob
+        dob = dob_col if dob_col is not None else dob_id
+        age = age_col if age_col is not None else age_id
         if age is None and age_raw:
             _, age, _ = _parse_dob_or_age(age_raw)
 

@@ -13,7 +13,7 @@ from django.utils import timezone
 from openpyxl import Workbook, load_workbook
 
 from branches.models import Bank, Branch, BranchBookQuote, BranchBookQuoteRow
-from branches.services_quoting import mask_sa_id, purge_expired_quotes
+from branches.services_quoting import mask_sa_id, parse_quote_input, purge_expired_quotes
 from schemes.models import Plan, Scheme
 from settings_app.models import PlanMemberTier
 
@@ -208,6 +208,72 @@ class BranchBookQuotingTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         wb = load_workbook(io.BytesIO(resp.content))
         self.assertEqual(wb.sheetnames, ['Quote Data', 'Instructions'])
+        ws = wb['Quote Data']
+        headers = [ws.cell(row=1, column=c).value for c in range(1, 8)]
+        self.assertEqual(
+            headers,
+            ['Policy Number', 'Member Type', 'Name', 'Surname', 'ID Number', 'Date of Birth', 'Cover Amount'],
+        )
+        # Round-trip the downloaded template directly through parse_quote_input
+        upload = SimpleUploadedFile(
+            'template.xlsx',
+            resp.content,
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        )
+        parsed = parse_quote_input(uploaded_file=upload)
+        self.assertEqual(len(parsed), 3)
+        by_ref = {p['policy_ref']: p for p in parsed}
+        self.assertEqual(by_ref['POL-001']['main_member_name'], 'John Mokoena')
+        self.assertEqual(by_ref['POL-001']['main_id_masked'], mask_sa_id('8005145000081'))
+        self.assertEqual(str(by_ref['POL-001']['main_dob']), '1980-05-14')
+        self.assertEqual(by_ref['POL-001']['requested_cover'], Decimal('15000.00'))
+        self.assertEqual(by_ref['POL-001']['spouse_count'], 1)
+        self.assertEqual(by_ref['POL-001']['children_count'], 1)
+        self.assertEqual(len(by_ref['POL-001']['extended_members']), 1)
+        self.assertEqual(by_ref['POL-002']['main_member_name'], 'David Ndlovu')
+        self.assertEqual(by_ref['POL-002']['main_id_masked'], mask_sa_id('6002195000085'))
+        self.assertEqual(str(by_ref['POL-002']['main_dob']), '1960-02-19')
+        self.assertEqual(by_ref['POL-002']['requested_cover'], Decimal('20000.00'))
+        self.assertEqual(by_ref['POL-003']['main_member_name'], 'Sarah Dlamini')
+        self.assertEqual(by_ref['POL-003']['main_id_masked'], mask_sa_id('9107040000086'))
+        self.assertEqual(str(by_ref['POL-003']['main_dob']), '1991-07-04')
+        self.assertEqual(by_ref['POL-003']['requested_cover'], Decimal('10000.00'))
+
+    def test_seven_column_separate_name_surname_id_and_dob_parsing(self):
+        tsv_with_header = '\n'.join([
+            'Policy Number\tMember Type\tName\tSurname\tID Number\tDate of Birth\tCover Amount',
+            'P-BOTH\tMain Member\tThabo\tNkosi\t8005145000081\t1980-05-14\t15000',
+            'P-IDONLY\tMain Member\tLindiwe\tZulu\t8502100000082\t\t20000',
+            'P-DOBONLY\tMain Member\tKagiso\tMotaung\t\t1992-11-23\t10000',
+        ])
+        parsed_hdr = {p['policy_ref']: p for p in parse_quote_input(raw_text=tsv_with_header)}
+        self.assertEqual(parsed_hdr['P-BOTH']['main_member_name'], 'Thabo Nkosi')
+        self.assertEqual(parsed_hdr['P-BOTH']['main_id_masked'], mask_sa_id('8005145000081'))
+        self.assertEqual(str(parsed_hdr['P-BOTH']['main_dob']), '1980-05-14')
+        self.assertEqual(parsed_hdr['P-BOTH']['requested_cover'], Decimal('15000.00'))
+
+        self.assertEqual(parsed_hdr['P-IDONLY']['main_member_name'], 'Lindiwe Zulu')
+        self.assertEqual(parsed_hdr['P-IDONLY']['main_id_masked'], mask_sa_id('8502100000082'))
+        self.assertEqual(str(parsed_hdr['P-IDONLY']['main_dob']), '1985-02-10')
+        self.assertIsNotNone(parsed_hdr['P-IDONLY']['main_age'])
+        self.assertEqual(parsed_hdr['P-IDONLY']['requested_cover'], Decimal('20000.00'))
+
+        self.assertEqual(parsed_hdr['P-DOBONLY']['main_member_name'], 'Kagiso Motaung')
+        self.assertEqual(parsed_hdr['P-DOBONLY']['main_id_masked'], '')
+        self.assertEqual(str(parsed_hdr['P-DOBONLY']['main_dob']), '1992-11-23')
+        self.assertIsNotNone(parsed_hdr['P-DOBONLY']['main_age'])
+        self.assertEqual(parsed_hdr['P-DOBONLY']['requested_cover'], Decimal('10000.00'))
+
+        # Headerless 7-column paste works identically
+        tsv_no_header = '\n'.join(tsv_with_header.splitlines()[1:])
+        parsed_no_hdr = {p['policy_ref']: p for p in parse_quote_input(raw_text=tsv_no_header)}
+        self.assertEqual(parsed_no_hdr['P-BOTH']['main_member_name'], 'Thabo Nkosi')
+        self.assertEqual(parsed_no_hdr['P-BOTH']['main_id_masked'], mask_sa_id('8005145000081'))
+        self.assertEqual(str(parsed_no_hdr['P-BOTH']['main_dob']), '1980-05-14')
+        self.assertEqual(parsed_no_hdr['P-IDONLY']['main_member_name'], 'Lindiwe Zulu')
+        self.assertEqual(str(parsed_no_hdr['P-IDONLY']['main_dob']), '1985-02-10')
+        self.assertEqual(parsed_no_hdr['P-DOBONLY']['main_member_name'], 'Kagiso Motaung')
+        self.assertEqual(str(parsed_no_hdr['P-DOBONLY']['main_dob']), '1992-11-23')
 
     def test_auto_cheapest_waiting_period_markup_and_id_masking(self):
         self.client.force_login(self.bo_tfsg)
