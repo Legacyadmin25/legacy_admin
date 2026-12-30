@@ -52,6 +52,12 @@
             <span x-text="editSpouse ? 'Cancel' : '{% if member.spouse_first_name %}Edit Spouse{% else %}Add Spouse{% endif %}'"></span>
           </button>
           {% if member.spouse_first_name %}
+          {% if policy.status != 'cancelled' %}
+          <a href="{% url 'members:policy_detail' policy.id %}?tab=policy&promote=spouse#replace-main-member"
+             class="inline-flex items-center rounded-md border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100">
+            <i class="fa-solid fa-user-check mr-1.5"></i> Make Main Member
+          </a>
+          {% endif %}
           <form method="post" action="{% url 'members:policy_detail' policy.id %}?tab=dependents" class="inline w-auto" onsubmit="return confirm('Remove spouse from this policy? This will be logged for the insurer.');">
             {% csrf_token %}
             <input type="hidden" name="tab" value="dependents">
@@ -241,6 +247,10 @@
             </td>
             {% if can_edit_policy %}
             <td class="px-4 py-3 text-right whitespace-nowrap text-xs font-medium space-x-3">
+              {% if policy.status != 'cancelled' and dependent.age != None and dependent.age >= 18 %}
+              <a href="{% url 'members:policy_detail' policy.id %}?tab=policy&promote=dependent:{{ dependent.id }}#replace-main-member"
+                 class="text-indigo-700 hover:text-indigo-900 font-semibold">Make Main</a>
+              {% endif %}
               <a href="?tab=dependents&edit_dep_id={{ dependent.id }}" class="text-blue-600 hover:text-blue-800">Edit</a>
               <form method="post" action="{% url 'members:policy_detail' policy.id %}?tab=dependents" class="inline w-auto" onsubmit="return confirm('Delete this dependent?');">
                 {% csrf_token %}

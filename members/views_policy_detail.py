@@ -8,7 +8,7 @@ from urllib.parse import quote
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.mail import EmailMessage
 from django.db import transaction
 from django.db.models import Avg, Count, Q, Sum
@@ -23,6 +23,10 @@ from config.permissions import filter_by_user_scope, get_user_accessible_schemes
 from members.communications.models import EmailLog, SMSLog, WhatsAppLog
 from members.communications.sms_sender import normalize_phone_number, send_bulksms
 from members.services_data_quality import get_policy_data_issues
+from members.services_main_member_replacement import (
+    get_replacement_candidates,
+    promote_to_main_member,
+)
 from members.services_policy_pricing import (
     _to_money,
     calculate_age,
@@ -1097,6 +1101,24 @@ def policy_detail(request, policy_id):
     policy_issue_tabs = {item['tab'] for item in policy_data_issues}
     policy_has_error_issues = any(item['severity'] == 'error' for item in policy_data_issues)
 
+    replacement_candidates = get_replacement_candidates(policy)
+    eligible_replacement_count = sum(1 for c in replacement_candidates if c['is_eligible'])
+    preselect_promote = (request.GET.get('promote') or '').strip()
+    if not preselect_promote:
+        first_eligible = next((c['key'] for c in replacement_candidates if c['is_eligible']), '')
+        preselect_promote = first_eligible
+    replacement_plan_options = (
+        list(
+            Plan.objects.filter(
+                scheme=policy.scheme,
+                is_master_template=False,
+                is_active=True,
+            ).order_by('name')
+        )
+        if active_tab == 'policy' and policy.scheme_id
+        else []
+    )
+
     context = {
         'policy': policy,
         'member': policy.member,
@@ -1122,6 +1144,10 @@ def policy_detail(request, policy_id):
         'policy_data_issues': policy_data_issues,
         'policy_issue_tabs': policy_issue_tabs,
         'policy_has_error_issues': policy_has_error_issues,
+        'replacement_candidates': replacement_candidates,
+        'eligible_replacement_count': eligible_replacement_count,
+        'preselect_promote': preselect_promote,
+        'replacement_plan_options': replacement_plan_options,
         'phone_verification': evaluate_member_phone_verification(policy),
         'referring_agent_commission': referring_agent_commission,
         'referring_agent_rule': referring_agent_rule,
@@ -1218,6 +1244,63 @@ def reinstate_policy(request, policy_id):
 
     messages.success(request, f"Policy {policy.membership_number or policy.policy_number} has been reinstated.")
     return redirect(f"{reverse('members:policy_detail', args=[policy.id])}?tab=policy")
+
+
+@login_required
+@require_http_methods(['POST'])
+def promote_to_main_member_view(request, policy_id):
+    policy = _get_scoped_policy_or_none(request, policy_id)
+    if policy is None or not _can_mutate_policy(request.user):
+        raise PermissionDenied('You do not have permission to replace the main member on this policy.')
+
+    policy_tab_url = f"{reverse('members:policy_detail', args=[policy.id])}?tab=policy"
+    candidate_key = (request.POST.get('candidate_key') or '').strip()
+    reason = (request.POST.get('replacement_reason') or '').strip()
+    new_phone_number = (request.POST.get('new_phone_number') or '').strip()
+    new_email = (request.POST.get('new_email') or '').strip()
+    new_plan_id = (request.POST.get('new_plan_id') or '').strip()
+    keep_surviving_spouse = request.POST.get('keep_surviving_spouse') == '1'
+
+    if not reason:
+        messages.error(request, 'Please provide a reason or death reference before promoting a main member.')
+        return redirect(f"{policy_tab_url}#replace-main-member")
+
+    new_plan = None
+    if new_plan_id:
+        new_plan = Plan.objects.filter(
+            pk=new_plan_id,
+            scheme_id=policy.scheme_id,
+            is_master_template=False,
+        ).first()
+        if new_plan is None:
+            messages.error(request, 'Selected plan was not found on this scheme.')
+            return redirect(f"{policy_tab_url}#replace-main-member")
+
+    try:
+        result = promote_to_main_member(
+            policy,
+            candidate_key=candidate_key,
+            user=request.user,
+            request=request,
+            reason=reason,
+            phone_number=new_phone_number,
+            email=new_email,
+            new_plan=new_plan,
+            keep_surviving_spouse_as_dependent=keep_surviving_spouse,
+        )
+    except ValidationError as exc:
+        err_msg = '; '.join(exc.messages) if hasattr(exc, 'messages') else str(exc)
+        messages.error(request, err_msg)
+        return redirect(f"{policy_tab_url}#replace-main-member")
+
+    messages.success(
+        request,
+        f"Main member updated: {result['old_name']} -> {result['new_name']} "
+        f"(promoted from {result['source_role']}). Monthly premium: R{result['new_premium']:.2f}.",
+    )
+    if result.get('age_band_warning'):
+        messages.warning(request, result['age_band_warning'])
+    return redirect(policy_tab_url)
 
 
 @login_required

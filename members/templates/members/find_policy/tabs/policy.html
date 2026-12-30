@@ -217,6 +217,106 @@
 
   <!-- Policy Lifecycle Actions: Cancel & Reinstate -->
   {% if can_edit_policy %}
+  {% if policy.status != 'cancelled' %}
+  <div id="replace-main-member" class="rounded-lg border border-indigo-200 bg-indigo-50/40 p-5"
+       x-data="{ selectedCandidate: '{{ preselect_promote|escapejs }}' }">
+    <h4 class="text-sm font-bold text-indigo-900 mb-1">
+      <i class="fa-solid fa-user-check mr-1.5"></i> Replace Deceased Main Member (Promote Spouse / Dependent)
+    </h4>
+    <p class="text-xs text-indigo-800 mb-4">
+      Select the surviving spouse or an adult (18+) dependent / extended family member to take over as Main Member.
+      The previous main member record is preserved for historical claims, pricing is recalculated automatically, and a permanent policy note &amp; audit record are logged.
+    </p>
+
+    {% if not replacement_candidates %}
+      <div class="rounded-md border border-indigo-200 bg-white px-4 py-3 text-xs text-gray-700">
+        No spouse or dependents recorded on this policy. Add an eligible family member on the
+        <a href="?tab=dependents" class="font-semibold text-indigo-700 underline">Dependents tab</a>
+        or cancel / mark the policy as Claimed instead.
+      </div>
+    {% else %}
+      <form method="post" action="{% url 'members:promote_to_main_member' policy.id %}"
+            onsubmit="return confirm('Promote the selected person to become the new Main Member on policy {{ policy.membership_number|default:policy.policy_number|escapejs }}?');"
+            class="space-y-4">
+        {% csrf_token %}
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="md:col-span-2">
+            <label for="promote-candidate-select" class="block text-xs font-semibold text-indigo-950 mb-1">New Main Member (Must be 18+) *</label>
+            <select id="promote-candidate-select" name="candidate_key" required x-model="selectedCandidate"
+                    class="block w-full rounded-md border border-indigo-300 bg-white px-3 py-2 text-sm text-gray-900">
+              <option value="">-- Select spouse or dependent --</option>
+              {% for cand in replacement_candidates %}
+              <option value="{{ cand.key }}"
+                      {% if not cand.is_eligible %}disabled{% endif %}
+                      {% if preselect_promote == cand.key and cand.is_eligible %}selected{% endif %}>
+                {{ cand.full_name }} — {{ cand.role }}{% if cand.age is not None %} (Age {{ cand.age }}){% endif %}{% if cand.id_number %} · ID {{ cand.id_number }}{% endif %}{% if not cand.is_eligible %} — {{ cand.ineligible_reason }}{% endif %}
+              </option>
+              {% endfor %}
+            </select>
+            {% if eligible_replacement_count == 0 %}
+              <p class="mt-1 text-xs font-medium text-rose-700">
+                No eligible adult (18+) candidate with a Date of Birth is currently available on this policy.
+              </p>
+            {% endif %}
+          </div>
+
+          <div>
+            <label for="promote-phone" class="block text-xs font-semibold text-indigo-950 mb-1">New Main Member Phone (Optional)</label>
+            <input id="promote-phone" type="text" name="new_phone_number"
+                   class="block w-full rounded-md border border-indigo-300 bg-white px-3 py-2 text-sm text-gray-900"
+                   placeholder="Leave blank to keep current ({{ policy.member.phone_number|default:'none' }})">
+          </div>
+
+          <div>
+            <label for="promote-email" class="block text-xs font-semibold text-indigo-950 mb-1">New Main Member Email (Optional)</label>
+            <input id="promote-email" type="email" name="new_email"
+                   class="block w-full rounded-md border border-indigo-300 bg-white px-3 py-2 text-sm text-gray-900"
+                   placeholder="Leave blank to keep current ({{ policy.member.email|default:'none' }})">
+          </div>
+
+          <div class="md:col-span-2">
+            <label for="promote-plan" class="block text-xs font-semibold text-indigo-950 mb-1">Update Plan (Optional)</label>
+            <select id="promote-plan" name="new_plan_id"
+                    class="block w-full rounded-md border border-indigo-300 bg-white px-3 py-2 text-sm text-gray-900">
+              <option value="">Keep current plan ({{ policy.plan.name|default:'No Plan' }})</option>
+              {% for opt_plan in replacement_plan_options %}
+                {% if opt_plan.pk != policy.plan_id %}
+                <option value="{{ opt_plan.pk }}">
+                  {{ opt_plan.name }} (Age {{ opt_plan.main_age_from|default:0 }}–{{ opt_plan.main_age_to|default:99 }} · R{{ opt_plan.premium|default:opt_plan.main_premium|default:0|floatformat:2 }}/mo)
+                </option>
+                {% endif %}
+              {% endfor %}
+            </select>
+          </div>
+
+          {% if spouse_present %}
+          <div class="md:col-span-2" x-show="selectedCandidate && selectedCandidate.startsWith('dependent:')" x-cloak>
+            <label class="inline-flex items-center gap-2 rounded-md border border-indigo-200 bg-white px-3 py-2 text-xs font-medium text-indigo-950">
+              <input type="checkbox" name="keep_surviving_spouse" value="1" checked class="rounded border-indigo-300 text-indigo-600">
+              <span>Keep surviving spouse <strong>{{ member.spouse_first_name }} {{ member.spouse_last_name }}</strong> on policy as Extended Family dependent</span>
+            </label>
+          </div>
+          {% endif %}
+
+          <div class="md:col-span-2">
+            <label for="promote-reason" class="block text-xs font-semibold text-indigo-950 mb-1">Reason / Death Reference *</label>
+            <textarea id="promote-reason" name="replacement_reason" rows="2" required
+                      class="block w-full rounded-md border border-indigo-300 bg-white px-3 py-2 text-sm text-gray-900"
+                      placeholder="e.g. Main member deceased — Death Certificate #..."></textarea>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-end pt-1">
+          <button type="submit" {% if eligible_replacement_count == 0 %}disabled{% endif %}
+                  class="inline-flex items-center rounded-md bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed">
+            <i class="fa-solid fa-user-check mr-1.5"></i> Promote to Main Member
+          </button>
+        </div>
+      </form>
+    {% endif %}
+  </div>
+  {% endif %}
+
   <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
     {% if policy.status != 'cancelled' %}
     <div class="rounded-lg border border-rose-200 bg-rose-50/40 p-5">

@@ -4,7 +4,7 @@ from .views_find_policy import find_policy
 from .views_policy_detail import (
     policy_detail, add_dependent, add_beneficiary,
     delete_dependent, delete_beneficiary,
-    cancel_policy, reinstate_policy, delete_policy,
+    cancel_policy, reinstate_policy, delete_policy, promote_to_main_member_view,
     add_policy_note, delete_policy_note,
     send_policy_sms, send_policy_email, send_policy_whatsapp,
     verify_member_phone,
@@ -63,6 +63,7 @@ urlpatterns = [
     path('detail/<int:policy_id>/cancel/',                      cancel_policy,             name='cancel_policy'),
     path('detail/<int:policy_id>/reinstate/',                   reinstate_policy,          name='reinstate_policy'),
     path('detail/<int:policy_id>/delete/',                      delete_policy,             name='delete_policy'),
+    path('detail/<int:policy_id>/promote-main-member/',         promote_to_main_member_view, name='promote_to_main_member'),
     path('detail/<int:policy_id>/notes/add/',                   add_policy_note,           name='add_policy_note'),
     path('detail/<int:policy_id>/notes/<int:note_id>/delete/',  delete_policy_note,        name='delete_policy_note'),
     path('detail/<int:policy_id>/send-sms/',                    send_policy_sms,           name='send_sms'),
