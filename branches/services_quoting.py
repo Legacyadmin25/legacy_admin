@@ -186,10 +186,10 @@ def build_quote_template_workbook() -> Workbook:
     instructions = [
         ('How to Use', 'Replace the sample rows on the "Quote Data" sheet and either upload this .xlsx/.csv file OR copy-paste the rows directly into the Book Quoting tab.'),
         ('Columns', 'Policy Number | Member Type | Name | Surname | ID Number | Date of Birth | Cover Amount'),
-        ('Member Type', 'Accepted values: Main Member, Spouse, Child, Extended Family (variations like Main, Dep, Parent, Mother, Father, Brother, Sister are recognized automatically).'),
+        ('Member Type', 'Accepted values: Main Member, Spouse, Child, Extended Family (variations like Main, Dep, Parent, Mother, Father, Brother, Sister are recognized automatically). If left blank on dependent rows, age 0–21 is automatically classified as Child and over 21 as Extended Family.'),
         ('ID Number', 'Optional when Date of Birth is provided. Accepts a 13-digit SA ID number (stored as text in Excel and auto-masked on save — raw IDs are never stored).'),
         ('Date of Birth', 'Optional when a 13-digit SA ID is provided. Accepts a Date of Birth (YYYY-MM-DD or DD/MM/YYYY) or an integer Age (e.g. 42).'),
-        ('Automatic Rules', 'Children aged over 21 are automatically reclassified as Extended Family. Extra spouses beyond 1 are counted as Extended Family. If an exact cover band is unavailable, the next higher cover band is used and flagged.'),
+        ('Automatic Rules', 'Blank Member Type rows aged 0–21 are classified as Child and over 21 as Extended Family. Children aged over 21 are automatically reclassified as Extended Family. Extra spouses beyond 1 are counted as Extended Family. If an exact cover band is unavailable, the next higher cover band is used and flagged.'),
         ('Retention (POPIA)', 'Quotes not marked as Taken Up are automatically deleted after 3 months (90 days). Raw 13-digit SA ID numbers are masked immediately when quoted.'),
     ]
     for idx, (label, text) in enumerate(instructions, start=3):
@@ -246,7 +246,7 @@ def _parse_dob_or_age(raw) -> tuple[date | None, int | None, str]:
             return None, age_val, ''
 
     # Date formats
-    for fmt in ('%Y-%m-%d', '%d/%m/%Y', '%Y/%m/%d', '%d-%m-%Y', '%Y-%m-%d %H:%M:%S'):
+    for fmt in ('%Y-%m-%d', '%d/%m/%Y', '%Y/%m/%d', '%d-%m-%Y', '%Y-%m-%d %H:%M:%S', '%m/%d/%Y', '%m-%d-%Y'):
         try:
             dob = datetime.strptime(text, fmt).date()
             return dob, calculate_age(dob), ''
@@ -258,7 +258,9 @@ def _parse_dob_or_age(raw) -> tuple[date | None, int | None, str]:
 
 def _normalize_role(raw: str) -> str:
     low = re.sub(r'\s+', ' ', str(raw or '').strip().lower())
-    if not low or any(k in low for k in ('main', 'principal', 'policyholder', 'a main')):
+    if not low:
+        return ''
+    if any(k in low for k in ('main', 'principal', 'policyholder', 'a main')):
         return 'main'
     if any(k in low for k in ('spouse', 'wife', 'husband', 'partner')):
         return 'spouse'
@@ -354,6 +356,7 @@ def parse_quote_input(*, raw_text: str = '', uploaded_file=None) -> list[dict]:
 
     grouped: dict[str, dict] = {}
     order: list[str] = []
+    today = timezone.localdate()
 
     for row_idx, row in enumerate(data_rows, start=1):
         pol_ref = str(_get(row, 'policy') or '').strip()
@@ -375,8 +378,25 @@ def parse_quote_input(*, raw_text: str = '', uploaded_file=None) -> list[dict]:
         dob_id, age_id, masked_id = _parse_dob_or_age(id_raw)
         dob_col, age_col, masked_dob = _parse_dob_or_age(dob_raw)
         masked_id = masked_id or masked_dob
-        dob = dob_col if dob_col is not None else dob_id
-        age = age_col if age_col is not None else age_id
+        future_dob_fixed = False
+        if dob_col is not None and dob_col > today and dob_id is not None and dob_id <= today:
+            dob = dob_id
+            age = age_id
+            future_dob_fixed = True
+        elif (
+            dob_col is not None
+            and dob_id is not None
+            and dob_id <= today
+            and dob_col.year == dob_id.year
+            and dob_col.month == dob_id.day
+            and dob_col.day == dob_id.month
+        ):
+            # Excel US/SA locale swapped day & month — prefer the valid SA ID DOB
+            dob = dob_id
+            age = age_id
+        else:
+            dob = dob_col if dob_col is not None else dob_id
+            age = age_col if age_col is not None else age_id
         if age is None and age_raw:
             _, age, _ = _parse_dob_or_age(age_raw)
 
@@ -385,92 +405,97 @@ def parse_quote_input(*, raw_text: str = '', uploaded_file=None) -> list[dict]:
         if key not in grouped:
             grouped[key] = {
                 'policy_ref': pol_ref,
-                'has_main': False,
-                'main_member_name': '',
-                'main_id_masked': '',
-                'main_dob': None,
-                'main_age': None,
-                'requested_cover': ZERO,
-                'spouse_count': 0,
-                'children_count': 0,
-                'extended_members': [],
-                'parse_notes': [],
-                '_first_row': None,
+                'rows': [],
             }
             order.append(key)
 
-        bucket = grouped[key]
-        row_info = {
+        grouped[key]['rows'].append({
             'role': role,
             'full_name': full_name,
             'masked_id': masked_id,
             'dob': dob,
             'age': age,
             'cover': cover,
-        }
-        if bucket['_first_row'] is None:
-            bucket['_first_row'] = row_info
-
-        if role == 'main' and not bucket['has_main']:
-            bucket['has_main'] = True
-            bucket['main_member_name'] = full_name
-            bucket['main_id_masked'] = masked_id
-            bucket['main_dob'] = dob
-            bucket['main_age'] = age
-            if cover > ZERO:
-                bucket['requested_cover'] = cover
-        elif role == 'spouse':
-            if bucket['spouse_count'] == 0:
-                bucket['spouse_count'] = 1
-            else:
-                bucket['extended_members'].append({'age': age, 'cover': float(cover or bucket['requested_cover'])})
-                bucket['parse_notes'].append('Extra spouse counted as Extended Family.')
-        elif role == 'child':
-            if age is not None and age > 21:
-                bucket['extended_members'].append({'age': age, 'cover': float(cover or bucket['requested_cover'])})
-                bucket['parse_notes'].append(f'Child age {age} (>21) reclassified as Extended Family.')
-            else:
-                bucket['children_count'] += 1
-        else:
-            bucket['extended_members'].append({'age': age, 'cover': float(cover)})
+            'future_dob_fixed': future_dob_fixed,
+        })
 
     policies: list[dict] = []
     for key in order:
         bucket = grouped[key]
-        if not bucket['has_main'] and bucket['_first_row']:
-            fr = bucket['_first_row']
-            bucket['main_member_name'] = fr['full_name']
-            bucket['main_id_masked'] = fr['masked_id']
-            bucket['main_dob'] = fr['dob']
-            bucket['main_age'] = fr['age']
-            if fr['cover'] > ZERO:
-                bucket['requested_cover'] = fr['cover']
-            bucket['parse_notes'].append('No explicit Main Member row; used first row as Main Member.')
+        rows = bucket['rows']
 
-        main_cov = bucket['requested_cover']
+        # Pass 1: select explicit Main Member first regardless of row order; else first row
+        main_idx = next((i for i, r in enumerate(rows) if r['role'] == 'main'), None)
+        parse_notes: list[str] = []
+        if main_idx is None:
+            main_idx = 0
+            if len(rows) > 1:
+                parse_notes.append('No explicit Main Member row; used first row as Main Member.')
+
+        main_row = rows[main_idx]
+        main_cov = main_row['cover'] if main_row['cover'] > ZERO else ZERO
+        spouse_count = 0
+        children_count = 0
+        extended_members: list[dict] = []
+        auto_child_count = 0
+        any_future_dob_fixed = any(r['future_dob_fixed'] for r in rows)
+
+        # Pass 2: classify all other rows
+        for i, r in enumerate(rows):
+            if i == main_idx:
+                continue
+            r_role = r['role']
+            r_age = r['age']
+            r_cover = r['cover']
+            if r_role == 'spouse':
+                if spouse_count == 0:
+                    spouse_count = 1
+                else:
+                    extended_members.append({'age': r_age, 'cover': float(r_cover or main_cov)})
+                    parse_notes.append('Extra spouse counted as Extended Family.')
+            elif r_role == 'child':
+                if r_age is not None and r_age > 21:
+                    extended_members.append({'age': r_age, 'cover': float(r_cover or main_cov)})
+                    parse_notes.append(f'Child age {r_age} (>21) reclassified as Extended Family.')
+                else:
+                    children_count += 1
+            elif r_role == '':
+                if r_age is not None and 0 <= r_age <= 21:
+                    children_count += 1
+                    auto_child_count += 1
+                else:
+                    extended_members.append({'age': r_age, 'cover': float(r_cover)})
+            else:
+                # Explicit extended, or a second 'main' row on the same policy
+                extended_members.append({'age': r_age, 'cover': float(r_cover)})
+
+        if auto_child_count > 0:
+            parse_notes.append(f'{auto_child_count} blank-type dependent(s) age <= 21 auto-classified as Child.')
+        if any_future_dob_fixed:
+            parse_notes.append('Future Date of Birth corrected from SA ID.')
+
         if main_cov <= ZERO:
-            for ext in bucket['extended_members']:
+            for ext in extended_members:
                 if ext['cover'] > 0:
                     main_cov = _q2(ext['cover'])
                     break
-        bucket['requested_cover'] = main_cov
 
         # Default extended cover to main requested cover when blank
-        for ext in bucket['extended_members']:
+        for ext in extended_members:
             if not ext['cover'] or ext['cover'] <= 0:
                 ext['cover'] = float(main_cov)
 
         policies.append({
             'policy_ref': bucket['policy_ref'],
-            'main_member_name': bucket['main_member_name'],
-            'main_id_masked': bucket['main_id_masked'],
-            'main_dob': bucket['main_dob'],
-            'main_age': bucket['main_age'],
+            'main_member_name': main_row['full_name'],
+            'main_id_masked': main_row['masked_id'],
+            'main_dob': main_row['dob'],
+            'main_age': main_row['age'],
             'requested_cover': main_cov,
-            'spouse_count': bucket['spouse_count'],
-            'children_count': bucket['children_count'],
-            'extended_members': bucket['extended_members'],
-            'parse_notes': bucket['parse_notes'],
+            'spouse_count': spouse_count,
+            'children_count': children_count,
+            'extended_members': extended_members,
+            'parse_notes': parse_notes,
         })
 
     if not policies:

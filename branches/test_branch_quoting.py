@@ -13,7 +13,7 @@ from django.utils import timezone
 from openpyxl import Workbook, load_workbook
 
 from branches.models import Bank, Branch, BranchBookQuote, BranchBookQuoteRow
-from branches.services_quoting import mask_sa_id, parse_quote_input, purge_expired_quotes
+from branches.services_quoting import mask_sa_id, parse_quote_input, purge_expired_quotes, run_book_quote
 from schemes.models import Plan, Scheme
 from settings_app.models import PlanMemberTier
 
@@ -274,6 +274,138 @@ class BranchBookQuotingTests(TestCase):
         self.assertEqual(str(parsed_no_hdr['P-IDONLY']['main_dob']), '1985-02-10')
         self.assertEqual(parsed_no_hdr['P-DOBONLY']['main_member_name'], 'Kagiso Motaung')
         self.assertEqual(str(parsed_no_hdr['P-DOBONLY']['main_dob']), '1992-11-23')
+
+    def test_blank_member_type_auto_classifies_children_and_explicit_main_wins(self):
+        # Local plans so existing test assertions in setUpTestData stay untouched
+        Plan.objects.create(
+            scheme=self.master_scheme,
+            master_branch=self.tfsg,
+            is_master_template=True,
+            is_active=True,
+            catalog_scope='branch',
+            underwriter='CLIENTELE',
+            template_code='CNTMCH1864R15K',
+            name='CNT MEMBER + CHILDREN - (18 - 64) - R15 000',
+            policy_type='cash',
+            main_cover=Decimal('15000.00'),
+            main_uw_premium=Decimal('28.00'),
+            binder_rate=Decimal('31.00'),
+            wholesale_rate=Decimal('62.00'),
+            premium=Decimal('62.00'),
+            main_premium=Decimal('62.00'),
+            main_age_from=18,
+            main_age_to=64,
+            waiting_period=6,
+            spouses_allowed=0,
+            children_allowed=6,
+            extended_allowed=0,
+        )
+        Plan.objects.create(
+            scheme=self.master_scheme,
+            master_branch=self.tfsg,
+            is_master_template=True,
+            is_active=True,
+            catalog_scope='branch',
+            underwriter='CLIENTELE',
+            template_code='CNTFAM1864R15K',
+            name='CNT FAMILY PLAN - (18 - 64) - R15 000',
+            policy_type='cash',
+            main_cover=Decimal('15000.00'),
+            main_uw_premium=Decimal('46.00'),
+            binder_rate=Decimal('51.00'),
+            wholesale_rate=Decimal('97.00'),
+            premium=Decimal('97.00'),
+            main_premium=Decimal('97.00'),
+            main_age_from=18,
+            main_age_to=64,
+            waiting_period=6,
+            spouses_allowed=1,
+            children_allowed=6,
+            extended_allowed=0,
+        )
+
+        tsv = '\n'.join([
+            'Policy Number\tMember Type\tName\tSurname\tID Number\tDate of Birth\tCover Amount',
+            # Case 1: Main + Spouse + 3 blank-type kids (ages ~18, 10, 20) -> CNT FAMILY PLAN (R97)
+            'FAM-1\tA Main member\tMemme\tMoremi\t8108200543083\t1981-08-20\t15000',
+            'FAM-1\t\tKidOne\tMoremi\t0803285285083\t2008-03-28\t15000',
+            'FAM-1\t\tKidTwo\tMoremi\t1601173772085\t2016-01-17\t7500',
+            'FAM-1\t\tKidThree\tMoremi\t0605105619080\t2006-05-10\t15000',
+            'FAM-1\tSpouse\tPapi\tMoremi\t7706165550083\t1977-06-16\t15000',
+            # Case 2: Main + 2 blank-type kids (ages ~6, 14) -> CNT MEMBER + CHILDREN (R62)
+            'SP-1\tA Main member\tMatshidiso\tMokoatsi\t9302200624089\t1993-02-20\t15000',
+            'SP-1\t\tChildA\tMokoatsi\t\t2020-05-10\t7500',
+            'SP-1\t\tChildB\tMokoatsi\t\t2012-10-15\t7500',
+            # Case 3: Blank older row (age 70) ABOVE explicit A Main member (age 41) + Spouse + 2 kids
+            'ORD-1\t\tElder\tJacobs\t5608200151087\t8/20/1956\t15000',
+            'ORD-1\tA Main member\tMotladile\tKurrama\t8504111208081\t4/11/1985\t15000',
+            'ORD-1\tSpouse\tCharl\tKurrama\t8010165202087\t10/16/1980\t15000',
+            'ORD-1\t\tTeen\tKurrama\t0807176225082\t7/17/2008\t15000',
+            'ORD-1\t\tJunior\tKurrama\t1503035552084\t3/3/2015\t15000',
+            # Case 4: Future DOB typo (2027/07/18) with valid SA ID 2607185770088 -> corrected to 2026-07-18 (Child)
+            'FUT-1\tA Main member\tLebogang\tNomvolo\t9210215613080\t1992/10/21\t15000',
+            'FUT-1\t\tKeatlegile\tMosiamole\t2607185770088\t2027/07/18\t15000',
+        ])
+
+        parsed = parse_quote_input(raw_text=tsv)
+        by_ref = {p['policy_ref']: p for p in parsed}
+
+        # Case 1 assertions
+        self.assertEqual(by_ref['FAM-1']['spouse_count'], 1)
+        self.assertEqual(by_ref['FAM-1']['children_count'], 3)
+        self.assertEqual(len(by_ref['FAM-1']['extended_members']), 0)
+
+        # Case 2 assertions
+        self.assertEqual(by_ref['SP-1']['spouse_count'], 0)
+        self.assertEqual(by_ref['SP-1']['children_count'], 2)
+        self.assertEqual(len(by_ref['SP-1']['extended_members']), 0)
+
+        # Case 3 assertions: explicit A Main member (age 41) wins over row 0 (age 70)
+        self.assertEqual(by_ref['ORD-1']['main_member_name'], 'Motladile Kurrama')
+        self.assertEqual(str(by_ref['ORD-1']['main_dob']), '1985-04-11')
+        self.assertEqual(by_ref['ORD-1']['spouse_count'], 1)
+        self.assertEqual(by_ref['ORD-1']['children_count'], 2)
+        self.assertEqual(len(by_ref['ORD-1']['extended_members']), 1)
+
+        # Case 4 assertions: future DOB typo corrected from SA ID -> age 0 -> Child
+        self.assertEqual(by_ref['FUT-1']['children_count'], 1)
+        self.assertEqual(len(by_ref['FUT-1']['extended_members']), 0)
+        self.assertTrue(any('Future Date of Birth corrected' in n for n in by_ref['FUT-1']['parse_notes']))
+
+        # Quote against CLIENTELE 6m and verify FAM-1 -> CNTFAM (R97) and SP-1 -> CNTMCH (R62)
+        quote = BranchBookQuote.objects.create(
+            branch=self.tfsg,
+            created_by=self.bo_tfsg,
+            prospect_name='Blank Role Kids Test',
+            underwriter_mode='specific',
+            selected_underwriter='CLIENTELE',
+            waiting_period_preference='6',
+            markup_pct=Decimal('0'),
+        )
+        run_book_quote(quote, parsed_policies=parsed)
+
+        r_fam = quote.rows.get(policy_ref='FAM-1')
+        r_sp = quote.rows.get(policy_ref='SP-1')
+        r_ord = quote.rows.get(policy_ref='ORD-1')
+        r_fut = quote.rows.get(policy_ref='FUT-1')
+
+        self.assertEqual(r_fam.matched_plan_code, 'CNTFAM1864R15K')
+        self.assertEqual(r_fam.total_wholesale_rate, Decimal('97.00'))
+        self.assertEqual(r_fam.children_count, 3)
+        self.assertEqual(r_fam.extended_count, 0)
+
+        self.assertEqual(r_sp.matched_plan_code, 'CNTMCH1864R15K')
+        self.assertEqual(r_sp.total_wholesale_rate, Decimal('62.00'))
+        self.assertEqual(r_sp.children_count, 2)
+        self.assertEqual(r_sp.extended_count, 0)
+
+        self.assertEqual(r_ord.matched_plan_code, 'CNTM61864R15K')
+        self.assertEqual(r_ord.children_count, 2)
+        self.assertEqual(r_ord.extended_count, 1)
+
+        self.assertEqual(r_fut.matched_plan_code, 'CNTMCH1864R15K')
+        self.assertEqual(r_fut.children_count, 1)
+        self.assertEqual(r_fut.extended_count, 0)
 
     def test_auto_cheapest_waiting_period_markup_and_id_masking(self):
         self.client.force_login(self.bo_tfsg)
