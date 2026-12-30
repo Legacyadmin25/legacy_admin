@@ -161,6 +161,12 @@ def can_use_ai_branch_import(user):
         return True
     return user_has_role(user, 'Administrator', 'Branch Owner', 'Internal Admin')
 
+
+def can_use_branch_quoting(user):
+    if user.is_superuser:
+        return True
+    return user_has_role(user, 'Administrator', 'Branch Owner')
+
 # Permission helpers
 def has_permission(user, permission):
     """

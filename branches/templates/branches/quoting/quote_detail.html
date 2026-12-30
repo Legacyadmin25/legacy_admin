@@ -1,0 +1,273 @@
+{% extends 'base.html' %}
+
+{% block title %}Quote {{ quote.reference_code }} — {{ quote.prospect_name }}{% endblock %}
+
+{% block content %}
+<div class="max-w-7xl mx-auto px-4 py-6 space-y-6 text-gray-900">
+  <!-- Header -->
+  <div class="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+    <div>
+      <a href="{% url 'branches:quote_list' %}" class="text-xs font-semibold text-indigo-300 hover:text-indigo-200">&larr; Back to Book Quoting</a>
+      <div class="mt-1 flex flex-wrap items-center gap-2">
+        <h1 class="text-2xl font-bold text-white">{{ quote.prospect_name }}</h1>
+        <span class="rounded-full bg-white/10 px-2.5 py-0.5 text-xs font-mono font-semibold text-indigo-200">{{ quote.reference_code }}</span>
+        {% if quote.status == 'taken_up' %}
+          <span class="rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-xs font-semibold text-emerald-200 ring-1 ring-inset ring-emerald-400/40">Taken Up (Retained)</span>
+        {% else %}
+          <span class="rounded-full bg-amber-500/20 px-2.5 py-0.5 text-xs font-semibold text-amber-200 ring-1 ring-inset ring-amber-400/40">Auto-deletes in {{ quote.days_until_expiry }} days ({{ quote.expires_at|date:"d M Y" }})</span>
+        {% endif %}
+      </div>
+      <p class="mt-1 text-xs text-slate-300">
+        Branch: <strong>{{ quote.branch.name }}</strong> &middot;
+        Option: <strong>{% if quote.underwriter_mode == 'specific' %}{{ quote.selected_underwriter }}{% else %}Cheapest Mix (Auto){% endif %}</strong> &middot;
+        Waiting Period: <strong>{{ quote.get_waiting_period_preference_display }}</strong>
+        {% if quote.markup_pct > 0 %}&middot; Extra Wholesale Markup: <strong>+{{ quote.markup_pct|floatformat:2 }}%</strong>{% endif %}
+      </p>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2">
+      <a href="{% url 'branches:quote_export_excel' quote.pk %}?mode=proposal"
+         class="inline-flex items-center rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500">
+        <i class="fa-solid fa-file-excel mr-1.5"></i> Export Proposal Excel
+      </a>
+      <a href="{% url 'branches:quote_export_excel' quote.pk %}?mode=internal"
+         class="inline-flex items-center rounded-lg border border-white/20 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/20">
+        <i class="fa-solid fa-table mr-1.5"></i> Export Internal Excel
+      </a>
+      {% if quote.status == 'quoted' %}
+      <form method="post" action="{% url 'branches:quote_update_status' quote.pk %}" class="inline">
+        {% csrf_token %}
+        <input type="hidden" name="status" value="taken_up">
+        <button type="submit" class="inline-flex items-center rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-500">
+          <i class="fa-solid fa-check mr-1.5"></i> Mark Taken Up
+        </button>
+      </form>
+      {% else %}
+      <form method="post" action="{% url 'branches:quote_update_status' quote.pk %}" class="inline">
+        {% csrf_token %}
+        <input type="hidden" name="status" value="quoted">
+        <button type="submit" class="inline-flex items-center rounded-lg border border-white/20 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/20">
+          Revert to Quoted
+        </button>
+      </form>
+      {% endif %}
+      <form method="post" action="{% url 'branches:quote_delete' quote.pk %}" class="inline"
+            onsubmit="return confirm('Permanently delete quote {{ quote.reference_code|escapejs }} and all row data?');">
+        {% csrf_token %}
+        <button type="submit" class="inline-flex items-center rounded-lg bg-rose-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-600">
+          <i class="fa-solid fa-trash mr-1.5"></i> Delete Now
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- KPI Cards -->
+  <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+    <div class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+      <div class="text-xs font-semibold uppercase tracking-wide text-gray-500">Policies Quoted / Lives</div>
+      <div class="mt-1 text-2xl font-bold text-gray-900">
+        {{ quote.quoted_policies }}<span class="text-base font-normal text-gray-500">/{{ quote.total_policies }}</span>
+      </div>
+      <div class="text-xs text-gray-500">{{ quote.total_lives }} lives{% if quote.unquoted_policies > 0 %} &middot; <span class="text-rose-600 font-semibold">{{ quote.unquoted_policies }} unable to quote</span>{% endif %}</div>
+    </div>
+    <div class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+      <div class="text-xs font-semibold uppercase tracking-wide text-gray-500">Monthly Quoted Total</div>
+      <div class="mt-1 text-2xl font-bold text-indigo-700">R{{ quote.total_monthly_wholesale|floatformat:2 }}</div>
+      <div class="text-xs text-gray-500">Scheme wholesale quote</div>
+    </div>
+    <div class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+      <div class="text-xs font-semibold uppercase tracking-wide text-gray-500">Branch Buy (Binder)</div>
+      <div class="mt-1 text-2xl font-bold text-gray-900">R{{ quote.total_monthly_binder|floatformat:2 }}</div>
+      <div class="text-xs text-gray-500">Internal branch cost</div>
+    </div>
+    <div class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+      <div class="text-xs font-semibold uppercase tracking-wide text-gray-500">Monthly Branch Margin</div>
+      <div class="mt-1 text-2xl font-bold text-emerald-700">R{{ quote.total_monthly_branch_margin|floatformat:2 }}</div>
+      <div class="text-xs text-gray-500">Quote minus Branch Buy</div>
+    </div>
+  </div>
+
+  <!-- Underwriter & Waiting Period Comparison -->
+  {% if quote.comparison_summary_json %}
+  <div class="rounded-xl border border-gray-200 bg-white shadow-sm overflow-hidden">
+    <div class="px-5 py-3.5 border-b border-gray-200 bg-gray-50 flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <h2 class="text-sm font-bold text-gray-900">Underwriter &amp; Waiting Period Comparison</h2>
+        <p class="text-xs text-gray-500">Switch options instantly with one click — no need to re-upload the book.</p>
+      </div>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="min-w-full divide-y divide-gray-200 text-sm">
+        <thead class="bg-gray-50">
+          <tr>
+            <th class="px-4 py-2.5 text-left text-xs font-semibold text-gray-600">Option</th>
+            <th class="px-4 py-2.5 text-center text-xs font-semibold text-gray-600">Waiting Period</th>
+            <th class="px-4 py-2.5 text-center text-xs font-semibold text-gray-600">Quoted / Unquoted</th>
+            <th class="px-4 py-2.5 text-right text-xs font-semibold text-gray-600">Monthly Quote Total</th>
+            <th class="px-4 py-2.5 text-right text-xs font-semibold text-gray-600">Branch Buy</th>
+            <th class="px-4 py-2.5 text-right text-xs font-semibold text-gray-600">Branch Margin</th>
+            <th class="px-4 py-2.5 text-right text-xs font-semibold text-gray-600">Action</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-gray-100">
+          {% for comp in quote.comparison_summary_json %}
+          <tr class="hover:bg-gray-50">
+            <td class="px-4 py-2.5 font-semibold text-gray-900">{{ comp.underwriter }}</td>
+            <td class="px-4 py-2.5 text-center text-gray-700">
+              {% if comp.waiting_period != None %}{{ comp.waiting_period }} Months{% else %}Cheapest per Policy{% endif %}
+            </td>
+            <td class="px-4 py-2.5 text-center text-gray-700">{{ comp.quoted }} / {{ comp.unquoted }}</td>
+            <td class="px-4 py-2.5 text-right font-semibold text-indigo-700">R{{ comp.total_wholesale }}</td>
+            <td class="px-4 py-2.5 text-right text-gray-700">R{{ comp.total_binder }}</td>
+            <td class="px-4 py-2.5 text-right text-emerald-700 font-medium">R{{ comp.total_margin }}</td>
+            <td class="px-4 py-2.5 text-right">
+              <form method="post" action="{% url 'branches:quote_recalculate' quote.pk %}" class="inline">
+                {% csrf_token %}
+                <input type="hidden" name="markup_pct" value="{{ quote.markup_pct }}">
+                {% if comp.waiting_period == None %}
+                  <input type="hidden" name="underwriter_mode" value="auto_cheapest">
+                  <input type="hidden" name="selected_underwriter" value="">
+                  <input type="hidden" name="waiting_period_preference" value="any">
+                {% else %}
+                  <input type="hidden" name="underwriter_mode" value="specific">
+                  <input type="hidden" name="selected_underwriter" value="{{ comp.underwriter }}">
+                  <input type="hidden" name="waiting_period_preference" value="{% if comp.waiting_period == 3 %}3{% elif comp.waiting_period == 6 %}6{% else %}any{% endif %}">
+                {% endif %}
+                <button type="submit" class="rounded-md border border-indigo-300 bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100">
+                  Use This Option
+                </button>
+              </form>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- Plan Breakdown Summary -->
+  {% if plan_summary %}
+  <div class="rounded-xl border border-gray-200 bg-white shadow-sm overflow-hidden">
+    <div class="px-5 py-3.5 border-b border-gray-200 bg-gray-50">
+      <h2 class="text-sm font-bold text-gray-900">Plan Breakdown Summary</h2>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="min-w-full divide-y divide-gray-200 text-xs">
+        <thead class="bg-gray-50">
+          <tr>
+            <th class="px-4 py-2 text-left font-semibold text-gray-600">Option</th>
+            <th class="px-4 py-2 text-center font-semibold text-gray-600">Wait</th>
+            <th class="px-4 py-2 text-left font-semibold text-gray-600">Plan Code</th>
+            <th class="px-4 py-2 text-left font-semibold text-gray-600">Plan Name</th>
+            <th class="px-4 py-2 text-center font-semibold text-gray-600">Policies</th>
+            <th class="px-4 py-2 text-right font-semibold text-gray-600">Quote Total</th>
+            <th class="px-4 py-2 text-right font-semibold text-gray-600">Branch Margin</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-gray-100">
+          {% for ps in plan_summary %}
+          <tr>
+            <td class="px-4 py-2 font-medium text-gray-800">{{ ps.underwriter }}</td>
+            <td class="px-4 py-2 text-center text-gray-600">{% if ps.waiting_period != None %}{{ ps.waiting_period }}m{% else %}-{% endif %}</td>
+            <td class="px-4 py-2 font-mono text-gray-700">{{ ps.plan_code }}</td>
+            <td class="px-4 py-2 text-gray-800">{{ ps.plan_name }}</td>
+            <td class="px-4 py-2 text-center font-semibold text-gray-900">{{ ps.count }}</td>
+            <td class="px-4 py-2 text-right font-semibold text-indigo-700">R{{ ps.total_wholesale|floatformat:2 }}</td>
+            <td class="px-4 py-2 text-right text-emerald-700">R{{ ps.total_margin|floatformat:2 }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- Policy-by-Policy Schedule -->
+  <div class="rounded-xl border border-gray-200 bg-white shadow-sm overflow-hidden">
+    <div class="px-5 py-3.5 border-b border-gray-200 bg-gray-50 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <h2 class="text-sm font-bold text-gray-900">Policy Schedule ({{ page_obj.paginator.count }} policies)</h2>
+      <form method="get" class="flex flex-wrap gap-2 items-center">
+        <input type="text" name="search" value="{{ search }}" placeholder="Search policy, member, plan..."
+               class="!bg-white !text-gray-900 !border-gray-300 !mt-0 !w-52 text-xs !py-1.5">
+        <select name="status" class="!bg-white !text-gray-900 !border-gray-300 !mt-0 !w-36 text-xs !py-1.5">
+          <option value="" {% if not status_filter %}selected{% endif %}>All Statuses</option>
+          <option value="quoted" {% if status_filter == 'quoted' %}selected{% endif %}>Quoted</option>
+          <option value="warning" {% if status_filter == 'warning' %}selected{% endif %}>With Notes</option>
+          <option value="unquoted" {% if status_filter == 'unquoted' %}selected{% endif %}>Unable to Quote</option>
+        </select>
+        <button type="submit" class="rounded-md bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-700">Filter</button>
+      </form>
+    </div>
+
+    <div class="overflow-x-auto">
+      <table class="min-w-full divide-y divide-gray-200 text-xs">
+        <thead class="bg-gray-50">
+          <tr>
+            <th class="px-3 py-2 text-left font-semibold text-gray-600">Policy Ref</th>
+            <th class="px-3 py-2 text-left font-semibold text-gray-600">Main Member</th>
+            <th class="px-3 py-2 text-center font-semibold text-gray-600">Age</th>
+            <th class="px-3 py-2 text-center font-semibold text-gray-600">S/C/E</th>
+            <th class="px-3 py-2 text-right font-semibold text-gray-600">Req Cover</th>
+            <th class="px-3 py-2 text-left font-semibold text-gray-600">Matched Plan &amp; Wait</th>
+            <th class="px-3 py-2 text-right font-semibold text-gray-600">Base</th>
+            <th class="px-3 py-2 text-right font-semibold text-gray-600">Ext Add-on</th>
+            <th class="px-3 py-2 text-right font-semibold text-gray-600">Total Quote</th>
+            <th class="px-3 py-2 text-center font-semibold text-gray-600">Status</th>
+            <th class="px-3 py-2 text-left font-semibold text-gray-600">Notes</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-gray-100">
+          {% for r in page_obj %}
+          <tr class="hover:bg-gray-50">
+            <td class="px-3 py-2 font-mono font-medium text-gray-900">{{ r.policy_ref }}</td>
+            <td class="px-3 py-2 text-gray-800">
+              {{ r.main_member_name|default:"—" }}
+              {% if r.main_id_masked %}<div class="text-[10px] font-mono text-gray-400">{{ r.main_id_masked }}</div>{% endif %}
+            </td>
+            <td class="px-3 py-2 text-center text-gray-700">{{ r.main_age|default:"—" }}</td>
+            <td class="px-3 py-2 text-center text-gray-700">{{ r.spouse_count }}/{{ r.children_count }}/{{ r.extended_count }}</td>
+            <td class="px-3 py-2 text-right font-mono text-gray-800">R{{ r.requested_cover|floatformat:0 }}</td>
+            <td class="px-3 py-2 text-gray-800">
+              {% if r.matched_plan_name %}
+                <div class="font-medium">{{ r.matched_plan_name }}</div>
+                <div class="text-[10px] text-gray-500">{{ r.matched_underwriter }} &middot; {{ r.matched_waiting_period }}m wait &middot; {{ r.matched_plan_code }}</div>
+              {% else %}
+                <span class="text-rose-600">No match</span>
+              {% endif %}
+            </td>
+            <td class="px-3 py-2 text-right font-mono text-gray-700">R{{ r.base_wholesale_rate|floatformat:2 }}</td>
+            <td class="px-3 py-2 text-right font-mono text-gray-700">R{{ r.extended_wholesale_total|floatformat:2 }}</td>
+            <td class="px-3 py-2 text-right font-mono font-semibold text-indigo-700">R{{ r.total_wholesale_rate|floatformat:2 }}</td>
+            <td class="px-3 py-2 text-center">
+              {% if r.status == 'quoted' %}
+                <span class="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">Quoted</span>
+              {% elif r.status == 'warning' %}
+                <span class="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">Note</span>
+              {% else %}
+                <span class="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-semibold text-rose-800">Unquoted</span>
+              {% endif %}
+            </td>
+            <td class="px-3 py-2 text-gray-600 max-w-xs">{{ r.notes|default:"—" }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    {% if page_obj.has_other_pages %}
+    <div class="px-5 py-3 border-t border-gray-200 flex items-center justify-between text-xs text-gray-600">
+      <span>Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+      <div class="space-x-2">
+        {% if page_obj.has_previous %}
+          <a href="?page={{ page_obj.previous_page_number }}&search={{ search|urlencode }}&status={{ status_filter|urlencode }}" class="rounded border border-gray-300 px-2.5 py-1 hover:bg-gray-50">Previous</a>
+        {% endif %}
+        {% if page_obj.has_next %}
+          <a href="?page={{ page_obj.next_page_number }}&search={{ search|urlencode }}&status={{ status_filter|urlencode }}" class="rounded border border-gray-300 px-2.5 py-1 hover:bg-gray-50">Next</a>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

@@ -8,6 +8,7 @@ from django.conf import settings as django_settings
 
 from config.permissions import (
     can_use_ai_branch_import,
+    can_use_branch_quoting,
     can_view_all_members_report,
     can_view_amendments_report,
     can_view_bordereau_report,
@@ -54,6 +55,7 @@ def user_permissions(request):
         'can_manage_settings': has_permission(user, 'manage_settings'),
         'can_view_reports': has_permission(user, 'view_reports'),
         'can_use_ai_branch_import': can_use_ai_branch_import(user),
+        'can_use_branch_quoting': can_use_branch_quoting(user),
         'can_view_all_members_report': can_view_all_members_report(user),
         'can_view_all_members_branch_report': can_view_all_members_report(user, 'branch'),
         'can_view_all_members_scheme_report': can_view_all_members_report(user, 'scheme'),

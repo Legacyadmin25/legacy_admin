@@ -295,6 +295,15 @@
         </li>
         {% endif %}
 
+        <!-- Branch Book Quoting -->
+        {% if can_use_branch_quoting %}
+        <li>
+          <a href="{% url 'branches:quote_list' %}" class="flex items-center rounded-xl px-3 py-3 text-sm font-semibold transition {% if request.resolver_match and request.resolver_match.namespace == 'branches' and 'quote' in request.resolver_match.url_name %}bg-brand-secondary/20 text-white ring-1 ring-inset ring-brand-secondary/50 hover:bg-brand-secondary/30{% else %}text-slate-200 hover:bg-brand-secondary/20 hover:text-white{% endif %}" aria-label="Open Book Quoting">
+            <i class="fa-solid fa-calculator mr-2"></i> Book Quoting
+          </a>
+        </li>
+        {% endif %}
+
         <!-- Imports -->
         {% if can_use_ai_branch_import %}
         <li>

@@ -1,0 +1,141 @@
+{% extends 'base.html' %}
+
+{% block title %}Branch Book Quoting{% endblock %}
+
+{% block content %}
+<div class="max-w-7xl mx-auto px-4 py-6 space-y-6 text-gray-900">
+  <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+    <div>
+      <h1 class="text-2xl font-bold text-white">Branch Book Quoting</h1>
+      <p class="mt-1 text-sm text-slate-300">
+        Quote prospective funeral books using your branch rates &amp; rules, compare underwriters (3 vs 6 month waiting periods), and export proposals.
+        Quotes not taken up are automatically deleted after <strong>3 months (90 days)</strong>.
+      </p>
+    </div>
+    <div class="flex flex-wrap items-center gap-2 shrink-0">
+      <a href="{% url 'branches:quote_template' %}"
+         class="inline-flex items-center rounded-lg border border-white/20 bg-white/10 px-4 py-2 text-sm font-semibold text-white hover:bg-white/20">
+        <i class="fa-solid fa-file-excel mr-2 text-emerald-300"></i> Download Template
+      </a>
+      <a href="{% url 'branches:quote_create' %}"
+         class="inline-flex items-center rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500">
+        <i class="fa-solid fa-plus mr-2"></i> New Book Quote
+      </a>
+    </div>
+  </div>
+
+  <!-- KPI Cards -->
+  <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+    <div class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+      <div class="text-xs font-semibold uppercase tracking-wide text-gray-500">Active Quotes</div>
+      <div class="mt-1 text-2xl font-bold text-gray-900">{{ kpis.active_count }}</div>
+    </div>
+    <div class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+      <div class="text-xs font-semibold uppercase tracking-wide text-gray-500">Taken Up (Retained)</div>
+      <div class="mt-1 text-2xl font-bold text-emerald-700">{{ kpis.taken_up_count }}</div>
+    </div>
+    <div class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+      <div class="text-xs font-semibold uppercase tracking-wide text-gray-500">Total Policies Quoted</div>
+      <div class="mt-1 text-2xl font-bold text-indigo-700">{{ kpis.total_policies_quoted }}</div>
+    </div>
+    <div class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+      <div class="text-xs font-semibold uppercase tracking-wide text-gray-500">Active Quote Pipeline / mo</div>
+      <div class="mt-1 text-2xl font-bold text-gray-900">R{{ kpis.total_monthly_pipeline|floatformat:2 }}</div>
+    </div>
+  </div>
+
+  <!-- Filter Bar -->
+  <form method="get" class="rounded-xl border border-gray-200 bg-white p-4 shadow-sm flex flex-col sm:flex-row gap-3 items-stretch sm:items-end">
+    <div class="flex-1">
+      <label for="search" class="!text-xs !font-semibold !text-gray-700">Search Prospect / Reference</label>
+      <input type="text" id="search" name="search" value="{{ search }}" placeholder="Search prospect name, QT-ref..."
+             class="!bg-white !text-gray-900 !border-gray-300 text-sm">
+    </div>
+    <div class="w-full sm:w-48">
+      <label for="status" class="!text-xs !font-semibold !text-gray-700">Status</label>
+      <select id="status" name="status" class="!bg-white !text-gray-900 !border-gray-300 text-sm">
+        <option value="" {% if not status_filter %}selected{% endif %}>All Quotes</option>
+        <option value="quoted" {% if status_filter == 'quoted' %}selected{% endif %}>Quoted (Active)</option>
+        <option value="taken_up" {% if status_filter == 'taken_up' %}selected{% endif %}>Taken Up</option>
+      </select>
+    </div>
+    <button type="submit" class="rounded-lg bg-slate-800 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-700">
+      Filter
+    </button>
+  </form>
+
+  <!-- Quotes Table -->
+  <div class="rounded-xl border border-gray-200 bg-white shadow-sm overflow-x-auto">
+    {% if quotes %}
+    <table class="min-w-full divide-y divide-gray-200 text-sm">
+      <thead class="bg-gray-50">
+        <tr>
+          <th class="px-4 py-3 text-left font-semibold text-gray-700">Reference &amp; Prospect</th>
+          <th class="px-4 py-3 text-left font-semibold text-gray-700">Branch</th>
+          <th class="px-4 py-3 text-left font-semibold text-gray-700">Option / Waiting</th>
+          <th class="px-4 py-3 text-center font-semibold text-gray-700">Policies / Lives</th>
+          <th class="px-4 py-3 text-right font-semibold text-gray-700">Monthly Quote</th>
+          <th class="px-4 py-3 text-center font-semibold text-gray-700">Status / Retention</th>
+          <th class="px-4 py-3 text-right font-semibold text-gray-700">Actions</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-gray-100">
+        {% for q in quotes %}
+        <tr class="hover:bg-gray-50">
+          <td class="px-4 py-3">
+            <a href="{% url 'branches:quote_detail' q.pk %}" class="font-semibold text-indigo-700 hover:underline">{{ q.prospect_name }}</a>
+            <div class="text-xs font-mono text-gray-500">{{ q.reference_code }} &middot; {{ q.created_at|date:"d M Y" }}</div>
+          </td>
+          <td class="px-4 py-3 text-gray-700">{{ q.branch.name }}</td>
+          <td class="px-4 py-3 text-xs text-gray-700">
+            <div class="font-medium">
+              {% if q.underwriter_mode == 'specific' %}{{ q.selected_underwriter }}{% else %}Cheapest Mix (Auto){% endif %}
+            </div>
+            <div class="text-gray-500">{{ q.get_waiting_period_preference_display }}</div>
+          </td>
+          <td class="px-4 py-3 text-center text-gray-800">
+            <strong>{{ q.quoted_policies }}</strong>/{{ q.total_policies }}
+            <div class="text-xs text-gray-500">{{ q.total_lives }} lives</div>
+          </td>
+          <td class="px-4 py-3 text-right font-semibold text-gray-900">
+            R{{ q.total_monthly_wholesale|floatformat:2 }}
+            {% if q.markup_pct > 0 %}
+              <div class="text-[11px] font-normal text-amber-700">+{{ q.markup_pct|floatformat:0 }}% extra</div>
+            {% endif %}
+          </td>
+          <td class="px-4 py-3 text-center">
+            {% if q.status == 'taken_up' %}
+              <span class="inline-flex items-center rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
+                Taken Up (Retained)
+              </span>
+            {% else %}
+              <span class="inline-flex items-center rounded-full {% if q.days_until_expiry <= 14 %}bg-amber-100 text-amber-800{% else %}bg-sky-100 text-sky-800{% endif %} px-2.5 py-0.5 text-xs font-semibold">
+                Expires in {{ q.days_until_expiry }}d
+              </span>
+            {% endif %}
+          </td>
+          <td class="px-4 py-3 text-right whitespace-nowrap space-x-2">
+            <a href="{% url 'branches:quote_detail' q.pk %}" class="inline-flex items-center rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700">Open</a>
+            <form method="post" action="{% url 'branches:quote_delete' q.pk %}" class="inline"
+                  onsubmit="return confirm('Permanently delete quote {{ q.reference_code|escapejs }} and all its data?');">
+              {% csrf_token %}
+              <button type="submit" class="inline-flex items-center rounded-md border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100">Delete</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="p-10 text-center">
+      <i class="fa-solid fa-calculator text-4xl text-gray-300 mb-3"></i>
+      <h3 class="!text-gray-800 !mb-1 font-semibold">No Book Quotes Yet</h3>
+      <p class="text-sm text-gray-500 mb-4">Download the template, paste or upload a prospective funeral book, and get an instant underwriter &amp; waiting period comparison.</p>
+      <a href="{% url 'branches:quote_create' %}" class="inline-flex items-center rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500">
+        <i class="fa-solid fa-plus mr-2"></i> Create First Quote
+      </a>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
