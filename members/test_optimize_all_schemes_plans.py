@@ -197,3 +197,41 @@ class OptimizeAllSchemesPlansTests(TestCase):
         out_rerun = StringIO()
         call_command('optimize_all_schemes_plans', '--apply', stdout=out_rerun)
         self.assertIn('DirectChanges=0, Splits=0 (+0 sub-policies)', out_rerun.getvalue())
+
+    def test_wholesale_first_ranking_and_unlinked_cremation_protection(self):
+        # Single Member with high custom retail (R310) but LOWER wholesale (R49)
+        # must NEVER move to Family Plan (un-marked-up retail R97, higher wholesale R97)!
+        sm_custom = Plan.objects.create(
+            scheme=self.scheme, name='CNT SINGLE MEMBER - (65 - 74) - R20 000',
+            template_code='CNTSM6574R20K', underwriter='CLIENTELE', policy_type='cash',
+            main_cover=Decimal('20000.00'), main_uw_premium=Decimal('72.00'),
+            binder_rate=Decimal('72.00'), wholesale_rate=Decimal('106.00'),
+            premium=Decimal('310.00'), main_premium=Decimal('310.00'),
+            main_age_from=65, main_age_to=74, spouses_allowed=0, children_allowed=0, extended_allowed=0,
+        )
+        Plan.objects.create(
+            scheme=self.scheme, name='CNT FAMILY PLAN - (65 - 74) - R20 000',
+            template_code='CNTFAM6574R20K', underwriter='CLIENTELE', policy_type='cash',
+            main_cover=Decimal('20000.00'), main_uw_premium=Decimal('108.00'),
+            binder_rate=Decimal('108.00'), wholesale_rate=Decimal('152.00'),
+            premium=Decimal('152.00'), main_premium=Decimal('152.00'),
+            main_age_from=65, main_age_to=74, spouses_allowed=1, children_allowed=6, extended_allowed=0,
+        )
+        cremation = Plan.objects.create(
+            scheme=self.scheme, name='CNT FAMILY PLAN - (65 - 74) - R20 000 (Cremation)',
+            template_code='CNTFAM6574R30K', underwriter='CLIENTELE', policy_type='cash',
+            main_cover=Decimal('20000.00'), main_uw_premium=Decimal('162.00'),
+            binder_rate=Decimal('162.00'), wholesale_rate=Decimal('223.00'),
+            premium=Decimal('340.00'), main_premium=Decimal('340.00'),
+            main_age_from=65, main_age_to=74, spouses_allowed=1, children_allowed=6, extended_allowed=0,
+        )
+
+        p_sm = self._pol('SM-CUST-1', sm_custom, dob=date(1958, 1, 1))
+        p_crem = self._pol('CREM-1', cremation, dob=date(1958, 1, 1))
+
+        call_command('optimize_all_schemes_plans', '--apply', stdout=StringIO())
+        p_sm.refresh_from_db()
+        p_crem.refresh_from_db()
+
+        self.assertEqual(p_sm.plan_id, sm_custom.pk)
+        self.assertEqual(p_crem.plan_id, cremation.pk)

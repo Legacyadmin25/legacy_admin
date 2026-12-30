@@ -69,6 +69,26 @@ def _get_plan_family(plan: Plan | None) -> str:
     return ''
 
 
+_SPECIAL_PLAN_KEYWORDS = ('cremation', 'grocery', 'tombstone', 'after tears', 'cashback', 'bespoke')
+
+
+def _is_custom_or_special_plan(plan: Plan | None) -> bool:
+    if not plan:
+        return True
+    if plan.is_bespoke_linked:
+        return True
+    name_low = (plan.name or '').strip().lower()
+    return any(k in name_low for k in _SPECIAL_PLAN_KEYWORDS)
+
+
+def _allowance_excess(plan: Plan, spouse_count: int, children_count: int, ext_count: int) -> int:
+    return (
+        max(0, int(plan.spouses_allowed or 0) - spouse_count)
+        + max(0, int(plan.children_allowed or 0) - children_count)
+        + max(0, int(plan.extended_allowed or 0) - ext_count)
+    )
+
+
 def _get_paid_extended_tiers(plan: Plan) -> list[PlanMemberTier]:
     tiers = getattr(plan, '_prefetched_member_tiers', None)
     if tiers is None:
@@ -319,6 +339,11 @@ class Command(BaseCommand):
             help='Maximum number of extended members eligible to split into sub-policies (default: 2).',
         )
         parser.add_argument(
+            '--no-upgrades',
+            action='store_true',
+            help='Only apply cost-saving downgrades & splits; report age-band/capacity upgrades without changing them.',
+        )
+        parser.add_argument(
             '--output-xlsx',
             default='',
             help='Optional Excel path to save the Scheme Summary + Proposed Changes report.',
@@ -333,6 +358,7 @@ class Command(BaseCommand):
         branch_filter = (options['branch'] or '').strip()
         scheme_filter = (options['scheme'] or '').strip()
         max_split = max(0, int(options['max_split_extended']))
+        no_upgrades = bool(options['no_upgrades'])
         output_xlsx = (options['output_xlsx'] or '').strip()
         apply = bool(options['apply'])
         mode = 'APPLY' if apply else 'DRY-RUN'
@@ -398,7 +424,7 @@ class Command(BaseCommand):
                 for p in scheme_plans:
                     uw = _get_plan_underwriter(p)
                     fam = _get_plan_family(p)
-                    if uw and fam and not p.is_bespoke_linked:
+                    if uw and fam and not _is_custom_or_special_plan(p):
                         plans_by_group[(uw, fam, p.policy_type or 'cash')].append(p)
 
                 summary = {
@@ -449,11 +475,11 @@ class Command(BaseCommand):
                     summary['before_ws'] += pol_before_ws
                     summary['before_ret'] += pol_before_ret
 
-                    # Protect bespoke plans & deactivated OMCNT family
+                    # Protect bespoke / special plans & deactivated OMCNT family
                     if (
                         not cur_uw
                         or cur_fam not in ('CNT', 'RMA3')
-                        or cur_plan.is_bespoke_linked
+                        or _is_custom_or_special_plan(cur_plan)
                         or not cur_plan.is_active
                     ):
                         summary['skipped'] += 1
@@ -470,7 +496,10 @@ class Command(BaseCommand):
                         continue
 
                     # 1. Best single-policy option (same UW, same family, same cover)
-                    best_single: tuple[Plan, Decimal, Decimal, Decimal] | None = None
+                    # Ranked by ACTUAL WHOLESALE COST first (then UW, tightest allowance fit, retail, pk)
+                    # so un-marked-up Family plans never beat custom-priced Single Member plans!
+                    best_single = None
+                    best_single_key = None
                     for cand in same_cover_plans:
                         res = _evaluate_plan(
                             cand,
@@ -482,9 +511,10 @@ class Command(BaseCommand):
                         if res is None:
                             continue
                         tot_ret, tot_ws, tot_uw = res
-                        if best_single is None or (tot_ret, tot_ws, tot_uw, cand.pk) < (
-                            best_single[1], best_single[2], best_single[3], best_single[0].pk
-                        ):
+                        excess = _allowance_excess(cand, hh['spouse_count'], hh['children_count'], len(hh['extended_deps']))
+                        sort_key = (tot_ws, tot_uw, excess, tot_ret, cand.pk)
+                        if best_single_key is None or sort_key < best_single_key:
+                            best_single_key = sort_key
                             best_single = (cand, tot_ret, tot_ws, tot_uw)
 
                     # 2. Best split option (when 1..max_split adult extendeds with valid DOB)
@@ -495,6 +525,7 @@ class Command(BaseCommand):
                         for e in ext_deps
                     ):
                         best_parent = None
+                        best_parent_key = None
                         for cand in same_cover_plans:
                             res = _evaluate_plan(
                                 cand,
@@ -506,9 +537,10 @@ class Command(BaseCommand):
                             if res is None:
                                 continue
                             p_ret, p_ws, p_uw = res
-                            if best_parent is None or (p_ret, p_ws, p_uw, cand.pk) < (
-                                best_parent[1], best_parent[2], best_parent[3], best_parent[0].pk
-                            ):
+                            p_excess = _allowance_excess(cand, hh['spouse_count'], hh['children_count'], 0)
+                            p_key = (p_ws, p_uw, p_excess, p_ret, cand.pk)
+                            if best_parent_key is None or p_key < best_parent_key:
+                                best_parent_key = p_key
                                 best_parent = (cand, p_ret, p_ws, p_uw)
 
                         single_pool = [p for p in group_plans if _is_single_member_plan(p)]
@@ -521,6 +553,7 @@ class Command(BaseCommand):
                                     sp for sp in single_pool if _q2(sp.main_cover) == ext_cov
                                 ]
                                 best_ext_plan = None
+                                best_ext_key = None
                                 for sp in matching_ext_plans:
                                     res = _evaluate_plan(
                                         sp,
@@ -532,9 +565,9 @@ class Command(BaseCommand):
                                     if res is None:
                                         continue
                                     e_ret, e_ws, e_uw = res
-                                    if best_ext_plan is None or (e_ret, e_ws, e_uw, sp.pk) < (
-                                        best_ext_plan[1], best_ext_plan[2], best_ext_plan[3], best_ext_plan[0].pk
-                                    ):
+                                    e_key = (e_ws, e_uw, e_ret, sp.pk)
+                                    if best_ext_key is None or e_key < best_ext_key:
+                                        best_ext_key = e_key
                                         best_ext_plan = (sp, e_ret, e_ws, e_uw)
                                 if best_ext_plan is None:
                                     split_possible = False
@@ -544,9 +577,8 @@ class Command(BaseCommand):
                         if split_possible and best_parent is not None:
                             sp_ret = best_parent[1] + sum((e[2] for e in split_entries), ZERO)
                             sp_ws = best_parent[2] + sum((e[3] for e in split_entries), ZERO)
-                            ref_ret = best_single[1] if best_single is not None else pol_before_ret
                             ref_ws = best_single[2] if best_single is not None else pol_before_ws
-                            if (sp_ret < ref_ret) or (sp_ret == ref_ret and sp_ws < ref_ws):
+                            if sp_ws < ref_ws:
                                 best_split = (best_parent[0], best_parent[1], best_parent[2], split_entries, sp_ret, sp_ws)
 
                     if best_split is not None:
@@ -643,8 +675,7 @@ class Command(BaseCommand):
                             'notes': f'Saves R{pol_before_ret - after_ret:.2f}/mo retail',
                         })
                     elif best_single is not None and best_single[0].pk != cur_plan.pk:
-                        target_plan, after_ret, after_ws, _ = best_single
-                        # Only switch if strictly cheaper OR current plan no longer fits household
+                        target_plan, after_ret, after_ws, after_uw = best_single
                         cur_fits = _evaluate_plan(
                             cur_plan,
                             main_age=hh['main_age'],
@@ -652,9 +683,17 @@ class Command(BaseCommand):
                             children_count=hh['children_count'],
                             extended_deps=hh['extended_deps'],
                         ) is not None
-                        if (not cur_fits) or (after_ret < pol_before_ret) or (
-                            after_ret == pol_before_ret and after_ws < pol_before_ws
-                        ):
+                        is_cheaper = (
+                            (after_ws < pol_before_ws)
+                            or (after_ws == pol_before_ws and after_uw < _q2(cur_plan.effective_net_risk_rate))
+                            or (after_ws == pol_before_ws and after_ret < pol_before_ret)
+                        )
+                        is_upgrade_needed = (not cur_fits) and (after_ws > pol_before_ws)
+                        if is_upgrade_needed and no_upgrades:
+                            summary['skipped'] += 1
+                            summary['after_ws'] += pol_before_ws
+                            summary['after_ret'] += pol_before_ret
+                        elif (not cur_fits) or is_cheaper:
                             old_plan_name = cur_plan.name
                             pol.plan = target_plan
                             pol.updated_at = timezone.now()
