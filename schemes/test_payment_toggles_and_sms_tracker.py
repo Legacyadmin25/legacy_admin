@@ -276,3 +276,68 @@ class PaymentTogglesAndSMSTrackerTests(TestCase):
         self.assertRedirects(resp_no_bypass, step7_url, fetch_redirect_response=False)
         self.policy_a.refresh_from_db()
         self.assertFalse(self.policy_a.otp_confirmed)
+
+    def test_retail_pricing_filters_status_and_underwriter(self):
+        # Active plan priced above wholesale (Clientele)
+        self.plan_a.underwriter = 'Clientele'
+        self.plan_a.wholesale_rate = Decimal('80.00')
+        self.plan_a.premium = Decimal('100.00')
+        self.plan_a.main_premium = Decimal('100.00')
+        self.plan_a.is_active = True
+        self.plan_a.save()
+
+        # Active plan still at wholesale (RMA)
+        Plan.objects.create(
+            scheme=self.scheme_a,
+            name='RMA Unpriced R20k',
+            template_code='RMASM1864R20K',
+            underwriter='Rand Mutual Assurance',
+            wholesale_rate=Decimal('90.00'),
+            premium=Decimal('90.00'),
+            main_premium=Decimal('90.00'),
+            main_cover=Decimal('20000.00'),
+            is_active=True,
+        )
+
+        # Inactive plan
+        Plan.objects.create(
+            scheme=self.scheme_a,
+            name='Closed Old Plan',
+            template_code='CNTSM1864R5K',
+            underwriter='Clientele',
+            wholesale_rate=Decimal('40.00'),
+            premium=Decimal('60.00'),
+            main_premium=Decimal('60.00'),
+            main_cover=Decimal('5000.00'),
+            is_active=False,
+        )
+
+        base_url = reverse('schemes:retail_pricing_scheme', args=[self.scheme_a.pk])
+        self.client.force_login(self.admin)
+
+        # Default (status=active) hides deactivated plan
+        resp_active = self.client.get(base_url)
+        self.assertEqual(resp_active.status_code, 200)
+        self.assertContains(resp_active, 'Alpha R10k')
+        self.assertContains(resp_active, 'RMA Unpriced R20k')
+        self.assertNotContains(resp_active, 'Closed Old Plan')
+
+        # status=inactive shows only deactivated plan
+        resp_inactive = self.client.get(f'{base_url}?status=inactive')
+        self.assertEqual(resp_inactive.status_code, 200)
+        self.assertContains(resp_inactive, 'Closed Old Plan')
+        self.assertNotContains(resp_inactive, 'Alpha R10k')
+        self.assertNotContains(resp_inactive, 'RMA Unpriced R20k')
+
+        # status=unpriced shows only active plan still at wholesale
+        resp_unpriced = self.client.get(f'{base_url}?status=unpriced')
+        self.assertEqual(resp_unpriced.status_code, 200)
+        self.assertContains(resp_unpriced, 'RMA Unpriced R20k')
+        self.assertNotContains(resp_unpriced, 'Alpha R10k')
+        self.assertNotContains(resp_unpriced, 'Closed Old Plan')
+
+        # underwriter filter narrows to Rand Mutual Assurance only
+        resp_rma = self.client.get(f'{base_url}?underwriter=Rand+Mutual+Assurance')
+        self.assertEqual(resp_rma.status_code, 200)
+        self.assertContains(resp_rma, 'RMA Unpriced R20k')
+        self.assertNotContains(resp_rma, 'Alpha R10k')

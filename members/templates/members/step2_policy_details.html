@@ -245,8 +245,9 @@
             </div>
             {% endif %}
 
-            {% if show_scheme_selector %}
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6 p-4 rounded-lg border border-gray-200 bg-gray-50">
+            {% if show_scheme_selector or show_underwriter_filter or show_plan_search %}
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6 p-4 rounded-lg border border-gray-200 bg-gray-50">
+              {% if show_scheme_selector %}
               <div class="form-group mb-0">
                 <label for="id_scheme_filter" class="block text-sm font-medium text-gray-700 mb-1">Select Scheme</label>
                 <select name="scheme" id="id_scheme_filter" class="form-control">
@@ -258,6 +259,19 @@
                   {% endfor %}
                 </select>
               </div>
+              {% endif %}
+              {% if show_underwriter_filter %}
+              <div class="form-group mb-0" id="underwriter-filter-group">
+                <label for="id_underwriter_filter" class="block text-sm font-medium text-gray-700 mb-1">Underwriter</label>
+                <select id="id_underwriter_filter" class="form-control">
+                  <option value="">All Underwriters</option>
+                  {% for uw in available_underwriters %}
+                    <option value="{{ uw }}">{{ uw }}</option>
+                  {% endfor %}
+                </select>
+              </div>
+              {% endif %}
+              {% if show_plan_search %}
               <div class="form-group mb-0">
                 <label for="scheme-plan-search" class="block text-sm font-medium text-gray-700 mb-1">Search Plans</label>
                 <input
@@ -267,6 +281,7 @@
                   placeholder="Filter plans by name or cover (e.g. R20 000, Single, RMA)..."
                 >
               </div>
+              {% endif %}
             </div>
             {% endif %}
 
@@ -282,7 +297,8 @@
               {% for plan in plans_data %}
               <div class="relative plan-card-wrapper"
                    data-scheme-id="{{ plan.scheme_id }}"
-                   data-search-text="{{ plan.name|lower }} {{ plan.description|lower }} {{ plan.cover_amount }}">
+                   data-underwriter="{{ plan.underwriter }}"
+                   data-search-text="{{ plan.name|lower }} {{ plan.underwriter|lower }} {{ plan.description|lower }} {{ plan.cover_amount }}">
                 {% if plan.is_popular %}
                 <div class="popular-tag">Most Popular</div>
                 {% endif %}
@@ -301,9 +317,14 @@
                   
                   <!-- Plan Header -->
                   <h4 class="text-lg font-semibold text-gray-900 plan-name">{{ plan.name }}</h4>
-                  {% if plan.scheme_name %}
-                  <p class="text-xs font-medium text-blue-600 mb-1">{{ plan.scheme_name }}</p>
-                  {% endif %}
+                  <div class="flex flex-wrap items-center gap-1.5 mb-1">
+                    {% if plan.scheme_name %}
+                    <p class="text-xs font-medium text-blue-600">{{ plan.scheme_name }}</p>
+                    {% endif %}
+                    {% if plan.underwriter %}
+                    <span class="inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700">{{ plan.underwriter }}</span>
+                    {% endif %}
+                  </div>
                   
                   <!-- Plan Description -->
                   {% if plan.description %}
@@ -753,8 +774,39 @@ function clearPlanSelection() {
   }
 }
 
+function syncUnderwriterOptionsForScheme(schemeId, wrappers) {
+  const uwGroup = document.getElementById('underwriter-filter-group');
+  const uwSelect = document.getElementById('id_underwriter_filter');
+  if (!uwSelect) return;
+
+  const available = new Set();
+  wrappers.forEach(w => {
+    if (!schemeId || w.getAttribute('data-scheme-id') === String(schemeId)) {
+      const uw = (w.getAttribute('data-underwriter') || '').trim();
+      if (uw) available.add(uw);
+    }
+  });
+
+  Array.from(uwSelect.options).forEach(opt => {
+    if (!opt.value) {
+      opt.hidden = false;
+      return;
+    }
+    const show = available.has(opt.value);
+    opt.hidden = !show;
+    if (!show && opt.selected) {
+      uwSelect.value = '';
+    }
+  });
+
+  if (uwGroup) {
+    uwGroup.style.display = available.size > 1 ? '' : 'none';
+  }
+}
+
 function applySchemeAndSearchFilter(autoSelectFirst) {
   const schemeSelect = document.getElementById('id_scheme_filter');
+  const uwSelect = document.getElementById('id_underwriter_filter');
   const searchInput = document.getElementById('scheme-plan-search');
   const promptEl = document.getElementById('select-scheme-prompt');
   const noPlansEl = document.getElementById('no-scheme-plans-message');
@@ -762,6 +814,9 @@ function applySchemeAndSearchFilter(autoSelectFirst) {
 
   const schemeId = schemeSelect ? schemeSelect.value : '';
   const query = (searchInput ? searchInput.value : '').trim().toLowerCase();
+
+  syncUnderwriterOptionsForScheme(schemeId, wrappers);
+  const selectedUw = uwSelect ? uwSelect.value : '';
 
   if (schemeSelect && !schemeId) {
     wrappers.forEach(w => { w.style.display = 'none'; });
@@ -777,8 +832,9 @@ function applySchemeAndSearchFilter(autoSelectFirst) {
   const visibleWrappers = [];
   wrappers.forEach(w => {
     const matchesScheme = !schemeId || w.getAttribute('data-scheme-id') === String(schemeId);
+    const matchesUw = !selectedUw || (w.getAttribute('data-underwriter') || '') === selectedUw;
     const matchesQuery = !query || (w.getAttribute('data-search-text') || '').includes(query);
-    const show = matchesScheme && matchesQuery;
+    const show = matchesScheme && matchesUw && matchesQuery;
     w.style.display = show ? '' : 'none';
     if (show) visibleWrappers.push(w);
   });
@@ -834,13 +890,22 @@ window.validateForm = function(event) {
 
 document.addEventListener('DOMContentLoaded', function() {
   const schemeSelect = document.getElementById('id_scheme_filter');
+  const uwSelect = document.getElementById('id_underwriter_filter');
   const searchInput = document.getElementById('scheme-plan-search');
 
-  if (schemeSelect) {
-    schemeSelect.addEventListener('change', function() {
-      if (searchInput) searchInput.value = '';
-      applySchemeAndSearchFilter(true);
-    });
+  if (schemeSelect || uwSelect || searchInput) {
+    if (schemeSelect) {
+      schemeSelect.addEventListener('change', function() {
+        if (searchInput) searchInput.value = '';
+        if (uwSelect) uwSelect.value = '';
+        applySchemeAndSearchFilter(true);
+      });
+    }
+    if (uwSelect) {
+      uwSelect.addEventListener('change', function() {
+        applySchemeAndSearchFilter(true);
+      });
+    }
     if (searchInput) {
       searchInput.addEventListener('input', function() {
         applySchemeAndSearchFilter(false);

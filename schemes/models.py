@@ -381,6 +381,22 @@ class Plan(models.Model):
         return self.underwriter or ''
 
     @property
+    def display_underwriter(self):
+        """Human-friendly underwriter label for UI filters (falls back from master/code/name)."""
+        uw = (self.insurer_underwriter or '').strip()
+        if uw:
+            return uw
+        code = (self.template_code or '').upper()
+        name = (self.name or '').upper()
+        if code.startswith('RMA') or 'RMA' in name or 'RAND MUTUAL' in name:
+            return 'Rand Mutual Assurance'
+        if code.startswith('CNT') or 'CLIENTELE' in name or name.startswith('CNT '):
+            return 'Clientele'
+        if 'OLD MUTUAL' in name or code.startswith('OM'):
+            return 'Old Mutual'
+        return 'Other'
+
+    @property
     def insurer_uw_cover(self):
         """Full underwriting cover reported to the insurer (even if client cover is lower)."""
         uw = Decimal(self.main_uw_cover or 0)

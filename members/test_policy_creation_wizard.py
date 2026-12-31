@@ -379,6 +379,21 @@ class PolicyCreationWizardTests(TestCase):
         self.assertFalse(diy_res.context['show_scheme_selector'])
         self.assertNotContains(diy_res, 'id="id_scheme_filter"')
 
+    def test_step2_underwriter_filter_shown_for_multiple_underwriters(self):
+        self.single_plan.underwriter = 'Clientele'
+        self.single_plan.save(update_fields=['underwriter'])
+        self.family_plan.underwriter = 'Rand Mutual Assurance'
+        self.family_plan.save(update_fields=['underwriter'])
+
+        self.client.force_login(self.superuser)
+        policy = self._create_member_step1(age_years=35)
+        res = self.client.get(reverse('members:step2_policy_details', args=[policy.pk]))
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(res.context['show_underwriter_filter'])
+        self.assertContains(res, 'id="id_underwriter_filter"')
+        self.assertContains(res, 'data-underwriter="Clientele"')
+        self.assertContains(res, 'data-underwriter="Rand Mutual Assurance"')
+
     def test_step2_diy_excludes_hidden_plans_while_staff_keeps_them(self):
         self.family_plan.is_diy_visible = False
         self.family_plan.save(update_fields=['is_diy_visible'])

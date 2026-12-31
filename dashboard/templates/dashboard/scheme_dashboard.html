@@ -10,6 +10,13 @@
   wholesaleRate: 0,
   currentRetail: 0,
   requestedRetail: 0,
+  retailPricingModalOpen: false,
+  dismissRetailPricingModal() {
+    this.retailPricingModalOpen = false;
+    {% if scheme %}
+    try { sessionStorage.setItem('lc_retail_popup_dismissed_{{ scheme.pk }}', '1'); } catch (e) {}
+    {% endif %}
+  },
   openMarkupModal(url, name, wholesale, retail) {
     this.actionUrl = url;
     this.planName = name;
@@ -27,7 +34,7 @@
     if (req <= 0) return '0.00';
     return (((req - this.wholesaleRate) / req) * 100).toFixed(2);
   }
-}">
+}" x-init="{% if show_retail_pricing_popup and scheme %}try { if (!sessionStorage.getItem('lc_retail_popup_dismissed_{{ scheme.pk }}')) { retailPricingModalOpen = true; } } catch (e) { retailPricingModalOpen = true; }{% endif %}">
   {% if messages %}
     <div class="space-y-2">
       {% for message in messages %}
@@ -107,6 +114,27 @@
       <i class="fa-solid fa-tags mr-1.5 text-emerald-400"></i> Price Change Requests{% if pending_markup_requests_count %} ({{ pending_markup_requests_count }}){% endif %}
     </a>
   </div>
+
+  {% if unpriced_active_plans_count > 0 and can_request_retail_markup %}
+  <!-- Unpriced Retail Rates Banner -->
+  <section class="rounded-xl border border-amber-500/50 bg-amber-950/40 p-4 text-amber-50 shadow-sm">
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div class="space-y-1">
+        <h2 class="text-sm font-bold text-amber-200 flex items-center gap-2">
+          <i class="fa-solid fa-triangle-exclamation"></i>
+          Retail Selling Prices Not Yet Updated
+        </h2>
+        <p class="text-xs text-amber-100/90">
+          <strong>{{ unpriced_active_plans_count }}</strong> of <strong>{{ total_active_plans_count }}</strong> active plan(s) are still set at your Wholesale Cost (R0.00 markup). Update your retail prices before capturing policies or sharing your DIY signup link.
+        </p>
+      </div>
+      <a href="{% url 'schemes:retail_pricing_scheme' scheme.pk %}?status=unpriced"
+         class="inline-flex items-center shrink-0 rounded-lg bg-amber-500 px-3.5 py-2 text-xs font-bold text-slate-950 hover:bg-amber-400">
+        Update Retail Prices Now &rarr;
+      </a>
+    </div>
+  </section>
+  {% endif %}
 
   {% if billing_banner_invoice %}
   <!-- System Payment Due / Overdue Banner -->
@@ -350,10 +378,30 @@
   {% endif %}
 
   <!-- Plan-Level Rates & Markup Breakdown (from Plan Creator) -->
-  <section class="rounded-xl border border-gray-200 bg-white text-gray-900 shadow-sm overflow-x-auto">
-    <div class="border-b border-gray-100 px-5 py-4">
-      <h2 class="text-base font-semibold text-gray-900">Plans &amp; Rate Structure Under {{ scheme.name }}</h2>
-      <p class="text-xs text-gray-500">Pulled directly from Plan Creator setup ({% if can_see_net_risk %}4-tier ladder: Net Risk, Binder, Wholesale &amp; Retail{% elif can_see_binder %}Binder, Wholesale, Branch Markup &amp; Retail{% else %}Wholesale Cost to Branch, Scheme Markup &amp; Retail{% endif %}).</p>
+  <section class="rounded-xl border border-gray-200 bg-white text-gray-900 shadow-sm overflow-x-auto"
+    x-data="{ uwFilter: '', planSearch: '', showInactive: false }">
+    <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between border-b border-gray-100 px-5 py-4">
+      <div>
+        <h2 class="text-base font-semibold text-gray-900">Plans &amp; Rate Structure Under {{ scheme.name }}</h2>
+        <p class="text-xs text-gray-500">Pulled directly from Plan Creator setup ({% if can_see_net_risk %}4-tier ladder: Net Risk, Binder, Wholesale &amp; Retail{% elif can_see_binder %}Binder, Wholesale, Branch Markup &amp; Retail{% else %}Wholesale Cost to Branch, Scheme Markup &amp; Retail{% endif %}).</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        {% if plan_underwriters|length > 1 %}
+        <select x-model="uwFilter" aria-label="Filter plans by underwriter" class="!mt-0 !w-auto !py-1.5 !px-2.5 text-xs border-gray-300 rounded-lg bg-white text-gray-800">
+          <option value="">All Underwriters</option>
+          {% for uw in plan_underwriters %}
+            <option value="{{ uw }}">{{ uw }}</option>
+          {% endfor %}
+        </select>
+        {% endif %}
+        <input type="text" x-model="planSearch" placeholder="Search plan..." class="!mt-0 !w-44 !py-1.5 !px-2.5 text-xs border-gray-300 rounded-lg bg-white text-gray-800">
+        {% if inactive_zero_policy_count > 0 %}
+        <label class="inline-flex items-center gap-1.5 text-xs text-gray-700 cursor-pointer select-none">
+          <input type="checkbox" x-model="showInactive" class="h-3.5 w-3.5 rounded border-gray-300 text-blue-600">
+          Show Inactive ({{ inactive_zero_policy_count }})
+        </label>
+        {% endif %}
+      </div>
     </div>
     <table class="min-w-full text-sm">
       <thead class="bg-gray-50 text-xs uppercase text-gray-600">
@@ -381,12 +429,19 @@
       </thead>
       <tbody class="divide-y divide-gray-100">
         {% for pr in plan_rows %}
-        <tr class="hover:bg-gray-50">
+        <tr class="hover:bg-gray-50 {% if not pr.is_active %}opacity-70{% endif %}"
+            x-show="(showInactive || {{ pr.is_active|yesno:'true,false' }} || {{ pr.active_policies }} > 0) && (!uwFilter || uwFilter === '{{ pr.underwriter_label|escapejs }}') && (!planSearch || '{{ pr.plan.name|lower|escapejs }} {{ pr.plan.template_code|lower|escapejs }} {{ pr.underwriter_label|lower|escapejs }}'.includes(planSearch.toLowerCase()))">
           <td class="px-4 py-3 font-medium">
             {% if pr.plan.template_code %}
               <span class="mr-1.5 inline-block rounded bg-indigo-100 px-1.5 py-0.5 font-mono text-[11px] font-bold text-indigo-800">{{ pr.plan.template_code }}</span>
             {% endif %}
             {{ pr.plan.name }}
+            {% if not pr.is_active %}
+              <span class="ml-1.5 inline-block rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-800">Inactive</span>
+            {% endif %}
+            {% if pr.needs_retail_price %}
+              <span class="ml-1.5 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">Needs Retail</span>
+            {% endif %}
           </td>
           <td class="px-3 py-3 text-right font-semibold">{{ pr.active_policies }}</td>
           <td class="px-3 py-3 text-right">R{{ pr.retail_premium|floatformat:2 }}</td>
@@ -575,6 +630,40 @@
         </tbody>
       </table>
     </section>
+  </div>
+  {% endif %}
+
+  {% if show_retail_pricing_popup and scheme %}
+  <!-- Popup Alert for Unpriced Retail Rates (Scheme Managers) -->
+  <div x-show="retailPricingModalOpen" x-cloak
+       class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4"
+       role="dialog" aria-modal="true" aria-labelledby="retailPricingModalTitle">
+    <div class="w-full max-w-lg rounded-2xl border border-amber-400/50 bg-white text-gray-900 shadow-2xl overflow-hidden">
+      <div class="bg-amber-50 border-b border-amber-200 px-6 py-4 flex items-start gap-3">
+        <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-100 text-amber-700">
+          <i class="fa-solid fa-triangle-exclamation text-lg"></i>
+        </div>
+        <div>
+          <h3 id="retailPricingModalTitle" class="text-lg font-bold text-gray-900">Action Required: Update Your Retail Selling Prices</h3>
+          <p class="text-xs text-amber-900 mt-0.5">{{ scheme.name }}</p>
+        </div>
+      </div>
+      <div class="px-6 py-5 space-y-4">
+        <p class="text-sm text-gray-700">
+          You have <strong>{{ unpriced_active_plans_count }}</strong> of <strong>{{ total_active_plans_count }}</strong> active plan(s) still set at your Wholesale Cost (<strong>R0.00</strong> retail markup). Please update your retail rates before capturing policies or sharing your online signup link.
+        </p>
+        <div class="flex flex-wrap items-center justify-end gap-2 pt-2">
+          <button type="button" @click="dismissRetailPricingModal()"
+                  class="rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50">
+            Remind Me Later
+          </button>
+          <a href="{% url 'schemes:retail_pricing_scheme' scheme.pk %}?status=unpriced"
+             class="inline-flex items-center rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700">
+            Update Retail Prices Now &rarr;
+          </a>
+        </div>
+      </div>
+    </div>
   </div>
   {% endif %}
 </div>

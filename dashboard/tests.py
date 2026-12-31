@@ -702,3 +702,58 @@ class DashboardRoleAndFinancialWaterfallTests(TestCase):
             self.assertContains(resp, '<select name="month"')
             self.assertNotContains(resp, 'type="month"')
             self.assertContains(resp, '<option value="2025-03" selected>March 2025</option>')
+
+    def test_scheme_dashboard_unpriced_retail_popup_and_inactive_plan_filter(self):
+        # Configure plan_a1 at wholesale cost (retail == wholesale -> needs retail price)
+        self.plan_a1.wholesale_rate = Decimal('120.00')
+        self.plan_a1.premium = Decimal('120.00')
+        self.plan_a1.main_premium = Decimal('120.00')
+        self.plan_a1.is_active = True
+        self.plan_a1.save()
+
+        # Add a deactivated plan with 0 policies
+        Plan.objects.create(
+            name='RMA Old Closed Plan',
+            template_code='RMASM1864R10K',
+            scheme=self.scheme_a1,
+            underwriter='Rand Mutual Assurance',
+            policy_type='cash',
+            premium=Decimal('80.00'),
+            main_premium=Decimal('80.00'),
+            wholesale_rate=Decimal('60.00'),
+            main_cover=Decimal('10000.00'),
+            is_active=False,
+        )
+
+        url = reverse('dashboard:scheme_dashboard', kwargs={'scheme_id': self.scheme_a1.pk})
+
+        # Scheme Manager sees popup + banner + link to ?status=unpriced + Show Inactive checkbox
+        self.client.force_login(self.scheme_manager)
+        resp_mgr = self.client.get(url)
+        self.assertEqual(resp_mgr.status_code, 200)
+        self.assertEqual(resp_mgr.context['unpriced_active_plans_count'], 1)
+        self.assertEqual(resp_mgr.context['inactive_zero_policy_count'], 1)
+        self.assertTrue(resp_mgr.context['show_retail_pricing_popup'])
+        self.assertContains(resp_mgr, 'Action Required: Update Your Retail Selling Prices')
+        self.assertContains(resp_mgr, '?status=unpriced')
+        self.assertContains(resp_mgr, 'Show Inactive (1)')
+
+        # Superuser / Branch Owner do NOT get the blocking popup, only the banner
+        self.client.force_login(self.superuser)
+        resp_exec = self.client.get(url)
+        self.assertEqual(resp_exec.status_code, 200)
+        self.assertFalse(resp_exec.context['show_retail_pricing_popup'])
+        self.assertNotContains(resp_exec, 'Action Required: Update Your Retail Selling Prices')
+        self.assertContains(resp_exec, 'Retail Selling Prices Not Yet Updated')
+
+        # Once retail > wholesale, popup and banner both clear
+        self.plan_a1.premium = Decimal('180.00')
+        self.plan_a1.main_premium = Decimal('180.00')
+        self.plan_a1.save()
+        self.client.force_login(self.scheme_manager)
+        resp_done = self.client.get(url)
+        self.assertEqual(resp_done.status_code, 200)
+        self.assertEqual(resp_done.context['unpriced_active_plans_count'], 0)
+        self.assertFalse(resp_done.context['show_retail_pricing_popup'])
+        self.assertNotContains(resp_done, 'Action Required: Update Your Retail Selling Prices')
+        self.assertNotContains(resp_done, 'Retail Selling Prices Not Yet Updated')

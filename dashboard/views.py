@@ -343,7 +343,11 @@ def scheme_dashboard(request, scheme_id):
     can_see_binder = _can_see_binder_rate(user)
 
     # Plan-level 4-tier breakdown (pulled from Plan Creator setup)
-    plans_qs = Plan.objects.select_related('master_plan').filter(scheme=scheme).order_by('name')
+    plans_qs = (
+        Plan.objects.select_related('master_plan')
+        .filter(scheme=scheme, is_master_template=False)
+        .order_by('-is_active', 'name')
+    )
     plan_counts = {
         row['plan_id']: row['total']
         for row in policies_qs.exclude(status__in=['cancelled', 'claimed', 'lapsed', 'draft'])
@@ -354,8 +358,16 @@ def scheme_dashboard(request, scheme_id):
     for plan in plans_qs:
         rates = get_plan_rate_breakdown(plan)
         active_cnt = plan_counts.get(plan.pk, 0)
+        needs_retail_price = bool(
+            plan.is_active
+            and rates['wholesale_amount'] > Decimal('0.00')
+            and rates['retail_premium'] <= rates['wholesale_amount']
+        )
         plan_rows.append({
             'plan': plan,
+            'is_active': bool(plan.is_active),
+            'underwriter_label': plan.display_underwriter,
+            'needs_retail_price': needs_retail_price,
             'active_policies': active_cnt,
             'underwriter': rates['underwriter'],
             'retail_premium': rates['retail_premium'],
@@ -374,6 +386,13 @@ def scheme_dashboard(request, scheme_id):
             'potential_binder': rates['binder_rate'] * active_cnt,
             'potential_uw': rates['net_risk_rate'] * active_cnt,
         })
+
+    total_active_plans_count = sum(1 for r in plan_rows if r['is_active'])
+    unpriced_active_plans_count = sum(1 for r in plan_rows if r['needs_retail_price'])
+    inactive_zero_policy_count = sum(
+        1 for r in plan_rows if (not r['is_active']) and r['active_policies'] == 0
+    )
+    plan_underwriters = sorted({r['underwriter_label'] for r in plan_rows if r['underwriter_label']})
 
     agents = (
         Agent.objects.filter(scheme=scheme)
@@ -463,6 +482,13 @@ def scheme_dashboard(request, scheme_id):
         'selected_month_value': cover_month.strftime('%Y-%m'),
         'kpis': snapshot['kpis'],
         'plan_rows': plan_rows,
+        'total_active_plans_count': total_active_plans_count,
+        'unpriced_active_plans_count': unpriced_active_plans_count,
+        'inactive_zero_policy_count': inactive_zero_policy_count,
+        'plan_underwriters': plan_underwriters,
+        'show_retail_pricing_popup': bool(
+            unpriced_active_plans_count > 0 and can_request_retail_markup and not can_see_binder
+        ),
         'underwriter_rows': snapshot['underwriter_rows'],
         'agents': agents,
         'recent_policies': recent_policies,

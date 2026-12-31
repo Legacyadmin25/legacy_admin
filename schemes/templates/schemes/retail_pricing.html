@@ -46,6 +46,47 @@
     </div>
   </div>
 
+  <!-- Status, Underwriter & Search Filters -->
+  <div class="rounded-xl border border-slate-700/80 bg-slate-900/70 p-4 space-y-3">
+    <div class="flex flex-wrap items-center gap-2">
+      <a href="?status=active{% if underwriter_filter %}&underwriter={{ underwriter_filter|urlencode }}{% endif %}{% if search_query %}&q={{ search_query|urlencode }}{% endif %}"
+         class="rounded-lg px-3 py-1.5 text-xs font-semibold transition {% if status_filter == 'active' %}bg-emerald-600 text-white{% else %}bg-slate-800 text-slate-300 hover:bg-slate-700{% endif %}">
+        Active ({{ active_count }})
+      </a>
+      <a href="?status=unpriced{% if underwriter_filter %}&underwriter={{ underwriter_filter|urlencode }}{% endif %}{% if search_query %}&q={{ search_query|urlencode }}{% endif %}"
+         class="rounded-lg px-3 py-1.5 text-xs font-semibold transition {% if status_filter == 'unpriced' %}bg-amber-500 text-slate-950{% elif unpriced_count > 0 %}bg-amber-950/70 border border-amber-500/50 text-amber-200 hover:bg-amber-900/60{% else %}bg-slate-800 text-slate-300 hover:bg-slate-700{% endif %}">
+        Needs Retail Price ({{ unpriced_count }})
+      </a>
+      <a href="?status=inactive{% if underwriter_filter %}&underwriter={{ underwriter_filter|urlencode }}{% endif %}{% if search_query %}&q={{ search_query|urlencode }}{% endif %}"
+         class="rounded-lg px-3 py-1.5 text-xs font-semibold transition {% if status_filter == 'inactive' %}bg-rose-600 text-white{% else %}bg-slate-800 text-slate-300 hover:bg-slate-700{% endif %}">
+        Inactive / Deactivated ({{ inactive_count }})
+      </a>
+      <a href="?status=all{% if underwriter_filter %}&underwriter={{ underwriter_filter|urlencode }}{% endif %}{% if search_query %}&q={{ search_query|urlencode }}{% endif %}"
+         class="rounded-lg px-3 py-1.5 text-xs font-semibold transition {% if status_filter == 'all' %}bg-indigo-600 text-white{% else %}bg-slate-800 text-slate-300 hover:bg-slate-700{% endif %}">
+        All ({{ total_count }})
+      </a>
+    </div>
+
+    <form method="get" class="flex flex-wrap items-center gap-2">
+      <input type="hidden" name="status" value="{{ status_filter }}">
+      {% if underwriter_options|length > 1 %}
+      <select name="underwriter" aria-label="Filter by underwriter" onchange="this.form.submit()" class="!mt-0 !w-auto !py-2 !px-3 text-sm">
+        <option value="">All Underwriters</option>
+        {% for opt in underwriter_options %}
+          <option value="{{ opt.name }}" {% if opt.name == underwriter_filter %}selected{% endif %}>
+            {{ opt.name }} ({{ opt.count }})
+          </option>
+        {% endfor %}
+      </select>
+      {% endif %}
+      <input type="text" name="q" value="{{ search_query }}" placeholder="Search plan name, code, or cover..." class="!mt-0 !w-64 max-w-full !py-2 !px-3 text-sm">
+      <button type="submit" class="rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700">Filter</button>
+      {% if underwriter_filter or search_query or status_filter != 'active' %}
+        <a href="{% url 'schemes:retail_pricing_scheme' scheme.pk %}" class="rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-700">Clear</a>
+      {% endif %}
+    </form>
+  </div>
+
   <!-- Plan Retail Pricing Cards -->
   <div class="grid grid-cols-1 gap-5">
     {% for card in plan_cards %}
@@ -106,7 +147,7 @@
           <form method="post" action="{% url 'schemes:toggle_plan_visibility' scheme.pk card.id %}" class="inline">
             {% csrf_token %}
             <input type="hidden" name="toggle_field" value="is_diy_visible">
-            <input type="hidden" name="next" value="{{ request.path }}">
+            <input type="hidden" name="next" value="{{ current_url }}">
             <button type="submit"
                     class="rounded-md border px-2.5 py-1 font-semibold transition {% if card.is_diy_visible %}border-sky-300 bg-white text-sky-800 hover:bg-sky-50{% else %}border-slate-300 bg-white text-slate-700 hover:bg-slate-100{% endif %}">
               {% if card.is_diy_visible %}
@@ -119,7 +160,7 @@
           <form method="post" action="{% url 'schemes:toggle_plan_visibility' scheme.pk card.id %}" class="inline">
             {% csrf_token %}
             <input type="hidden" name="toggle_field" value="is_active">
-            <input type="hidden" name="next" value="{{ request.path }}">
+            <input type="hidden" name="next" value="{{ current_url }}">
             <button type="submit"
                     class="rounded-md border px-2.5 py-1 font-semibold transition {% if card.is_active %}border-rose-300 bg-white text-rose-700 hover:bg-rose-50{% else %}border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100{% endif %}">
               {% if card.is_active %}
@@ -135,13 +176,16 @@
 
       <form method="post" action="{% url 'schemes:request_retail_markup' scheme.pk card.id %}" class="p-5 space-y-4">
         {% csrf_token %}
-        <input type="hidden" name="next" value="{{ request.path }}">
+        <input type="hidden" name="next" value="{{ current_url }}">
 
         <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between border-b border-gray-100 pb-4">
           <div>
             <div class="flex flex-wrap items-center gap-2">
               {% if card.plan_code %}
                 <span class="rounded-md bg-indigo-100 px-2 py-0.5 font-mono text-xs font-bold text-indigo-800">{{ card.plan_code }}</span>
+              {% endif %}
+              {% if card.underwriter %}
+                <span class="rounded-md bg-sky-100 px-2 py-0.5 text-xs font-semibold text-sky-800">{{ card.underwriter }}</span>
               {% endif %}
               <h2 class="text-lg font-bold text-gray-900">{{ card.name }}</h2>
               <span class="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">{{ card.policy_type_display }}</span>
@@ -244,8 +288,16 @@
       </form>
     </section>
     {% empty %}
-    <div class="rounded-xl border border-gray-200 bg-white p-8 text-center text-gray-500">
-      No plans configured under {{ scheme.name }} yet.
+    <div class="rounded-xl border border-gray-200 bg-white p-8 text-center text-gray-600 space-y-2">
+      {% if total_count == 0 %}
+        <p class="font-medium">No plans configured under {{ scheme.name }} yet.</p>
+      {% elif status_filter == 'unpriced' and not underwriter_filter and not search_query %}
+        <p class="font-semibold text-emerald-700"><i class="fa-solid fa-circle-check mr-1"></i> All active plans have retail prices set!</p>
+        <a href="{% url 'schemes:retail_pricing_scheme' scheme.pk %}" class="inline-block text-xs font-semibold text-blue-600 hover:underline">View all active plans &rarr;</a>
+      {% else %}
+        <p class="font-medium">No plans match your current filter.</p>
+        <a href="{% url 'schemes:retail_pricing_scheme' scheme.pk %}" class="inline-block text-xs font-semibold text-blue-600 hover:underline">Reset filters &rarr;</a>
+      {% endif %}
     </div>
     {% endfor %}
   </div>

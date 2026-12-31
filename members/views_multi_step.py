@@ -388,7 +388,7 @@ def step2_policy_details(request, policy):
         schemes_qs = get_user_schemes(request.user).filter(active=True)
         plans_qs = age_filtered_plans.filter(scheme__in=schemes_qs)
 
-    plans_qs = plans_qs.select_related('scheme').order_by('scheme__name', 'name')
+    plans_qs = plans_qs.select_related('scheme', 'master_plan').order_by('scheme__name', 'name')
 
     if request.method == 'POST':
         if 'back' in request.POST:
@@ -481,6 +481,7 @@ def step2_policy_details(request, policy):
             'name': plan.name,
             'scheme_id': plan.scheme_id,
             'scheme_name': plan.scheme.name if plan.scheme_id else '',
+            'underwriter': plan.display_underwriter,
             'description': plan.description or '',
             'premium': retail_rate,
             'cover_amount': cover_amt,
@@ -529,6 +530,10 @@ def step2_policy_details(request, policy):
     if selected_scheme_id is None and policy.scheme_id in valid_scheme_ids:
         selected_scheme_id = policy.scheme_id
 
+    available_underwriters = sorted({p['underwriter'] for p in plans_data if p.get('underwriter')})
+    show_underwriter_filter = len(available_underwriters) > 1
+    show_plan_search = show_scheme_selector or show_underwriter_filter or len(plans_data) > 6
+
     scheme_sub_branches = list(
         SchemeSubBranch.objects.filter(scheme__in=schemes_qs, is_active=True)
         .order_by('scheme__name', 'name')
@@ -544,6 +549,9 @@ def step2_policy_details(request, policy):
         'available_schemes': available_schemes,
         'show_scheme_selector': show_scheme_selector,
         'selected_scheme_id': selected_scheme_id,
+        'available_underwriters': available_underwriters,
+        'show_underwriter_filter': show_underwriter_filter,
+        'show_plan_search': show_plan_search,
         'scheme_sub_branches': scheme_sub_branches,
         'selected_member_branch': policy.member_branch or '',
     })

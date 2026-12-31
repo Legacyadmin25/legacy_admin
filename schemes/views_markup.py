@@ -117,14 +117,28 @@ def retail_pricing_workspace(request, scheme_id=None):
     else:
         scheme = accessible_schemes.first()
 
-    plans = Plan.objects.filter(scheme=scheme, is_master_template=False).order_by(
-        '-is_active', '-is_diy_visible', 'template_code', 'name'
+    plans = (
+        Plan.objects.select_related('master_plan')
+        .filter(scheme=scheme, is_master_template=False)
+        .order_by('-is_active', '-is_diy_visible', 'template_code', 'name')
     )
     pending_by_plan = {}
     for req in RetailMarkupRequest.objects.filter(scheme=scheme, status='pending').order_by('-created_at'):
         pending_by_plan.setdefault(req.plan_id, req)
 
-    plan_cards = []
+    status_filter = (request.GET.get('status') or 'active').strip().lower()
+    if status_filter not in ('active', 'unpriced', 'inactive', 'all'):
+        status_filter = 'active'
+    underwriter_filter = (request.GET.get('underwriter') or '').strip()
+    search_query = (request.GET.get('q') or '').strip()
+
+    all_plan_cards = []
+    active_count = 0
+    inactive_count = 0
+    unpriced_count = 0
+    underwriter_all_names = set()
+    underwriter_counts_in_status = {}
+
     for plan in plans:
         wholesale = plan.effective_wholesale_rate
         retail = plan.effective_retail_rate
@@ -133,10 +147,23 @@ def retail_pricing_workspace(request, scheme_id=None):
             ((markup / retail) * Decimal('100')).quantize(Decimal('0.01'))
             if retail > 0 else Decimal('0.00')
         )
-        plan_cards.append({
+        uw_label = plan.display_underwriter
+        needs_retail_price = bool(plan.is_active and wholesale > 0 and retail <= wholesale)
+
+        if plan.is_active:
+            active_count += 1
+        else:
+            inactive_count += 1
+        if needs_retail_price:
+            unpriced_count += 1
+        if uw_label:
+            underwriter_all_names.add(uw_label)
+
+        card = {
             'id': plan.pk,
             'name': plan.name,
             'plan_code': plan.template_code or '',
+            'underwriter': uw_label,
             'policy_type_display': plan.get_policy_type_display(),
             'description': plan.description or '',
             'main_cover': Decimal(plan.main_cover or 0),
@@ -151,11 +178,50 @@ def retail_pricing_workspace(request, scheme_id=None):
             'retail_rate': retail,
             'scheme_markup': markup,
             'scheme_margin_pct': margin_pct,
+            'needs_retail_price': needs_retail_price,
             'is_active': bool(plan.is_active),
             'is_diy_visible': bool(plan.is_diy_visible),
             'pending_request': pending_by_plan.get(plan.pk),
             'tiers': _scheme_safe_tiers_for_plan(plan),
-        })
+        }
+        all_plan_cards.append(card)
+
+        in_status = (
+            (status_filter == 'all')
+            or (status_filter == 'active' and card['is_active'])
+            or (status_filter == 'inactive' and not card['is_active'])
+            or (status_filter == 'unpriced' and card['needs_retail_price'])
+        )
+        if in_status and uw_label:
+            underwriter_counts_in_status[uw_label] = underwriter_counts_in_status.get(uw_label, 0) + 1
+
+    underwriter_options = [
+        {'name': uw, 'count': underwriter_counts_in_status.get(uw, 0)}
+        for uw in sorted(underwriter_all_names)
+    ]
+
+    q_lower = search_query.lower()
+    uw_lower = underwriter_filter.lower()
+    plan_cards = []
+    for card in all_plan_cards:
+        if status_filter == 'active' and not card['is_active']:
+            continue
+        if status_filter == 'inactive' and card['is_active']:
+            continue
+        if status_filter == 'unpriced' and not card['needs_retail_price']:
+            continue
+        if uw_lower and (card['underwriter'] or '').lower() != uw_lower:
+            continue
+        if q_lower:
+            haystack = ' '.join([
+                card['name'] or '',
+                card['plan_code'] or '',
+                card['underwriter'] or '',
+                str(card['main_cover']),
+            ]).lower()
+            if q_lower not in haystack:
+                continue
+        plan_cards.append(card)
 
     can_edit = can_submit_retail_markup(user, scheme)
     can_toggle_direct = can_review_retail_markup(user, scheme)
@@ -169,6 +235,15 @@ def retail_pricing_workspace(request, scheme_id=None):
         'scheme': scheme,
         'accessible_schemes': accessible_schemes,
         'plan_cards': plan_cards,
+        'status_filter': status_filter,
+        'underwriter_filter': underwriter_filter,
+        'search_query': search_query,
+        'underwriter_options': underwriter_options,
+        'active_count': active_count,
+        'inactive_count': inactive_count,
+        'unpriced_count': unpriced_count,
+        'total_count': len(all_plan_cards),
+        'current_url': request.get_full_path(),
         'can_edit': can_edit,
         'can_toggle_direct': can_toggle_direct,
         'direct_update_enabled': direct_update_enabled,
