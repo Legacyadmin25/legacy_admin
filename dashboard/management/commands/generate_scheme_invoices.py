@@ -7,9 +7,12 @@ Usage:
   python manage.py generate_scheme_invoices --month 2026-12 --email
 """
 
+from decimal import Decimal
+
 from django.core.management.base import BaseCommand
 
 from dashboard.services_billing import (
+    compute_scheme_usage_for_month,
     email_scheme_invoice,
     generate_monthly_invoices_for_all_schemes,
     normalize_billing_month,
@@ -46,12 +49,24 @@ class Command(BaseCommand):
 
         if dry_run:
             base_qs = Scheme.objects.filter(active=True).exclude(branch__code='DEMO')
-            count = base_qs.filter(billing_paid_by_branch=False).count()
-            excluded = base_qs.filter(billing_paid_by_branch=True).count()
+            direct_count = base_qs.filter(billing_paid_by_branch=False).count()
+            branch_paid_schemes = list(base_qs.filter(billing_paid_by_branch=True))
             cfg = SystemBillingSettings.get_solo()
+            branch_paid_with_usage = 0
+            for s in branch_paid_schemes:
+                usage = compute_scheme_usage_for_month(s, billing_month)
+                total_u = (
+                    Decimal(usage['sms_count']) * Decimal(cfg.sms_unit_rate)
+                    + Decimal(usage['whatsapp_auth_count']) * Decimal(cfg.whatsapp_auth_unit_rate)
+                    + Decimal(usage['whatsapp_utility_count']) * Decimal(cfg.whatsapp_utility_unit_rate)
+                )
+                if total_u > Decimal('0.00'):
+                    branch_paid_with_usage += 1
+            branch_paid_zero = len(branch_paid_schemes) - branch_paid_with_usage
             self.stdout.write(
-                f'[DRY-RUN] Would generate/refresh {count} invoices for {billing_month:%B %Y} '
-                f'({excluded} excluded (branch pays)) '
+                f'[DRY-RUN] Would generate/refresh {direct_count + branch_paid_with_usage} invoices for {billing_month:%B %Y}: '
+                f'{direct_count} full system+usage, {branch_paid_with_usage} branch-paid SMS/WhatsApp usage only, '
+                f'{branch_paid_zero} branch-paid skipped (R0 usage) '
                 f'(base R{cfg.monthly_system_fee:.2f}, SMS R{cfg.sms_unit_rate:.2f}, '
                 f'WA Auth R{cfg.whatsapp_auth_unit_rate:.2f}, WA Util R{cfg.whatsapp_utility_unit_rate:.2f}).'
             )
@@ -63,6 +78,7 @@ class Command(BaseCommand):
                 f"Invoices for {billing_month:%B %Y}: "
                 f"created={stats['created']}, updated={stats['updated']}, "
                 f"skipped_paid={stats['skipped_paid']}, "
+                f"branch_paid_usage_billed={stats['branch_paid_usage_billed']}, "
                 f"excluded_branch_paid={stats['excluded_branch_paid']}"
             )
         )

@@ -16,6 +16,7 @@ from settings_app.models import SchemeBillingInvoice, SystemBillingSettings
 from .services_billing import (
     email_scheme_invoice,
     generate_monthly_invoices_for_all_schemes,
+    generate_or_refresh_scheme_invoice,
     normalize_billing_month,
     render_invoice_pdf_bytes,
 )
@@ -78,16 +79,17 @@ def scheme_billing_hub(request):
 
         if action == 'generate_month':
             stats = generate_monthly_invoices_for_all_schemes(billing_month)
-            excluded_note = (
-                f", {stats['excluded_branch_paid']} excluded (branch pays)"
-                if stats['excluded_branch_paid'] > 0
-                else ''
-            )
+            extra_notes = []
+            if stats['branch_paid_usage_billed'] > 0:
+                extra_notes.append(f"{stats['branch_paid_usage_billed']} branch-paid billed for SMS/WA usage only")
+            if stats['excluded_branch_paid'] > 0:
+                extra_notes.append(f"{stats['excluded_branch_paid']} branch-paid skipped (R0 usage)")
+            extra_note = f" ({', '.join(extra_notes)})" if extra_notes else ''
             messages.success(
                 request,
                 f"Invoices generated for {billing_month:%B %Y}: "
                 f"{stats['created']} created, {stats['updated']} refreshed, "
-                f"{stats['skipped_paid']} already paid/waived{excluded_note}.",
+                f"{stats['skipped_paid']} already paid/waived{extra_note}.",
             )
             return redirect(f'{request.path}?month={month_param}')
 
@@ -103,45 +105,78 @@ def scheme_billing_hub(request):
             if scheme:
                 scheme.billing_paid_by_branch = True
                 scheme.save(update_fields=['billing_paid_by_branch'])
-                deleted_count, _ = SchemeBillingInvoice.objects.filter(
-                    scheme=scheme, billing_month=billing_month, status='UNPAID'
-                ).delete()
-                messages.success(
-                    request,
-                    f'{scheme.name} marked as Branch Pays (excluded from direct scheme billing). '
-                    f'Removed {deleted_count} unpaid invoice(s) for {billing_month:%B %Y}.',
-                )
+                inv, _ = generate_or_refresh_scheme_invoice(scheme, billing_month, billing_settings=cfg)
+                if inv is None:
+                    messages.success(
+                        request,
+                        f'{scheme.name}: system fee is now covered by branch (R0.00). '
+                        f'No unpaid SMS/WhatsApp usage for {billing_month:%B %Y}; invoice removed '
+                        f'(future SMS/WhatsApp usage will still be invoiced to the scheme).',
+                    )
+                elif inv.status == 'UNPAID':
+                    messages.success(
+                        request,
+                        f'{scheme.name}: system fee is now covered by branch (R0.00). '
+                        f'Invoice {inv.invoice_number} updated to R{inv.total_amount:.2f} for SMS/WhatsApp usage only.',
+                    )
+                else:
+                    messages.success(
+                        request,
+                        f'{scheme.name} marked as Branch Covers System Fee (existing {inv.status} invoice left unchanged).',
+                    )
             return redirect(f'{request.path}?month={month_param}')
 
         if action == 'include_scheme':
             scheme = get_object_or_404(Scheme, pk=request.POST.get('scheme_id'))
             scheme.billing_paid_by_branch = False
             scheme.save(update_fields=['billing_paid_by_branch'])
+            if SchemeBillingInvoice.objects.filter(scheme=scheme, billing_month=billing_month, status='UNPAID').exists():
+                generate_or_refresh_scheme_invoice(scheme, billing_month, billing_settings=cfg)
             messages.success(
                 request,
-                f'{scheme.name} re-enabled for direct scheme billing.',
+                f'{scheme.name} re-enabled for direct system fee + SMS/WhatsApp billing.',
             )
             return redirect(f'{request.path}?month={month_param}')
 
         if action == 'exclude_branch':
             branch = get_object_or_404(Branch, pk=request.POST.get('branch_id'))
-            updated_count = Scheme.objects.filter(branch=branch, active=True).update(billing_paid_by_branch=True)
-            deleted_count, _ = SchemeBillingInvoice.objects.filter(
-                scheme__branch=branch, billing_month=billing_month, status='UNPAID'
-            ).delete()
+            active_branch_schemes = list(Scheme.objects.filter(branch=branch, active=True))
+            updated_count = len(active_branch_schemes)
+            Scheme.objects.filter(branch=branch, active=True).update(billing_paid_by_branch=True)
+            usage_kept = 0
+            zero_removed = 0
+            for s in active_branch_schemes:
+                s.billing_paid_by_branch = True
+                had_unpaid = SchemeBillingInvoice.objects.filter(
+                    scheme=s, billing_month=billing_month, status='UNPAID'
+                ).exists()
+                inv, _ = generate_or_refresh_scheme_invoice(s, billing_month, billing_settings=cfg)
+                if inv is None and had_unpaid:
+                    zero_removed += 1
+                elif inv is not None and inv.status == 'UNPAID':
+                    usage_kept += 1
             messages.success(
                 request,
-                f'{branch.name}: excluded {updated_count} active scheme(s) (Branch Pays) '
-                f'and removed {deleted_count} unpaid invoice(s) for {billing_month:%B %Y}.',
+                f'{branch.name}: set {updated_count} active scheme(s) to Branch Covers System Fee '
+                f'({usage_kept} usage-only invoice(s) kept for SMS/WhatsApp, '
+                f'{zero_removed} zero-usage unpaid invoice(s) removed for {billing_month:%B %Y}).',
             )
             return redirect(f'{request.path}?month={month_param}')
 
         if action == 'include_branch':
             branch = get_object_or_404(Branch, pk=request.POST.get('branch_id'))
-            updated_count = Scheme.objects.filter(branch=branch, active=True).update(billing_paid_by_branch=False)
+            active_branch_schemes = list(Scheme.objects.filter(branch=branch, active=True))
+            updated_count = len(active_branch_schemes)
+            Scheme.objects.filter(branch=branch, active=True).update(billing_paid_by_branch=False)
+            for s in active_branch_schemes:
+                s.billing_paid_by_branch = False
+                if SchemeBillingInvoice.objects.filter(
+                    scheme=s, billing_month=billing_month, status='UNPAID'
+                ).exists():
+                    generate_or_refresh_scheme_invoice(s, billing_month, billing_settings=cfg)
             messages.success(
                 request,
-                f'{branch.name}: re-enabled direct scheme billing for {updated_count} active scheme(s).',
+                f'{branch.name}: re-enabled direct system fee + SMS/WhatsApp billing for {updated_count} active scheme(s).',
             )
             return redirect(f'{request.path}?month={month_param}')
 

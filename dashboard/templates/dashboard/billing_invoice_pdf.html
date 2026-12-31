@@ -84,7 +84,11 @@
     </thead>
     <tbody>
       <tr>
+        {% if invoice.base_system_fee == 0 and invoice.scheme.billing_paid_by_branch %}
+        <td><strong>LegacyCore Monthly System Fee (Covered by Branch)</strong><br><span style="color:#64748b;font-size:10px;">Platform fee covered by branch &mdash; billed for SMS &amp; WhatsApp usage only ({{ invoice.billing_month|date:"F Y" }})</span></td>
+        {% else %}
         <td><strong>LegacyCore Monthly System Fee</strong><br><span style="color:#64748b;font-size:10px;">Platform hosting, policy administration &amp; reporting ({{ invoice.billing_month|date:"F Y" }})</span></td>
+        {% endif %}
         <td class="num">1</td>
         <td class="num">R{{ invoice.base_system_fee|floatformat:2 }}</td>
         <td class="num">R{{ invoice.base_system_fee|floatformat:2 }}</td>

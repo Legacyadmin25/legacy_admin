@@ -96,10 +96,14 @@ def generate_or_refresh_scheme_invoice(
     scheme: Scheme,
     billing_month: date,
     billing_settings: Optional[SystemBillingSettings] = None,
-) -> tuple[SchemeBillingInvoice, bool]:
+) -> tuple[Optional[SchemeBillingInvoice], bool]:
     """
     Create or refresh an UNPAID monthly invoice for the given scheme.
-    Already PAID or WAIVED invoices are left untouched (returns `(invoice, False)`).
+    - When `scheme.billing_paid_by_branch=True`, the base monthly system fee is R0.00
+      (covered by the branch), while the scheme is STILL invoiced directly for its own
+      SMS and WhatsApp usage whenever usage > R0.00.
+    - If a branch-paid scheme has R0.00 total usage, any UNPAID invoice is deleted and `(None, False)` is returned.
+    - Already PAID or WAIVED invoices are left untouched (returns `(invoice, False)`).
     """
     month_start = normalize_billing_month(billing_month)
     cfg = billing_settings or SystemBillingSettings.get_solo()
@@ -109,7 +113,7 @@ def generate_or_refresh_scheme_invoice(
         return existing, False
 
     usage = compute_scheme_usage_for_month(scheme, month_start)
-    base_fee = _round_money(Decimal(cfg.monthly_system_fee))
+    base_fee = Decimal('0.00') if scheme.billing_paid_by_branch else _round_money(Decimal(cfg.monthly_system_fee))
     sms_rate = Decimal(cfg.sms_unit_rate)
     wa_auth_rate = Decimal(cfg.whatsapp_auth_unit_rate)
     wa_util_rate = Decimal(cfg.whatsapp_utility_unit_rate)
@@ -119,6 +123,11 @@ def generate_or_refresh_scheme_invoice(
     wa_util_total = _round_money(Decimal(usage['whatsapp_utility_count']) * wa_util_rate)
     total_amount = _round_money(base_fee + sms_total + wa_auth_total + wa_util_total)
     due_date = compute_due_date(month_start, cfg.due_day_of_month)
+
+    if scheme.billing_paid_by_branch and total_amount <= Decimal('0.00'):
+        if existing:
+            existing.delete()
+        return None, False
 
     if existing:
         existing.due_date = due_date
@@ -175,17 +184,26 @@ def generate_or_refresh_scheme_invoice(
 
 
 def generate_monthly_invoices_for_all_schemes(billing_month: date) -> dict:
-    """Generate/refresh invoices for all active non-DEMO schemes for the billing month."""
+    """
+    Generate/refresh invoices for all active non-DEMO schemes for the billing month.
+    Schemes with `billing_paid_by_branch=True` have R0.00 system fee and are invoiced
+    solely for their SMS & WhatsApp usage (skipped only when usage is R0.00).
+    """
     month_start = normalize_billing_month(billing_month)
     cfg = SystemBillingSettings.get_solo()
-    base_qs = (
+    schemes = (
         Scheme.objects.select_related('branch')
         .filter(active=True)
         .exclude(branch__code='DEMO')
+        .order_by('name')
     )
-    excluded_branch_paid = base_qs.filter(billing_paid_by_branch=True).count()
-    schemes = base_qs.filter(billing_paid_by_branch=False).order_by('name')
-    stats = {'created': 0, 'updated': 0, 'skipped_paid': 0, 'excluded_branch_paid': excluded_branch_paid}
+    stats = {
+        'created': 0,
+        'updated': 0,
+        'skipped_paid': 0,
+        'branch_paid_usage_billed': 0,
+        'excluded_branch_paid': 0,
+    }
     for scheme in schemes:
         existing_status = (
             SchemeBillingInvoice.objects.filter(scheme=scheme, billing_month=month_start)
@@ -195,16 +213,26 @@ def generate_monthly_invoices_for_all_schemes(billing_month: date) -> dict:
         if existing_status in ('PAID', 'WAIVED'):
             stats['skipped_paid'] += 1
             continue
-        _, created = generate_or_refresh_scheme_invoice(scheme, month_start, billing_settings=cfg)
+        inv, created = generate_or_refresh_scheme_invoice(scheme, month_start, billing_settings=cfg)
+        if inv is None:
+            stats['excluded_branch_paid'] += 1
+            continue
         if created:
             stats['created'] += 1
         else:
             stats['updated'] += 1
+        if scheme.billing_paid_by_branch:
+            stats['branch_paid_usage_billed'] += 1
     return stats
 
 
 def _build_minimal_pdf_fallback(invoice: SchemeBillingInvoice, cfg: SystemBillingSettings) -> bytes:
     """Generate a simple valid single-page PDF using ReportLab/stdlib fallback if HTML PDF engines are unavailable."""
+    fee_label = (
+        'LegacyCore Monthly System Fee (Covered by Branch)'
+        if (invoice.base_system_fee == Decimal('0.00') and invoice.scheme.billing_paid_by_branch)
+        else 'LegacyCore Monthly System Fee'
+    )
     lines = [
         f'{cfg.company_name} - SYSTEM INVOICE',
         f'Invoice Number: {invoice.invoice_number}',
@@ -213,7 +241,7 @@ def _build_minimal_pdf_fallback(invoice: SchemeBillingInvoice, cfg: SystemBillin
         f'Due Date: {invoice.due_date:%Y-%m-%d}',
         f'Status: {invoice.status}',
         '-' * 56,
-        f'LegacyCore Monthly System Fee: R{invoice.base_system_fee:.2f}',
+        f'{fee_label}: R{invoice.base_system_fee:.2f}',
         f'SMS Messages ({invoice.sms_count} x R{invoice.sms_unit_rate:.2f}): R{invoice.sms_total:.2f}',
         f'WhatsApp Auth OTP ({invoice.whatsapp_auth_count} x R{invoice.whatsapp_auth_unit_rate:.2f}): R{invoice.whatsapp_auth_total:.2f}',
         f'WhatsApp Utility ({invoice.whatsapp_utility_count} x R{invoice.whatsapp_utility_unit_rate:.2f}): R{invoice.whatsapp_utility_total:.2f}',
@@ -303,12 +331,17 @@ def email_scheme_invoice(
 
     pdf_bytes = render_invoice_pdf_bytes(invoice, billing_settings=cfg)
     subject = f'Invoice {invoice.invoice_number} — {cfg.company_name} ({invoice.billing_month:%B %Y})'
+    fee_note = (
+        f'R{invoice.base_system_fee:,.2f} (Covered by Branch)'
+        if (invoice.base_system_fee == Decimal('0.00') and invoice.scheme.billing_paid_by_branch)
+        else f'R{invoice.base_system_fee:,.2f}'
+    )
     body = (
         f'Dear {invoice.scheme.owner_full_name or invoice.scheme.name},\n\n'
         f'Please find attached your LegacyCore system invoice {invoice.invoice_number} '
         f'for {invoice.billing_month:%B %Y}.\n\n'
         f'Summary:\n'
-        f'  • Monthly System Fee: R{invoice.base_system_fee:,.2f}\n'
+        f'  • Monthly System Fee: {fee_note}\n'
         f'  • SMS Usage ({invoice.sms_count} × R{invoice.sms_unit_rate:.2f}): R{invoice.sms_total:,.2f}\n'
         f'  • WhatsApp Auth OTP ({invoice.whatsapp_auth_count} × R{invoice.whatsapp_auth_unit_rate:.2f}): R{invoice.whatsapp_auth_total:,.2f}\n'
         f'  • WhatsApp Utility ({invoice.whatsapp_utility_count} × R{invoice.whatsapp_utility_unit_rate:.2f}): R{invoice.whatsapp_utility_total:,.2f}\n'

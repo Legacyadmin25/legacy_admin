@@ -5,6 +5,7 @@ Role-based Dashboards for Legacyadmin with 4-tier pricing confidentiality:
   - Tier 3 (Wholesale / Scheme Cost + Scheme Markup): Executive + Branch + Scheme Manager
   - Tier 4 (Retail / Client Premium): Everyone
 """
+from decimal import Decimal
 import io
 import json
 from urllib.parse import quote
@@ -432,10 +433,15 @@ def scheme_dashboard(request, scheme_id):
         billing_settings = SystemBillingSettings.get_solo()
         if (
             billing_settings.show_dashboard_banner
-            and not scheme.billing_paid_by_branch
             and (not scheme.branch or scheme.branch.code != 'DEMO')
         ):
-            unpaid_qs = SchemeBillingInvoice.objects.filter(scheme=scheme, status='UNPAID')
+            unpaid_qs = SchemeBillingInvoice.objects.filter(
+                scheme=scheme,
+                status='UNPAID',
+                total_amount__gt=Decimal('0.00'),
+            )
+            if scheme.billing_paid_by_branch:
+                unpaid_qs = unpaid_qs.filter(base_system_fee=Decimal('0.00'))
             billing_banner_invoice = (
                 unpaid_qs.filter(billing_month=cover_month).first()
                 or unpaid_qs.order_by('-billing_month').first()

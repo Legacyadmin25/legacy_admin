@@ -173,9 +173,9 @@
     <summary class="cursor-pointer select-none px-5 py-3.5 font-semibold text-slate-900 dark:text-white flex items-center justify-between hover:bg-slate-50 dark:hover:bg-slate-800/60">
       <span>
         <i class="fa-solid fa-building-shield mr-2 text-amber-500"></i>
-        Branch-Paid Scheme Exclusions ({{ excluded_schemes|length }} excluded)
+        Branch-Paid System Fee ({{ excluded_schemes|length }} scheme{{ excluded_schemes|length|pluralize }})
       </span>
-      <span class="text-xs font-normal text-slate-500">Skip schemes whose Branch covers the fee</span>
+      <span class="text-xs font-normal text-slate-500">Branch Covers System Fee (SMS &amp; WhatsApp Still Billed to Scheme)</span>
     </summary>
     <div class="p-5 border-t border-slate-200 dark:border-slate-800 space-y-5">
       {% if branch_billing_rows %}
@@ -296,7 +296,12 @@
               <div class="font-medium text-slate-900 dark:text-slate-100">{{ inv.scheme.name }}</div>
               <div class="text-xs text-slate-500">{{ inv.scheme.branch.name|default:"-" }}{% if inv.emailed_at %} &middot; Emailed {{ inv.emailed_at|date:"d M" }}{% endif %}</div>
             </td>
-            <td class="px-3 py-2.5 text-right">R{{ inv.base_system_fee|floatformat:2 }}</td>
+            <td class="px-3 py-2.5 text-right">
+              R{{ inv.base_system_fee|floatformat:2 }}
+              {% if inv.base_system_fee == 0 and inv.scheme.billing_paid_by_branch %}
+                <div class="text-[11px] text-amber-600 dark:text-amber-400">Branch pays fee</div>
+              {% endif %}
+            </td>
             <td class="px-3 py-2.5 text-right">
               R{{ inv.sms_total|floatformat:2 }}
               <div class="text-[11px] text-slate-500">{{ inv.sms_count }} SMS</div>
@@ -330,15 +335,15 @@
                     <i class="fa-solid fa-envelope"></i>
                   </button>
                 </form>
-                {% if inv.status == 'UNPAID' %}
-                <form method="post" class="inline" onsubmit="return confirm('Mark {{ inv.scheme.name|escapejs }} as Branch Pays? This excludes it from direct scheme billing and removes this unpaid invoice.');">
+                {% if inv.status == 'UNPAID' and not inv.scheme.billing_paid_by_branch %}
+                <form method="post" class="inline" onsubmit="return confirm('Mark {{ inv.scheme.name|escapejs }} as Branch Covers System Fee? The R{{ billing.monthly_system_fee|floatformat:2 }} system fee will be removed, while SMS &amp; WhatsApp usage stays billed to the scheme.');">
                   {% csrf_token %}
                   <input type="hidden" name="billing_month" value="{{ month_param }}">
                   <input type="hidden" name="invoice_id" value="{{ inv.pk }}">
                   <input type="hidden" name="scheme_id" value="{{ inv.scheme_id }}">
                   <input type="hidden" name="action" value="exclude_scheme">
-                  <button type="submit" class="px-2.5 py-1 text-xs font-semibold rounded bg-amber-600 text-white hover:bg-amber-700" title="Branch pays for this scheme — exclude from direct invoicing">
-                    Branch Pays
+                  <button type="submit" class="px-2.5 py-1 text-xs font-semibold rounded bg-amber-600 text-white hover:bg-amber-700" title="Branch covers system fee — scheme is still billed for SMS &amp; WhatsApp usage">
+                    Branch Pays Fee
                   </button>
                 </form>
                 {% endif %}

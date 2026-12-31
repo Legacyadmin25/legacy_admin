@@ -112,7 +112,11 @@
         <div class="flex flex-wrap items-center gap-2">
           <h2 class="text-base font-bold flex items-center gap-2 {% if billing_banner_overdue %}text-rose-200{% else %}text-amber-200{% endif %}">
             <i class="fa-solid fa-file-invoice-dollar"></i>
-            {% if billing_banner_overdue %}System Payment Overdue{% else %}System Payment Due{% endif %}
+            {% if billing_banner_invoice.base_system_fee == 0 %}
+              {% if billing_banner_overdue %}WhatsApp &amp; SMS Usage Overdue{% else %}WhatsApp &amp; SMS Usage Due{% endif %}
+            {% else %}
+              {% if billing_banner_overdue %}System Payment Overdue{% else %}System Payment Due{% endif %}
+            {% endif %}
             &mdash; {{ billing_banner_invoice.billing_month|date:"F Y" }}
           </h2>
           <span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold {% if billing_banner_overdue %}bg-rose-500/30 text-rose-100 border border-rose-400/40{% else %}bg-amber-500/30 text-amber-100 border border-amber-400/40{% endif %}">
@@ -123,7 +127,7 @@
           </span>
         </div>
         <p class="text-xs text-slate-200">
-          Breakdown: System Fee <strong>R{{ billing_banner_invoice.base_system_fee|floatformat:2 }}</strong>
+          Breakdown: System Fee <strong>{% if billing_banner_invoice.base_system_fee == 0 %}Covered by Branch (R0.00){% else %}R{{ billing_banner_invoice.base_system_fee|floatformat:2 }}{% endif %}</strong>
           + SMS ({{ billing_banner_invoice.sms_count }}) <strong>R{{ billing_banner_invoice.sms_total|floatformat:2 }}</strong>
           + WhatsApp (OTP {{ billing_banner_invoice.whatsapp_auth_count }} / Util {{ billing_banner_invoice.whatsapp_utility_count }}) <strong>R{{ billing_banner_invoice.whatsapp_total|floatformat:2 }}</strong>
         </p>

@@ -232,3 +232,86 @@ class SchemeSystemBillingTests(TestCase):
         })
         self.assertTrue(SchemeBillingInvoice.objects.filter(scheme=self.scheme_a, billing_month=self.billing_month, status='PAID').exists())
         self.assertFalse(SchemeBillingInvoice.objects.filter(scheme=self.scheme_b, billing_month=self.billing_month).exists())
+
+    def test_branch_paid_scheme_still_invoiced_for_sms_and_whatsapp_usage(self):
+        hub_url = reverse('dashboard:scheme_billing_hub')
+        month_param = self.billing_month.strftime('%Y-%m')
+
+        # Record usage for scheme_a: 4 SMS (R2.00) + 2 WA Auth (R0.70) + 2 WA Util (R0.30) = R3.00
+        for _ in range(4):
+            SMSLog.objects.create(scheme=self.scheme_a, phone_number='+27820000001', message='OTP', status='SENT')
+        for i in range(2):
+            WhatsAppMessageLog.objects.create(
+                wamid=f'wamid.BPA{i}', scheme=self.scheme_a, client_phone='27820000001',
+                template_name='otp_verify', category='authentication', status='sent',
+            )
+        for i in range(2):
+            WhatsAppMessageLog.objects.create(
+                wamid=f'wamid.BPU{i}', scheme=self.scheme_a, client_phone='27820000001',
+                template_name='payment_received', category='utility', status='delivered',
+            )
+
+        # Generate full invoice first for both schemes (scheme_b has 0 usage)
+        generate_monthly_invoices_for_all_schemes(self.billing_month)
+        self.assertEqual(
+            SchemeBillingInvoice.objects.get(scheme=self.scheme_a, billing_month=self.billing_month).total_amount,
+            Decimal('253.00'),
+        )
+
+        # Mark scheme_a as Branch Pays Fee -> converts invoice to usage-only (R0 system fee + R3.00 usage)
+        self.client.force_login(self.admin)
+        self.client.post(hub_url, {
+            'action': 'exclude_scheme',
+            'scheme_id': self.scheme_a.pk,
+            'billing_month': month_param,
+        })
+        self.scheme_a.refresh_from_db()
+        self.assertTrue(self.scheme_a.billing_paid_by_branch)
+
+        inv_a = SchemeBillingInvoice.objects.get(scheme=self.scheme_a, billing_month=self.billing_month)
+        self.assertEqual(inv_a.base_system_fee, Decimal('0.00'))
+        self.assertEqual(inv_a.sms_count, 4)
+        self.assertEqual(inv_a.whatsapp_auth_count, 2)
+        self.assertEqual(inv_a.whatsapp_utility_count, 2)
+        self.assertEqual(inv_a.total_amount, Decimal('3.00'))
+
+        # Exclude whole branch -> scheme_a keeps usage-only R3.00 invoice, scheme_b (R0 usage) removed
+        self.client.post(hub_url, {
+            'action': 'exclude_branch',
+            'branch_id': self.branch.pk,
+            'billing_month': month_param,
+        })
+        self.assertTrue(SchemeBillingInvoice.objects.filter(scheme=self.scheme_a, billing_month=self.billing_month).exists())
+        self.assertFalse(SchemeBillingInvoice.objects.filter(scheme=self.scheme_b, billing_month=self.billing_month).exists())
+
+        # Re-running batch generation bills scheme_a for usage only and skips zero-usage scheme_b
+        stats = generate_monthly_invoices_for_all_schemes(self.billing_month)
+        self.assertEqual(stats['branch_paid_usage_billed'], 1)
+        self.assertEqual(stats['excluded_branch_paid'], 1)
+
+        # Scheme Dashboard shows "WhatsApp & SMS Usage Due" banner for the usage-only invoice
+        self.client.force_login(self.sm_a)
+        dash_url = reverse('dashboard:scheme_dashboard', args=[self.scheme_a.pk])
+        dash_resp = self.client.get(dash_url)
+        self.assertEqual(dash_resp.status_code, 200)
+        self.assertContains(dash_resp, 'WhatsApp &amp; SMS Usage')
+        self.assertContains(dash_resp, 'Covered by Branch (R0.00)')
+        self.assertContains(dash_resp, 'R3.00')
+        self.assertContains(dash_resp, '62001234567')
+
+        # PDF invoice renders cleanly for usage-only invoice
+        pdf_resp = self.client.get(reverse('dashboard:scheme_invoice_pdf', args=[inv_a.pk]))
+        self.assertEqual(pdf_resp.status_code, 200)
+        self.assertEqual(pdf_resp['Content-Type'], 'application/pdf')
+        self.assertTrue(pdf_resp.content.startswith(b'%PDF'))
+
+        # Direct include_scheme restores full system fee + usage immediately on existing unpaid invoice
+        self.client.force_login(self.admin)
+        self.client.post(hub_url, {
+            'action': 'include_scheme',
+            'scheme_id': self.scheme_a.pk,
+            'billing_month': month_param,
+        })
+        inv_a.refresh_from_db()
+        self.assertEqual(inv_a.base_system_fee, Decimal('250.00'))
+        self.assertEqual(inv_a.total_amount, Decimal('253.00'))
