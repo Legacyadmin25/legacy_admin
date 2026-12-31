@@ -341,3 +341,46 @@ class PaymentTogglesAndSMSTrackerTests(TestCase):
         self.assertEqual(resp_rma.status_code, 200)
         self.assertContains(resp_rma, 'RMA Unpriced R20k')
         self.assertNotContains(resp_rma, 'Alpha R10k')
+
+        # Add extra plans to verify plan_type, age_band, and 12-per-page pagination
+        Plan.objects.create(
+            scheme=self.scheme_a,
+            name='RMA Pensioner Plan',
+            template_code='RMASM6574R15K',
+            underwriter='Rand Mutual Assurance',
+            main_age_from=65,
+            main_age_to=74,
+            extended_allowed=6,
+            wholesale_rate=Decimal('120.00'),
+            premium=Decimal('150.00'),
+            main_premium=Decimal('150.00'),
+            main_cover=Decimal('15000.00'),
+            is_active=True,
+        )
+        resp_age = self.client.get(f'{base_url}?age_band=65%E2%80%9374')
+        self.assertEqual(resp_age.status_code, 200)
+        self.assertContains(resp_age, 'RMA Pensioner Plan')
+        self.assertNotContains(resp_age, 'Alpha R10k')
+
+        resp_type = self.client.get(f'{base_url}?plan_type=Extended+%2F+Member+%2B+Family')
+        self.assertEqual(resp_type.status_code, 200)
+        self.assertContains(resp_type, 'RMA Pensioner Plan')
+        self.assertNotContains(resp_type, 'Alpha R10k')
+
+        for i in range(12):
+            Plan.objects.create(
+                scheme=self.scheme_a,
+                name=f'Bulk Active Plan {i:02d}',
+                template_code=f'BLK{i:02d}',
+                underwriter='Clientele',
+                wholesale_rate=Decimal('50.00'),
+                premium=Decimal('75.00'),
+                main_premium=Decimal('75.00'),
+                main_cover=Decimal('10000.00'),
+                is_active=True,
+            )
+        resp_page1 = self.client.get(base_url)
+        self.assertEqual(resp_page1.status_code, 200)
+        self.assertEqual(len(resp_page1.context['plan_cards']), 12)
+        self.assertEqual(resp_page1.context['page_obj'].paginator.num_pages, 2)
+        self.assertContains(resp_page1, 'Next &rarr;')

@@ -1,8 +1,10 @@
 from decimal import Decimal, InvalidOperation
+from urllib.parse import urlencode
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.paginator import Paginator
 from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -87,6 +89,27 @@ def _scheme_safe_tiers_for_plan(plan):
     return rows
 
 
+def _plan_category_label(plan) -> str:
+    name_upper = (plan.name or '').upper()
+    if (plan.extended_allowed or 0) > 0 or 'MEMBER + ' in name_upper or 'EXTENDED' in name_upper:
+        return 'Extended / Member + Family'
+    if (plan.children_allowed or 0) > 0 and (plan.spouses_allowed or 0) > 0:
+        return 'Family Plan'
+    if (plan.children_allowed or 0) > 0:
+        return 'Single Parent / Children'
+    if (plan.spouses_allowed or 0) > 0:
+        return 'Member + Spouse'
+    return 'Single Member'
+
+
+def _plan_age_band_label(plan) -> str:
+    age_from = int(plan.main_age_from or 0)
+    age_to = int(plan.main_age_to or 0)
+    if age_from >= 85:
+        return '85+'
+    return f'{age_from}–{age_to}'
+
+
 @login_required
 def retail_pricing_workspace(request, scheme_id=None):
     """
@@ -130,6 +153,8 @@ def retail_pricing_workspace(request, scheme_id=None):
     if status_filter not in ('active', 'unpriced', 'inactive', 'all'):
         status_filter = 'active'
     underwriter_filter = (request.GET.get('underwriter') or '').strip()
+    plan_type_filter = (request.GET.get('plan_type') or '').strip()
+    age_band_filter = (request.GET.get('age_band') or '').strip()
     search_query = (request.GET.get('q') or '').strip()
 
     all_plan_cards = []
@@ -138,6 +163,10 @@ def retail_pricing_workspace(request, scheme_id=None):
     unpriced_count = 0
     underwriter_all_names = set()
     underwriter_counts_in_status = {}
+    plan_type_all_names = set()
+    plan_type_counts_in_status = {}
+    age_band_sort_keys = {}
+    age_band_counts_in_status = {}
 
     for plan in plans:
         wholesale = plan.effective_wholesale_rate
@@ -148,6 +177,8 @@ def retail_pricing_workspace(request, scheme_id=None):
             if retail > 0 else Decimal('0.00')
         )
         uw_label = plan.display_underwriter
+        plan_type_label = _plan_category_label(plan)
+        age_band_label = _plan_age_band_label(plan)
         needs_retail_price = bool(plan.is_active and wholesale > 0 and retail <= wholesale)
 
         if plan.is_active:
@@ -158,12 +189,16 @@ def retail_pricing_workspace(request, scheme_id=None):
             unpriced_count += 1
         if uw_label:
             underwriter_all_names.add(uw_label)
+        plan_type_all_names.add(plan_type_label)
+        age_band_sort_keys[age_band_label] = (int(plan.main_age_from or 0), int(plan.main_age_to or 0))
 
         card = {
             'id': plan.pk,
             'name': plan.name,
             'plan_code': plan.template_code or '',
             'underwriter': uw_label,
+            'plan_type_label': plan_type_label,
+            'age_band_label': age_band_label,
             'policy_type_display': plan.get_policy_type_display(),
             'description': plan.description or '',
             'main_cover': Decimal(plan.main_cover or 0),
@@ -192,17 +227,28 @@ def retail_pricing_workspace(request, scheme_id=None):
             or (status_filter == 'inactive' and not card['is_active'])
             or (status_filter == 'unpriced' and card['needs_retail_price'])
         )
-        if in_status and uw_label:
-            underwriter_counts_in_status[uw_label] = underwriter_counts_in_status.get(uw_label, 0) + 1
+        if in_status:
+            if uw_label:
+                underwriter_counts_in_status[uw_label] = underwriter_counts_in_status.get(uw_label, 0) + 1
+            plan_type_counts_in_status[plan_type_label] = plan_type_counts_in_status.get(plan_type_label, 0) + 1
+            age_band_counts_in_status[age_band_label] = age_band_counts_in_status.get(age_band_label, 0) + 1
 
     underwriter_options = [
         {'name': uw, 'count': underwriter_counts_in_status.get(uw, 0)}
         for uw in sorted(underwriter_all_names)
     ]
+    plan_type_options = [
+        {'name': pt, 'count': plan_type_counts_in_status.get(pt, 0)}
+        for pt in sorted(plan_type_all_names)
+    ]
+    age_band_options = [
+        {'name': ab, 'count': age_band_counts_in_status.get(ab, 0)}
+        for ab in sorted(age_band_sort_keys.keys(), key=lambda label: age_band_sort_keys[label])
+    ]
 
     q_lower = search_query.lower()
     uw_lower = underwriter_filter.lower()
-    plan_cards = []
+    filtered_cards = []
     for card in all_plan_cards:
         if status_filter == 'active' and not card['is_active']:
             continue
@@ -212,16 +258,37 @@ def retail_pricing_workspace(request, scheme_id=None):
             continue
         if uw_lower and (card['underwriter'] or '').lower() != uw_lower:
             continue
+        if plan_type_filter and card['plan_type_label'] != plan_type_filter:
+            continue
+        if age_band_filter and card['age_band_label'] != age_band_filter:
+            continue
         if q_lower:
             haystack = ' '.join([
                 card['name'] or '',
                 card['plan_code'] or '',
                 card['underwriter'] or '',
+                card['plan_type_label'] or '',
+                card['age_band_label'] or '',
                 str(card['main_cover']),
             ]).lower()
             if q_lower not in haystack:
                 continue
-        plan_cards.append(card)
+        filtered_cards.append(card)
+
+    paginator = Paginator(filtered_cards, 12)
+    page_obj = paginator.get_page(request.GET.get('page'))
+    plan_cards = list(page_obj.object_list)
+
+    filter_params = {'status': status_filter}
+    if underwriter_filter:
+        filter_params['underwriter'] = underwriter_filter
+    if plan_type_filter:
+        filter_params['plan_type'] = plan_type_filter
+    if age_band_filter:
+        filter_params['age_band'] = age_band_filter
+    if search_query:
+        filter_params['q'] = search_query
+    filter_querystring = urlencode(filter_params)
 
     can_edit = can_submit_retail_markup(user, scheme)
     can_toggle_direct = can_review_retail_markup(user, scheme)
@@ -235,10 +302,17 @@ def retail_pricing_workspace(request, scheme_id=None):
         'scheme': scheme,
         'accessible_schemes': accessible_schemes,
         'plan_cards': plan_cards,
+        'page_obj': page_obj,
+        'filtered_count': len(filtered_cards),
+        'filter_querystring': filter_querystring,
         'status_filter': status_filter,
         'underwriter_filter': underwriter_filter,
+        'plan_type_filter': plan_type_filter,
+        'age_band_filter': age_band_filter,
         'search_query': search_query,
         'underwriter_options': underwriter_options,
+        'plan_type_options': plan_type_options,
+        'age_band_options': age_band_options,
         'active_count': active_count,
         'inactive_count': inactive_count,
         'unpriced_count': unpriced_count,
