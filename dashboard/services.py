@@ -36,6 +36,16 @@ def parse_dashboard_month(value):
     return timezone.now().date().replace(day=1)
 
 
+def build_dashboard_month_choices(selected_month=None, months_back=24, months_forward=6):
+    """Build descending list of {value: 'YYYY-MM', label: 'Month YYYY'} options for dashboard dropdowns."""
+    anchor = timezone.now().date().replace(day=1)
+    months = {anchor + relativedelta(months=offset) for offset in range(-months_back, months_forward + 1)}
+    if selected_month:
+        months.add(selected_month.replace(day=1))
+    ordered = sorted(months, reverse=True)
+    return [{'value': dt.strftime('%Y-%m'), 'label': dt.strftime('%B %Y')} for dt in ordered]
+
+
 def _pct(numerator, denominator):
     if not denominator or denominator <= 0:
         return Decimal('0.00')

@@ -28,7 +28,11 @@
     </div>
     <div class="flex flex-wrap items-center gap-2">
       <form method="get" class="flex items-center gap-2">
-        <input type="month" name="month" value="{{ month_param }}" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm">
+        <select name="month" aria-label="Select billing month" onchange="this.form.submit()" class="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm !w-auto">
+          {% for opt in month_choices %}
+            <option value="{{ opt.value }}" {% if opt.value == month_param %}selected{% endif %}>{{ opt.label }}</option>
+          {% endfor %}
+        </select>
         <button type="submit" class="rounded-lg bg-slate-700 px-3.5 py-2 text-sm font-semibold text-white hover:bg-slate-600">View Month</button>
       </form>
       <form method="post">

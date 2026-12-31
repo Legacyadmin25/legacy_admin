@@ -31,7 +31,11 @@
         {% endfor %}
       </select>
       {% endif %}
-      <input type="month" name="month" value="{{ cover_month|date:'Y-m' }}" class="!w-auto !py-2 !px-3 text-sm">
+      <select name="month" aria-label="Select month" onchange="this.form.submit()" class="!w-auto !py-2 !px-3 text-sm">
+        {% for opt in month_choices %}
+          <option value="{{ opt.value }}" {% if opt.value == selected_month_value %}selected{% endif %}>{{ opt.label }}</option>
+        {% endfor %}
+      </select>
       <button type="submit" class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700">Apply</button>
     </form>
   </div>

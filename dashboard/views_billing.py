@@ -13,6 +13,7 @@ from config.permissions import get_user_schemes, user_has_role
 from schemes.models import Scheme
 from settings_app.models import SchemeBillingInvoice, SystemBillingSettings
 
+from .services import build_dashboard_month_choices
 from .services_billing import (
     email_scheme_invoice,
     generate_monthly_invoices_for_all_schemes,
@@ -268,6 +269,7 @@ def scheme_billing_hub(request):
             'billing': cfg,
             'billing_month': billing_month,
             'month_param': month_param,
+            'month_choices': build_dashboard_month_choices(billing_month),
             'invoices': invoices,
             'unpaid_count': unpaid_count,
             'excluded_schemes': excluded_schemes,

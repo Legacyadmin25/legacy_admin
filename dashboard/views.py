@@ -27,7 +27,7 @@ from config.permissions import (
     is_read_only_user,
     user_has_role,
 )
-from dashboard.services import build_financial_snapshot, parse_dashboard_month
+from dashboard.services import build_dashboard_month_choices, build_financial_snapshot, parse_dashboard_month
 from members.models import Policy
 from members.models_public_enrollment import EnrollmentLink
 from members.services_data_quality import build_scheme_action_tasks
@@ -156,6 +156,8 @@ def admin_dashboard(request):
         'all_branches': all_branches,
         'filter_branch': filter_branch,
         'cover_month': cover_month,
+        'month_choices': build_dashboard_month_choices(cover_month),
+        'selected_month_value': cover_month.strftime('%Y-%m'),
         'total_plans': plans_qs.count(),
         'active_plans': plans_qs.filter(is_active=True).count(),
         'total_agents': agents_qs.count(),
@@ -249,6 +251,8 @@ def branch_dashboard(request, branch_id=None):
         'branch': branch,
         'accessible_branches': accessible_branches,
         'cover_month': cover_month,
+        'month_choices': build_dashboard_month_choices(cover_month),
+        'selected_month_value': cover_month.strftime('%Y-%m'),
         'kpis': snapshot['kpis'],
         'scheme_rows': snapshot['scheme_rows'],
         'underwriter_rows': snapshot['underwriter_rows'],
@@ -455,6 +459,8 @@ def scheme_dashboard(request, scheme_id):
         'scheme': scheme,
         'accessible_schemes': accessible_schemes,
         'cover_month': cover_month,
+        'month_choices': build_dashboard_month_choices(cover_month),
+        'selected_month_value': cover_month.strftime('%Y-%m'),
         'kpis': snapshot['kpis'],
         'plan_rows': plan_rows,
         'underwriter_rows': snapshot['underwriter_rows'],

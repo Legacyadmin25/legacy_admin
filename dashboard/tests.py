@@ -687,3 +687,18 @@ class DashboardRoleAndFinancialWaterfallTests(TestCase):
         self.assertEqual(snapshot['kpis']['potential_binder'], Decimal('160.00') + Decimal('50.00') * created_count)
         self.assertEqual(snapshot['kpis']['potential_wholesale'], Decimal('270.00') + Decimal('65.00') * created_count)
         self.assertEqual(snapshot['kpis']['potential_retail'], Decimal('400.00') + Decimal('120.00') * created_count)
+
+    def test_dashboards_render_month_dropdown_with_selected_option(self):
+        self.client.force_login(self.superuser)
+        urls = [
+            f"{reverse('dashboard:admin_dashboard')}?month=2025-03",
+            f"{reverse('dashboard:branch_dashboard_detail', kwargs={'branch_id': self.branch_a.pk})}?month=2025-03",
+            f"{reverse('dashboard:scheme_dashboard', kwargs={'scheme_id': self.scheme_a1.pk})}?month=2025-03",
+            f"{reverse('dashboard:scheme_billing_hub')}?month=2025-03",
+        ]
+        for url in urls:
+            resp = self.client.get(url)
+            self.assertEqual(resp.status_code, 200)
+            self.assertContains(resp, '<select name="month"')
+            self.assertNotContains(resp, 'type="month"')
+            self.assertContains(resp, '<option value="2025-03" selected>March 2025</option>')
