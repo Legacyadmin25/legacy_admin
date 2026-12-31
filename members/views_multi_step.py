@@ -401,8 +401,12 @@ def step2_policy_details(request, policy):
 
         if form.is_valid():
             selected_plan = form.cleaned_data.get('plan')
+            raw_posted_scheme = (request.POST.get('scheme') or '').strip()
+            posted_scheme_id = int(raw_posted_scheme) if raw_posted_scheme.isdigit() else None
             if not selected_plan:
                 form.add_error('plan', 'Please select a plan to continue.')
+            elif posted_scheme_id is not None and selected_plan.scheme_id != posted_scheme_id:
+                form.add_error('plan', 'Selected plan does not belong to the chosen scheme.')
             else:
                 policy = form.save(commit=False)
                 policy.plan = selected_plan
@@ -500,6 +504,31 @@ def step2_policy_details(request, policy):
             'underwriter': plan.underwriter or '',
         })
 
+    plan_counts_by_scheme = {}
+    for item in plans_data:
+        sid = item['scheme_id']
+        plan_counts_by_scheme[sid] = plan_counts_by_scheme.get(sid, 0) + 1
+
+    available_schemes = [
+        {
+            'id': s.id,
+            'name': s.name,
+            'plan_count': plan_counts_by_scheme.get(s.id, 0),
+        }
+        for s in schemes_qs.order_by('name')
+    ]
+    show_scheme_selector = (not public_context['is_public_enrollment']) and len(available_schemes) > 1
+    valid_scheme_ids = {s['id'] for s in available_schemes}
+
+    selected_scheme_id = None
+    raw_scheme_param = (request.POST.get('scheme') or request.GET.get('scheme') or '').strip()
+    if raw_scheme_param.isdigit():
+        candidate_id = int(raw_scheme_param)
+        if candidate_id in valid_scheme_ids:
+            selected_scheme_id = candidate_id
+    if selected_scheme_id is None and policy.scheme_id in valid_scheme_ids:
+        selected_scheme_id = policy.scheme_id
+
     scheme_sub_branches = list(
         SchemeSubBranch.objects.filter(scheme__in=schemes_qs, is_active=True)
         .order_by('scheme__name', 'name')
@@ -512,6 +541,9 @@ def step2_policy_details(request, policy):
         'plans_data': plans_data,
         'plans_json': json.dumps(plans_json_list),
         'available_plans': plans_data,
+        'available_schemes': available_schemes,
+        'show_scheme_selector': show_scheme_selector,
+        'selected_scheme_id': selected_scheme_id,
         'scheme_sub_branches': scheme_sub_branches,
         'selected_member_branch': policy.member_branch or '',
     })

@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -269,6 +270,114 @@ class PolicyCreationWizardTests(TestCase):
         self.assertContains(res, 'Waiting Period: <span class="font-medium">3 months</span>')
         self.assertContains(res, 'data-waiting-period="6"')
         self.assertContains(res, 'Waiting Period: <span class="font-medium">6 months</span>')
+
+    def test_step2_scheme_selector_for_multi_scheme_branch_and_hidden_for_single_scheme_and_diy(self):
+        User = get_user_model()
+        scheme_b = Scheme.objects.create(
+            name='Second Parlour',
+            branch=self.branch,
+            bank=self.bank,
+            branch_code='470010',
+            account_no='9876543210',
+            active=True,
+        )
+        plan_b = Plan.objects.create(
+            name='Second Plan R20k',
+            scheme=scheme_b,
+            policy_type='cash',
+            premium=Decimal('180.00'),
+            main_cover=Decimal('20000.00'),
+            main_age_from=18,
+            main_age_to=64,
+            spouses_allowed=0,
+            children_allowed=0,
+            extended_allowed=0,
+            waiting_period=3,
+            is_active=True,
+            is_master_template=False,
+        )
+
+        bo_group, _ = Group.objects.get_or_create(name='Branch Owner')
+        branch_owner = User.objects.create_user('bo_multi', 'bo_multi@example.com', 'Pass1234!')
+        branch_owner.branch = self.branch
+        branch_owner.save()
+        branch_owner.groups.add(bo_group)
+
+        sm_group, _ = Group.objects.get_or_create(name='Scheme Manager')
+        scheme_mgr = User.objects.create_user('sm_single', 'sm_single@example.com', 'Pass1234!')
+        scheme_mgr.branch = self.branch
+        scheme_mgr.save()
+        scheme_mgr.groups.add(sm_group)
+        scheme_mgr.assigned_schemes.add(self.scheme)
+
+        # 1. Branch Owner (2 schemes in branch) sees scheme selector and must choose deliberately
+        self.client.force_login(branch_owner)
+        policy = self._create_member_step1(age_years=35)
+        step2_url = reverse('members:step2_policy_details', args=[policy.pk])
+        res = self.client.get(step2_url)
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(res.context['show_scheme_selector'])
+        self.assertIsNone(res.context['selected_scheme_id'])
+        self.assertContains(res, 'id="id_scheme_filter"')
+        self.assertContains(res, self.scheme.name)
+        self.assertContains(res, scheme_b.name)
+
+        # Mismatched scheme & plan is rejected
+        bad_post = self.client.post(
+            step2_url,
+            data={
+                'scheme': self.scheme.pk,
+                'plan': plan_b.pk,
+                'start_date': timezone.now().date().isoformat(),
+            },
+        )
+        self.assertEqual(bad_post.status_code, 200)
+        self.assertIn('plan', bad_post.context['form'].errors)
+
+        # Matching scheme & plan saves correctly
+        good_post = self.client.post(
+            step2_url,
+            data={
+                'scheme': scheme_b.pk,
+                'plan': plan_b.pk,
+                'start_date': timezone.now().date().isoformat(),
+            },
+        )
+        self.assertRedirects(good_post, reverse('members:step4_children_info', args=[policy.pk]))
+        policy.refresh_from_db()
+        self.assertEqual(policy.scheme_id, scheme_b.pk)
+        self.assertEqual(policy.plan_id, plan_b.pk)
+
+        # Returning GET pre-selects saved scheme
+        return_res = self.client.get(step2_url)
+        self.assertEqual(return_res.context['selected_scheme_id'], scheme_b.pk)
+
+        # 2. Scheme Manager (1 assigned scheme) does NOT see scheme selector
+        self.client.force_login(scheme_mgr)
+        sm_policy = self._create_member_step1(age_years=35)
+        sm_res = self.client.get(reverse('members:step2_policy_details', args=[sm_policy.pk]))
+        self.assertEqual(sm_res.status_code, 200)
+        self.assertFalse(sm_res.context['show_scheme_selector'])
+        self.assertNotContains(sm_res, 'id="id_scheme_filter"')
+        sm_plan_ids = [p['id'] for p in sm_res.context['plans_data']]
+        self.assertIn(self.single_plan.pk, sm_plan_ids)
+        self.assertNotIn(plan_b.pk, sm_plan_ids)
+
+        # 3. Public / DIY enrollment link does NOT see scheme selector
+        link = EnrollmentLink.objects.create(scheme=self.scheme, branch=self.branch, created_by=self.superuser)
+        anon = self.client_class()
+        anon.get(reverse('members:diy_signup_start', args=[link.token]))
+        diy_policy = Policy.objects.create(
+            member=policy.member,
+            scheme=self.scheme,
+            start_date=timezone.now().date(),
+            cover_amount=0,
+            premium_amount=0,
+        )
+        diy_res = anon.get(reverse('members:step2_policy_details', args=[diy_policy.pk]))
+        self.assertEqual(diy_res.status_code, 200)
+        self.assertFalse(diy_res.context['show_scheme_selector'])
+        self.assertNotContains(diy_res, 'id="id_scheme_filter"')
 
     def test_step2_diy_excludes_hidden_plans_while_staff_keeps_them(self):
         self.family_plan.is_diy_visible = False

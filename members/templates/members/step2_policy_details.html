@@ -238,10 +238,51 @@
             <div class="bg-blue-50 p-4 rounded-lg mb-6">
               <p class="text-sm text-blue-800">Showing plans available for member age: <span class="font-semibold">{{ member_age }}</span> years</p>
             </div>
+
+            {% if form.plan.errors %}
+            <div class="bg-red-50 border-l-4 border-red-400 p-4 mb-6">
+              <p class="text-sm text-red-700">{{ form.plan.errors.0 }}</p>
+            </div>
+            {% endif %}
+
+            {% if show_scheme_selector %}
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6 p-4 rounded-lg border border-gray-200 bg-gray-50">
+              <div class="form-group mb-0">
+                <label for="id_scheme_filter" class="block text-sm font-medium text-gray-700 mb-1">Select Scheme</label>
+                <select name="scheme" id="id_scheme_filter" class="form-control">
+                  <option value="">— Select a Scheme —</option>
+                  {% for s in available_schemes %}
+                    <option value="{{ s.id }}" {% if selected_scheme_id == s.id %}selected{% endif %}>
+                      {{ s.name }} ({{ s.plan_count }} eligible plan{{ s.plan_count|pluralize }})
+                    </option>
+                  {% endfor %}
+                </select>
+              </div>
+              <div class="form-group mb-0">
+                <label for="scheme-plan-search" class="block text-sm font-medium text-gray-700 mb-1">Search Plans</label>
+                <input
+                  type="text"
+                  id="scheme-plan-search"
+                  class="form-control"
+                  placeholder="Filter plans by name or cover (e.g. R20 000, Single, RMA)..."
+                >
+              </div>
+            </div>
+            {% endif %}
+
+            <div id="select-scheme-prompt" class="{% if not show_scheme_selector or selected_scheme_id %}hidden {% endif %}text-center py-10 mb-4 rounded-lg border border-dashed border-gray-300 bg-gray-50">
+              <p class="text-sm font-medium text-gray-700">Please select a scheme above to view its available plans for age {{ member_age }}.</p>
+            </div>
+
+            <div id="no-scheme-plans-message" class="hidden text-center py-10 mb-4 rounded-lg border border-dashed border-gray-300 bg-gray-50">
+              <p class="text-sm font-medium text-gray-700">No matching plans found for the selected scheme and member age ({{ member_age }}).</p>
+            </div>
             
             <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {% for plan in plans_data %}
-              <div class="relative">
+              <div class="relative plan-card-wrapper"
+                   data-scheme-id="{{ plan.scheme_id }}"
+                   data-search-text="{{ plan.name|lower }} {{ plan.description|lower }} {{ plan.cover_amount }}">
                 {% if plan.is_popular %}
                 <div class="popular-tag">Most Popular</div>
                 {% endif %}
@@ -649,29 +690,133 @@ window.selectPlan = function(cardElement, planId) {
   updatePremiumAndCoverDisplays(premiumAmount, coverAmount, policyType);
   updateTierInformation(planTiers);
 
-  const subBranchGroup = document.getElementById('sub-branch-group');
-  const subBranchSelect = document.getElementById('id_member_branch');
   const schemeId = cardElement.getAttribute('data-scheme-id');
-  if (subBranchGroup && subBranchSelect && schemeId) {
-    let visibleCount = 0;
-    Array.from(subBranchSelect.options).forEach(opt => {
-      if (!opt.value) {
-        opt.hidden = false;
-        return;
-      }
-      const matches = opt.getAttribute('data-scheme-id') === schemeId;
-      opt.hidden = !matches;
-      if (matches) {
-        visibleCount++;
-      } else if (opt.selected) {
-        opt.selected = false;
-      }
-    });
-    subBranchGroup.style.display = visibleCount > 0 ? '' : 'none';
-  }
+  filterSubBranchesForScheme(schemeId);
 };
 
+function filterSubBranchesForScheme(schemeId) {
+  const subBranchGroup = document.getElementById('sub-branch-group');
+  const subBranchSelect = document.getElementById('id_member_branch');
+  if (!subBranchGroup || !subBranchSelect) return;
+
+  if (!schemeId) {
+    Array.from(subBranchSelect.options).forEach(opt => {
+      if (opt.value) {
+        opt.hidden = true;
+        if (opt.selected) opt.selected = false;
+      }
+    });
+    subBranchGroup.style.display = 'none';
+    return;
+  }
+
+  let visibleCount = 0;
+  Array.from(subBranchSelect.options).forEach(opt => {
+    if (!opt.value) {
+      opt.hidden = false;
+      return;
+    }
+    const matches = opt.getAttribute('data-scheme-id') === String(schemeId);
+    opt.hidden = !matches;
+    if (matches) {
+      visibleCount++;
+    } else if (opt.selected) {
+      opt.selected = false;
+    }
+  });
+  subBranchGroup.style.display = visibleCount > 0 ? '' : 'none';
+}
+
+function clearPlanSelection() {
+  document.querySelectorAll('.plan-card').forEach(card => card.classList.remove('selected'));
+  const planInput = document.getElementById('id_plan');
+  if (planInput) planInput.value = '';
+  const hiddenSelected = document.getElementById('selected_plan');
+  if (hiddenSelected) hiddenSelected.value = '';
+
+  const premiumDisplay = document.getElementById('premium-display');
+  const coverDisplay = document.getElementById('cover-display');
+  if (premiumDisplay) premiumDisplay.textContent = 'R0.00';
+  if (coverDisplay) coverDisplay.textContent = 'R0.00';
+
+  const premiumInput = document.getElementById('id_premium_amount');
+  const coverInput = document.getElementById('id_cover_amount');
+  if (premiumInput) premiumInput.value = '0.00';
+  if (coverInput) coverInput.value = '0.00';
+
+  updateMemberAllowances(0, 0, 0);
+  updateTierInformation([]);
+
+  const waitingNote = document.getElementById('waiting-period-note');
+  if (waitingNote) {
+    waitingNote.textContent = "Please note that cover begins once we've received your first premium. A waiting period applies to claims from natural causes as shown on the selected product card and policy document, whereas accidental cover takes effect immediately upon receipt of that initial payment.";
+  }
+}
+
+function applySchemeAndSearchFilter(autoSelectFirst) {
+  const schemeSelect = document.getElementById('id_scheme_filter');
+  const searchInput = document.getElementById('scheme-plan-search');
+  const promptEl = document.getElementById('select-scheme-prompt');
+  const noPlansEl = document.getElementById('no-scheme-plans-message');
+  const wrappers = Array.from(document.querySelectorAll('.plan-card-wrapper'));
+
+  const schemeId = schemeSelect ? schemeSelect.value : '';
+  const query = (searchInput ? searchInput.value : '').trim().toLowerCase();
+
+  if (schemeSelect && !schemeId) {
+    wrappers.forEach(w => { w.style.display = 'none'; });
+    if (promptEl) promptEl.classList.remove('hidden');
+    if (noPlansEl) noPlansEl.classList.add('hidden');
+    clearPlanSelection();
+    filterSubBranchesForScheme('');
+    return;
+  }
+
+  if (promptEl) promptEl.classList.add('hidden');
+
+  const visibleWrappers = [];
+  wrappers.forEach(w => {
+    const matchesScheme = !schemeId || w.getAttribute('data-scheme-id') === String(schemeId);
+    const matchesQuery = !query || (w.getAttribute('data-search-text') || '').includes(query);
+    const show = matchesScheme && matchesQuery;
+    w.style.display = show ? '' : 'none';
+    if (show) visibleWrappers.push(w);
+  });
+
+  if (noPlansEl) {
+    noPlansEl.classList.toggle('hidden', visibleWrappers.length > 0);
+  }
+
+  const currentPlanId = document.getElementById('id_plan')?.value;
+  const visibleCards = visibleWrappers
+    .map(w => w.querySelector('.plan-card:not(.disabled)'))
+    .filter(Boolean);
+  const currentCard = currentPlanId
+    ? visibleCards.find(c => c.getAttribute('data-plan-id') === String(currentPlanId))
+    : null;
+
+  if (visibleCards.length === 0) {
+    clearPlanSelection();
+  } else if (!currentCard) {
+    if (autoSelectFirst) {
+      window.selectPlan(visibleCards[0], visibleCards[0].getAttribute('data-plan-id'));
+    } else {
+      clearPlanSelection();
+    }
+  } else if (autoSelectFirst) {
+    window.selectPlan(currentCard, currentCard.getAttribute('data-plan-id'));
+  }
+
+  filterSubBranchesForScheme(schemeId);
+}
+
 window.validateForm = function(event) {
+  const schemeSelect = document.getElementById('id_scheme_filter');
+  if (schemeSelect && !schemeSelect.value) {
+    event.preventDefault();
+    alert('Please select a scheme before continuing.');
+    return false;
+  }
   const selectedPlanId = document.getElementById('id_plan')?.value;
   if (!selectedPlanId) {
     event.preventDefault();
@@ -688,14 +833,30 @@ window.validateForm = function(event) {
 };
 
 document.addEventListener('DOMContentLoaded', function() {
-  const selectedPlanId = document.getElementById('id_plan')?.value;
-  const planCards = document.querySelectorAll('.plan-card:not(.disabled)');
-  if (planCards.length > 0) {
-    const matchingCard = selectedPlanId
-      ? document.querySelector(`.plan-card[data-plan-id="${selectedPlanId}"]:not(.disabled)`)
-      : null;
-    const targetCard = matchingCard || planCards[0];
-    window.selectPlan(targetCard, targetCard.getAttribute('data-plan-id'));
+  const schemeSelect = document.getElementById('id_scheme_filter');
+  const searchInput = document.getElementById('scheme-plan-search');
+
+  if (schemeSelect) {
+    schemeSelect.addEventListener('change', function() {
+      if (searchInput) searchInput.value = '';
+      applySchemeAndSearchFilter(true);
+    });
+    if (searchInput) {
+      searchInput.addEventListener('input', function() {
+        applySchemeAndSearchFilter(false);
+      });
+    }
+    applySchemeAndSearchFilter(true);
+  } else {
+    const selectedPlanId = document.getElementById('id_plan')?.value;
+    const planCards = document.querySelectorAll('.plan-card:not(.disabled)');
+    if (planCards.length > 0) {
+      const matchingCard = selectedPlanId
+        ? document.querySelector(`.plan-card[data-plan-id="${selectedPlanId}"]:not(.disabled)`)
+        : null;
+      const targetCard = matchingCard || planCards[0];
+      window.selectPlan(targetCard, targetCard.getAttribute('data-plan-id'));
+    }
   }
 
   const saveExitBtn = document.querySelector('.save-exit-btn');
