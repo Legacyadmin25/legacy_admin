@@ -254,6 +254,7 @@
                      data-children-allowed="{{ plan.children_allowed }}"
                      data-extended-allowed="{{ plan.extended_allowed }}"
                      data-policy-type="{{ plan.policy_type }}"
+                     data-waiting-period="{{ plan.waiting_period|default:'' }}"
                      data-plan-tiers='{{ plan.tiers|safe }}'
                      onclick="selectPlan(this, '{{ plan.id }}')">
                   
@@ -451,8 +452,8 @@
                   </svg>
                 </div>
                 <div class="ml-3">
-                  <p class="text-sm text-blue-700">
-                    Please note that cover begins once we've received your first premium. A six-month waiting period applies to claims from natural causes, whereas accidental cover takes effect immediately upon receipt of that initial payment.
+                  <p id="waiting-period-note" class="text-sm text-blue-700">
+                    Please note that cover begins once we've received your first premium. A waiting period applies to claims from natural causes as shown on the selected product card and policy document, whereas accidental cover takes effect immediately upon receipt of that initial payment.
                   </p>
                 </div>
               </div>
@@ -623,6 +624,16 @@ window.selectPlan = function(cardElement, planId) {
   const childrenAllowed = parseInt(cardElement.getAttribute('data-children-allowed') || '0', 10);
   const extendedAllowed = parseInt(cardElement.getAttribute('data-extended-allowed') || '0', 10);
   const policyType = cardElement.getAttribute('data-policy-type') || 'service';
+  const waitingPeriod = parseInt(cardElement.getAttribute('data-waiting-period') || '', 10);
+
+  const waitingNote = document.getElementById('waiting-period-note');
+  if (waitingNote) {
+    if (!Number.isNaN(waitingPeriod) && waitingPeriod > 0) {
+      waitingNote.textContent = `Please note that cover begins once we've received your first premium. A ${waitingPeriod}-month waiting period applies to claims from natural causes (as shown on the product card and policy document), whereas accidental cover takes effect immediately upon receipt of that initial payment.`;
+    } else {
+      waitingNote.textContent = "Please note that cover begins once we've received your first premium. A waiting period applies to claims from natural causes as shown on the selected product card and policy document, whereas accidental cover takes effect immediately upon receipt of that initial payment.";
+    }
+  }
 
   let planTiers = [];
   try {

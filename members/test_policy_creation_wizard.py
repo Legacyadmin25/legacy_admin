@@ -254,6 +254,22 @@ class PolicyCreationWizardTests(TestCase):
         skip_get = self.client.get(reverse('members:step3_spouse_info', args=[policy.pk]))
         self.assertRedirects(skip_get, reverse('members:step4_children_info', args=[policy.pk]))
 
+    def test_step2_waiting_period_notice_is_dynamic_and_not_hardcoded_six_months(self):
+        self.family_plan.waiting_period = 3
+        self.family_plan.save(update_fields=['waiting_period'])
+
+        self.client.force_login(self.superuser)
+        policy = self._create_member_step1(age_years=35)
+        res = self.client.get(reverse('members:step2_policy_details', args=[policy.pk]))
+        self.assertEqual(res.status_code, 200)
+        self.assertNotContains(res, 'six-month waiting period')
+        self.assertContains(res, 'id="waiting-period-note"')
+        self.assertContains(res, 'as shown on the selected product card and policy document')
+        self.assertContains(res, 'data-waiting-period="3"')
+        self.assertContains(res, 'Waiting Period: <span class="font-medium">3 months</span>')
+        self.assertContains(res, 'data-waiting-period="6"')
+        self.assertContains(res, 'Waiting Period: <span class="font-medium">6 months</span>')
+
     def test_step2_diy_excludes_hidden_plans_while_staff_keeps_them(self):
         self.family_plan.is_diy_visible = False
         self.family_plan.save(update_fields=['is_diy_visible'])
