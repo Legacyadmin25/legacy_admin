@@ -85,6 +85,20 @@ def _get_public_enrollment_context(request):
     }
 
 
+def _should_bypass_otp_for_request(request, policy) -> bool:
+    """Bypass Step 7 OTP only for authenticated staff policy captures (never public/DIY enrollment)
+    when the policy's scheme has bypass_otp enabled."""
+    if not getattr(request.user, 'is_authenticated', False):
+        return False
+    public_ctx = _get_public_enrollment_context(request)
+    if public_ctx['is_public_enrollment']:
+        return False
+    scheme = policy.scheme if (policy and policy.scheme_id) else None
+    if not scheme and policy and policy.plan_id and getattr(policy.plan, 'scheme_id', None):
+        scheme = policy.plan.scheme
+    return bool(scheme and scheme.bypass_otp)
+
+
 def _apply_public_link_context(policy, public_context):
     changed = False
 
@@ -223,6 +237,7 @@ def _base_wizard_context(request, policy, step):
         'member': policy.member if policy else None,
         'pricing': pricing,
         'allowances': allowances,
+        'otp_bypassed': _should_bypass_otp_for_request(request, policy),
         'public_enrollment': {
             'is_public': is_public_mode,
             'scheme': scheme_obj,
@@ -850,6 +865,12 @@ def step6_payment_options(request, policy):
                 policy.branch_code = policy.bank.branch_code
             policy.save()
             ensure_valid_easypay_number(policy, save=True)
+            if _should_bypass_otp_for_request(request, policy):
+                if not policy.otp_confirmed:
+                    policy.otp_confirmed = True
+                    policy.save(update_fields=['otp_confirmed', 'updated_at'])
+                messages.info(request, 'OTP verification skipped for this scheme (staff capture).')
+                return redirect('members:step8_policy_summary', pk=policy.pk)
             return redirect('members:step7_otp_verification', pk=policy.pk)
     else:
         form = PaymentOptionsForm(instance=policy, allowed_methods=allowed_methods)
@@ -875,6 +896,13 @@ def step6_payment_options(request, policy):
 @validate_policy_step
 def step7_otp_verification(request, policy):
     """Step 7: Verify OTP and Terms & Conditions consent for policy confirmation."""
+    if _should_bypass_otp_for_request(request, policy):
+        if not policy.otp_confirmed:
+            policy.otp_confirmed = True
+            policy.save(update_fields=['otp_confirmed', 'updated_at'])
+        messages.info(request, 'OTP verification skipped for this scheme (staff capture).')
+        return redirect('members:step8_policy_summary', pk=policy.pk)
+
     otp_verification, created = OtpVerification.objects.get_or_create(
         policy=policy,
         defaults={'code_hash': 'dummy'},
@@ -1170,6 +1198,8 @@ def _resolve_resume_step(policy):
         or (policy.payment_method == 'EASYPAY' and bool((policy.easypay_number or '').strip()) and policy.beneficiaries.exists())
     )
     if payment_captured:
+        if policy.scheme_id and getattr(policy.scheme, 'bypass_otp', False):
+            return (8, 'Step 8: Summary', reverse('members:step8_policy_summary', args=[policy.pk]))
         return (7, 'Step 7: OTP', reverse('members:step7_otp_verification', args=[policy.pk]))
 
     if policy.beneficiaries.exists():

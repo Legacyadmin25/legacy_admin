@@ -213,7 +213,7 @@
         <label class="flex items-center gap-3 cursor-pointer">
           {{ form.bypass_otp }}
           <span class="font-medium">{{ form.bypass_otp.label }}</span>
-          <span class="text-sm text-gray-500">— Skip the OTP verification step during applications for this scheme.</span>
+          <span class="text-sm text-gray-500">— Skip the OTP verification step during staff policy capture for this scheme (DIY / public online applications still require OTP).</span>
           {% if form.bypass_otp.errors %}
             <span class="text-sm text-red-600">{{ form.bypass_otp.errors.0 }}</span>
           {% endif %}

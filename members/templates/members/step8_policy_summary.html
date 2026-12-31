@@ -274,9 +274,15 @@
           </form>
 
           <div class="text-center pt-2">
-            <a href="{% url 'members:step7_otp_verification' pk=policy.pk %}" class="text-sm font-medium text-blue-600 hover:text-blue-500">
-              ← Back to OTP Verification
-            </a>
+            {% if otp_bypassed %}
+              <a href="{% url 'members:step6_payment_options' pk=policy.pk %}" class="text-sm font-medium text-blue-600 hover:text-blue-500">
+                ← Back to Payment Options
+              </a>
+            {% else %}
+              <a href="{% url 'members:step7_otp_verification' pk=policy.pk %}" class="text-sm font-medium text-blue-600 hover:text-blue-500">
+                ← Back to OTP Verification
+              </a>
+            {% endif %}
           </div>
         </div>
       </div>

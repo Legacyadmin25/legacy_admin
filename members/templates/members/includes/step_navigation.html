@@ -69,11 +69,18 @@
           <span>Payment</span>
         </a>
 
-        <a href="{% url 'members:step7_otp_verification' pk=policy.pk %}"
-           class="flex flex-col items-center px-3 py-2 rounded-lg transition {% if step == 7 %}bg-blue-50 text-blue-700 font-semibold border border-blue-200{% else %}text-gray-600 hover:bg-gray-50{% endif %}">
-          <span class="flex items-center justify-center w-7 h-7 rounded-full {% if step >= 7 %}bg-blue-600 text-white{% else %}bg-gray-200 text-gray-700{% endif %} mb-1">7</span>
-          <span>OTP</span>
-        </a>
+        {% if otp_bypassed %}
+          <span class="flex flex-col items-center px-3 py-2 rounded-lg text-gray-400 opacity-60" title="OTP verification bypassed for staff capture on this scheme">
+            <span class="flex items-center justify-center w-7 h-7 rounded-full bg-gray-200 text-gray-500 mb-1">7</span>
+            <span>OTP (Skipped)</span>
+          </span>
+        {% else %}
+          <a href="{% url 'members:step7_otp_verification' pk=policy.pk %}"
+             class="flex flex-col items-center px-3 py-2 rounded-lg transition {% if step == 7 %}bg-blue-50 text-blue-700 font-semibold border border-blue-200{% else %}text-gray-600 hover:bg-gray-50{% endif %}">
+            <span class="flex items-center justify-center w-7 h-7 rounded-full {% if step >= 7 %}bg-blue-600 text-white{% else %}bg-gray-200 text-gray-700{% endif %} mb-1">7</span>
+            <span>OTP</span>
+          </a>
+        {% endif %}
 
         <a href="{% url 'members:step8_policy_summary' pk=policy.pk %}"
            class="flex flex-col items-center px-3 py-2 rounded-lg transition {% if step == 8 %}bg-blue-50 text-blue-700 font-semibold border border-blue-200{% else %}text-gray-600 hover:bg-gray-50{% endif %}">

@@ -228,7 +228,7 @@
           {{ form.bypass_otp }}
           <div>
             <span class="font-semibold">Bypass OTP Verification</span>
-            <span class="text-sm text-gray-500"> — Skip the OTP verification step during applications for this scheme.</span>
+            <span class="text-sm text-gray-500"> — Skip the OTP verification step during staff policy capture for this scheme (DIY / public online applications still require OTP).</span>
             {% if form.bypass_otp.errors %}
               <p class="text-xs text-red-600 mt-1">{{ form.bypass_otp.errors.0 }}</p>
             {% endif %}

@@ -1,5 +1,7 @@
 from datetime import date
 from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
@@ -10,7 +12,7 @@ from branches.models import Bank, Branch
 from members.communications.models import SMSLog
 from members.communications.sms_sender import send_otp_sms
 from members.forms import PaymentOptionsForm
-from members.models import Member, Policy
+from members.models import Member, OtpVerification, Policy
 from schemes.models import Plan, Scheme
 
 User = get_user_model()
@@ -198,3 +200,79 @@ class PaymentTogglesAndSMSTrackerTests(TestCase):
         self.assertTrue(self.scheme_a.allow_direct_retail_pricing)
         self.assertTrue(self.scheme_a.billing_paid_by_branch)
         self.assertEqual(self.scheme_a.get_allowed_payment_methods(), ['DEBIT_ORDER', 'EFT'])
+
+    def test_bypass_otp_skips_step7_for_staff_capture_only(self):
+        self.scheme_a.bypass_otp = True
+        self.scheme_a.save(update_fields=['bypass_otp'])
+
+        step6_url = reverse('members:step6_payment_options', args=[self.policy_a.pk])
+        step7_url = reverse('members:step7_otp_verification', args=[self.policy_a.pk])
+        step8_url = reverse('members:step8_policy_summary', args=[self.policy_a.pk])
+
+        # 1. Authenticated staff capture with bypass_otp=True skips Step 7
+        self.client.force_login(self.admin)
+        with patch(
+            'members.views_multi_step._send_policy_otp',
+            return_value=(True, SimpleNamespace(detail=''), '123456'),
+        ) as mock_send_otp:
+            resp_post = self.client.post(step6_url, {'payment_method': 'EFT', 'eft_agreed': 'on'})
+            self.assertRedirects(resp_post, step8_url, fetch_redirect_response=False)
+            self.policy_a.refresh_from_db()
+            self.assertTrue(self.policy_a.otp_confirmed)
+            self.assertEqual(OtpVerification.objects.filter(policy=self.policy_a).count(), 0)
+            mock_send_otp.assert_not_called()
+
+            # Direct GET to Step 7 as staff also skips straight to Step 8
+            resp_step7_staff = self.client.get(step7_url)
+            self.assertRedirects(resp_step7_staff, step8_url, fetch_redirect_response=False)
+            mock_send_otp.assert_not_called()
+
+        resp_step8 = self.client.get(step8_url)
+        self.assertEqual(resp_step8.status_code, 200)
+        self.assertContains(resp_step8, 'OTP (Skipped)')
+        self.assertContains(resp_step8, 'Back to Payment Options')
+        self.assertNotContains(resp_step8, 'Back to OTP Verification')
+
+        # 2. Anonymous DIY/public applicant on the SAME scheme still requires OTP
+        self.policy_a.otp_confirmed = False
+        self.policy_a.save(update_fields=['otp_confirmed'])
+        self.client.logout()
+        with patch(
+            'members.views_multi_step._send_policy_otp',
+            return_value=(True, SimpleNamespace(detail=''), '123456'),
+        ) as mock_send_otp:
+            resp_anon_post = self.client.post(step6_url, {'payment_method': 'EFT', 'eft_agreed': 'on'})
+            self.assertRedirects(resp_anon_post, step7_url, fetch_redirect_response=False)
+            self.policy_a.refresh_from_db()
+            self.assertFalse(self.policy_a.otp_confirmed)
+
+            resp_anon_step7 = self.client.get(step7_url)
+            self.assertEqual(resp_anon_step7.status_code, 200)
+            mock_send_otp.assert_called_once()
+
+        # 3. Authenticated staff browsing a public DIY enrollment link still requires OTP
+        self.client.force_login(self.admin)
+        session = self.client.session
+        session['enrollment_token'] = 'agent-diy-1'
+        session['enrollment_scheme_id'] = self.scheme_a.pk
+        session.save()
+        with patch(
+            'members.views_multi_step._send_policy_otp',
+            return_value=(True, SimpleNamespace(detail=''), '123456'),
+        ) as mock_send_otp:
+            resp_diy_staff = self.client.get(step7_url)
+            self.assertEqual(resp_diy_staff.status_code, 200)
+            self.policy_a.refresh_from_db()
+            self.assertFalse(self.policy_a.otp_confirmed)
+
+        # 4. Staff capture when bypass_otp=False still requires Step 7
+        session = self.client.session
+        session.pop('enrollment_token', None)
+        session.pop('enrollment_scheme_id', None)
+        session.save()
+        self.scheme_a.bypass_otp = False
+        self.scheme_a.save(update_fields=['bypass_otp'])
+        resp_no_bypass = self.client.post(step6_url, {'payment_method': 'EFT', 'eft_agreed': 'on'})
+        self.assertRedirects(resp_no_bypass, step7_url, fetch_redirect_response=False)
+        self.policy_a.refresh_from_db()
+        self.assertFalse(self.policy_a.otp_confirmed)
