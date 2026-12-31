@@ -90,7 +90,7 @@
   <!-- Plan Retail Pricing Cards -->
   <div class="grid grid-cols-1 gap-5">
     {% for card in plan_cards %}
-    <section class="rounded-xl border {% if not card.is_active %}border-rose-200 bg-white/95 opacity-80{% else %}border-gray-200 bg-white{% endif %} text-gray-900 shadow-sm overflow-hidden"
+    <section class="rounded-xl border {% if not card.is_active %}border-rose-500/50 bg-white{% else %}border-gray-200 bg-white{% endif %} text-gray-900 shadow-sm overflow-hidden"
       x-data="{
         wholesale: {{ card.wholesale_rate|floatformat:2 }},
         retail: {{ card.retail_rate|floatformat:2 }},
@@ -126,24 +126,25 @@
             <span class="inline-flex items-center rounded-full bg-emerald-100 px-2.5 py-0.5 font-semibold text-emerald-800">
               <i class="fa-solid fa-circle-check mr-1"></i> Active
             </span>
+            {% if card.is_diy_visible %}
+              <span class="inline-flex items-center rounded-full bg-sky-100 px-2.5 py-0.5 font-semibold text-sky-800">
+                <i class="fa-solid fa-globe mr-1"></i> Visible on DIY
+              </span>
+            {% else %}
+              <span class="inline-flex items-center rounded-full bg-slate-200 px-2.5 py-0.5 font-semibold text-slate-700">
+                <i class="fa-solid fa-eye-slash mr-1"></i> Hidden on DIY (Staff Only)
+              </span>
+            {% endif %}
           {% else %}
             <span class="inline-flex items-center rounded-full bg-rose-100 px-2.5 py-0.5 font-semibold text-rose-800">
-              <i class="fa-solid fa-ban mr-1"></i> Inactive (Excluded everywhere)
-            </span>
-          {% endif %}
-          {% if card.is_diy_visible %}
-            <span class="inline-flex items-center rounded-full bg-sky-100 px-2.5 py-0.5 font-semibold text-sky-800">
-              <i class="fa-solid fa-globe mr-1"></i> Visible on DIY
-            </span>
-          {% else %}
-            <span class="inline-flex items-center rounded-full bg-slate-200 px-2.5 py-0.5 font-semibold text-slate-700">
-              <i class="fa-solid fa-eye-slash mr-1"></i> Hidden on DIY (Staff Only)
+              <i class="fa-solid fa-ban mr-1"></i> Inactive (Excluded from Staff &amp; DIY)
             </span>
           {% endif %}
         </div>
 
         {% if can_edit %}
         <div class="flex flex-wrap items-center gap-2">
+          {% if card.is_active %}
           <form method="post" action="{% url 'schemes:toggle_plan_visibility' scheme.pk card.id %}" class="inline">
             {% csrf_token %}
             <input type="hidden" name="toggle_field" value="is_diy_visible">
@@ -157,6 +158,7 @@
               {% endif %}
             </button>
           </form>
+          {% endif %}
           <form method="post" action="{% url 'schemes:toggle_plan_visibility' scheme.pk card.id %}" class="inline">
             {% csrf_token %}
             <input type="hidden" name="toggle_field" value="is_active">
