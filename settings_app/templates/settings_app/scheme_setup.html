@@ -72,16 +72,6 @@
               {{ form.postal_code.errors }}
             </div>
           </div>
-          <div class="flex items-center space-x-2 mt-4">
-            {% render_field form.allow_auto_policy_number class="mr-2" %}
-            <label for="id_allow_auto_policy_number" class="font-semibold">Allow auto‑generate policy number</label>
-            {{ form.allow_auto_policy_number.errors }}
-          </div>
-          <div class="flex items-center space-x-2 mt-4">
-            {% render_field form.active class="mr-2" %}
-            <label for="id_active" class="font-semibold">Active Status</label>
-            {{ form.active.errors }}
-          </div>
           <div>
             <label class="block font-semibold mb-1">Scheme Logo</label>
             <input
@@ -160,6 +150,127 @@
           {% endif %}
         </div>
       </div><!-- /grid -->
+
+      {% if form.allow_eft or form.allow_easypay or form.allow_debit_order or form.allow_payfast %}
+      <div class="mt-8 pt-6 border-t space-y-4">
+        <div>
+          <h2 class="text-xl font-semibold">Allowed Payment Methods</h2>
+          <p class="text-sm text-gray-500 mt-1">Switch off any payment methods you do not want available during policy capture and online signups for this scheme.</p>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {% if form.allow_eft %}
+          <label class="flex items-start gap-3 p-3 border rounded-lg cursor-pointer">
+            {{ form.allow_eft }}
+            <div>
+              <span class="font-semibold block">EFT (Bank Transfer)</span>
+              <span class="text-xs text-gray-500">Manual bank transfer using policy reference</span>
+              {% if form.allow_eft.errors %}
+                <p class="text-xs text-red-600 mt-1">{{ form.allow_eft.errors.0 }}</p>
+              {% endif %}
+            </div>
+          </label>
+          {% endif %}
+          {% if form.allow_easypay %}
+          <label class="flex items-start gap-3 p-3 border rounded-lg cursor-pointer">
+            {{ form.allow_easypay }}
+            <div>
+              <span class="font-semibold block">EasyPay</span>
+              <span class="text-xs text-gray-500">Pay at Pick n Pay, Shoprite, Checkers &amp; retailers</span>
+              {% if form.allow_easypay.errors %}
+                <p class="text-xs text-red-600 mt-1">{{ form.allow_easypay.errors.0 }}</p>
+              {% endif %}
+            </div>
+          </label>
+          {% endif %}
+          {% if form.allow_debit_order %}
+          <label class="flex items-start gap-3 p-3 border rounded-lg cursor-pointer">
+            {{ form.allow_debit_order }}
+            <div>
+              <span class="font-semibold block">Debit Order</span>
+              <span class="text-xs text-gray-500">Monthly bank account debit order instruction</span>
+              {% if form.allow_debit_order.errors %}
+                <p class="text-xs text-red-600 mt-1">{{ form.allow_debit_order.errors.0 }}</p>
+              {% endif %}
+            </div>
+          </label>
+          {% endif %}
+          {% if form.allow_payfast %}
+          <label class="flex items-start gap-3 p-3 border rounded-lg cursor-pointer">
+            {{ form.allow_payfast }}
+            <div>
+              <span class="font-semibold block">PayFast Recurring Card</span>
+              <span class="text-xs text-gray-500">Automatic monthly Visa / Mastercard card deduction</span>
+              {% if form.allow_payfast.errors %}
+                <p class="text-xs text-red-600 mt-1">{{ form.allow_payfast.errors.0 }}</p>
+              {% endif %}
+            </div>
+          </label>
+          {% endif %}
+        </div>
+      </div>
+      {% endif %}
+
+      <div class="mt-6 pt-6 border-t space-y-3">
+        <h2 class="text-xl font-semibold">Application &amp; Billing Settings</h2>
+        {% if form.allow_auto_policy_number %}
+        <label class="flex items-start gap-3 cursor-pointer">
+          {{ form.allow_auto_policy_number }}
+          <div>
+            <span class="font-semibold">Allow auto-generate policy number</span>
+            {% if form.allow_auto_policy_number.errors %}
+              <p class="text-xs text-red-600 mt-1">{{ form.allow_auto_policy_number.errors.0 }}</p>
+            {% endif %}
+          </div>
+        </label>
+        {% endif %}
+        {% if form.bypass_otp %}
+        <label class="flex items-start gap-3 cursor-pointer">
+          {{ form.bypass_otp }}
+          <div>
+            <span class="font-semibold">Bypass OTP Verification</span>
+            <span class="text-sm text-gray-500"> — Skip the OTP verification step during applications for this scheme.</span>
+            {% if form.bypass_otp.errors %}
+              <p class="text-xs text-red-600 mt-1">{{ form.bypass_otp.errors.0 }}</p>
+            {% endif %}
+          </div>
+        </label>
+        {% endif %}
+        {% if form.allow_direct_retail_pricing %}
+        <label class="flex items-start gap-3 cursor-pointer">
+          {{ form.allow_direct_retail_pricing }}
+          <div>
+            <span class="font-semibold">Allow Direct Retail Pricing</span>
+            <span class="text-sm text-gray-500"> — Auto-approve retail prices at or above wholesale cost; below-wholesale prices warn and require amendment.</span>
+            {% if form.allow_direct_retail_pricing.errors %}
+              <p class="text-xs text-red-600 mt-1">{{ form.allow_direct_retail_pricing.errors.0 }}</p>
+            {% endif %}
+          </div>
+        </label>
+        {% endif %}
+        {% if form.billing_paid_by_branch %}
+        <label class="flex items-start gap-3 cursor-pointer">
+          {{ form.billing_paid_by_branch }}
+          <div>
+            <span class="font-semibold">Branch Pays System Fee</span>
+            <span class="text-sm text-gray-500"> — Branch covers the monthly system fee; the scheme is still billed directly for its own SMS &amp; WhatsApp usage.</span>
+            {% if form.billing_paid_by_branch.errors %}
+              <p class="text-xs text-red-600 mt-1">{{ form.billing_paid_by_branch.errors.0 }}</p>
+            {% endif %}
+          </div>
+        </label>
+        {% endif %}
+        {% if form.active %}
+        <label class="flex items-start gap-3 cursor-pointer">
+          {{ form.active }}
+          <div>
+            <span class="font-semibold">Active Status</span>
+            {% if form.active.errors %}
+              <p class="text-xs text-red-600 mt-1">{{ form.active.errors.0 }}</p>
+            {% endif %}
+          </div>
+        </label>
+        {% endif %}
+      </div>
 
       <div class="mt-8 flex justify-end space-x-4">
         {% if form.instance.pk %}

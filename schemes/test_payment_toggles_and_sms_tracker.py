@@ -141,3 +141,60 @@ class PaymentTogglesAndSMSTrackerTests(TestCase):
         self.assertEqual(resp_bo.status_code, 200)
         self.assertContains(resp_bo, 'Branch Alpha')
         self.assertNotContains(resp_bo, 'Branch Beta')
+
+    def test_scheme_edit_renders_payment_method_and_settings_toggles(self):
+        expected_ids = [
+            'id_allow_eft',
+            'id_allow_easypay',
+            'id_allow_debit_order',
+            'id_allow_payfast',
+            'id_bypass_otp',
+            'id_allow_direct_retail_pricing',
+            'id_billing_paid_by_branch',
+        ]
+        for user in (self.admin, self.branch_owner_a):
+            self.client.force_login(user)
+            for url_name in ('schemes:scheme_edit', 'settings:scheme_edit'):
+                resp = self.client.get(reverse(url_name, args=[self.scheme_a.pk]))
+                self.assertEqual(resp.status_code, 200)
+                self.assertContains(resp, 'Allowed Payment Methods')
+                for input_id in expected_ids:
+                    self.assertContains(resp, f'id="{input_id}"')
+
+    def test_scheme_edit_post_updates_payment_method_toggles(self):
+        self.scheme_a.bypass_otp = True
+        self.scheme_a.billing_paid_by_branch = True
+        self.scheme_a.save(update_fields=['bypass_otp', 'billing_paid_by_branch'])
+
+        self.client.force_login(self.admin)
+        post_data = {
+            'branch': self.branch_a.pk,
+            'name': self.scheme_a.name,
+            'prefix': 'ALP01',
+            'registration_no': 'REG-12345',
+            'fsp_number': 'FSP-12345',
+            'email': 'alpha@test.local',
+            'phone': '0821234567',
+            'bank': self.bank.pk,
+            'branch_code': self.bank.branch_code,
+            'account_no': '1050000000',
+            'account_type': 'Savings',
+            'allow_eft': 'on',
+            'allow_debit_order': 'on',
+            'bypass_otp': 'on',
+            'allow_direct_retail_pricing': 'on',
+            'billing_paid_by_branch': 'on',
+            'active': 'on',
+        }
+        resp = self.client.post(reverse('schemes:scheme_edit', args=[self.scheme_a.pk]), post_data)
+        self.assertEqual(resp.status_code, 302)
+
+        self.scheme_a.refresh_from_db()
+        self.assertTrue(self.scheme_a.allow_eft)
+        self.assertFalse(self.scheme_a.allow_easypay)
+        self.assertTrue(self.scheme_a.allow_debit_order)
+        self.assertFalse(self.scheme_a.allow_payfast)
+        self.assertTrue(self.scheme_a.bypass_otp)
+        self.assertTrue(self.scheme_a.allow_direct_retail_pricing)
+        self.assertTrue(self.scheme_a.billing_paid_by_branch)
+        self.assertEqual(self.scheme_a.get_allowed_payment_methods(), ['DEBIT_ORDER', 'EFT'])

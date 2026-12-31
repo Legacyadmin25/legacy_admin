@@ -219,9 +219,17 @@
           {% endif %}
         </label>
         <label class="flex items-center gap-3 cursor-pointer">
+          {{ form.allow_direct_retail_pricing }}
+          <span class="font-medium">{{ form.allow_direct_retail_pricing.label }}</span>
+          <span class="text-sm text-gray-500">— Auto-approve retail prices at or above wholesale cost; below-wholesale prices warn and require amendment.</span>
+          {% if form.allow_direct_retail_pricing.errors %}
+            <span class="text-sm text-red-600">{{ form.allow_direct_retail_pricing.errors.0 }}</span>
+          {% endif %}
+        </label>
+        <label class="flex items-center gap-3 cursor-pointer">
           {{ form.billing_paid_by_branch }}
           <span class="font-medium">{{ form.billing_paid_by_branch.label }}</span>
-          <span class="text-sm text-gray-500">— Exclude this scheme from direct monthly system invoices because its Branch pays the fee.</span>
+          <span class="text-sm text-gray-500">— Branch covers the monthly system fee; the scheme is still billed directly for its own SMS &amp; WhatsApp usage.</span>
           {% if form.billing_paid_by_branch.errors %}
             <span class="text-sm text-red-600">{{ form.billing_paid_by_branch.errors.0 }}</span>
           {% endif %}

@@ -38,8 +38,11 @@ class SchemeForm(forms.ModelForm):
             'branch', 'name', 'prefix', 'registration_no', 'fsp_number',
             'owner_first_name', 'owner_last_name', 'email',
             'phone', 'logo', 'terms', 'debit_order_no', 'bank', 'branch_code',
-            'account_no', 'account_type', 'address', 'city', 'province', 'postal_code',
-            'allow_auto_policy_number', 'allow_direct_retail_pricing', 'active'
+            'account_no', 'account_type', 'easypay_biller_code',
+            'address', 'city', 'province', 'postal_code',
+            'allow_auto_policy_number', 'bypass_otp', 'allow_direct_retail_pricing',
+            'allow_eft', 'allow_easypay', 'allow_debit_order', 'allow_payfast',
+            'billing_paid_by_branch', 'active'
         ]
         widgets = {
             'address': forms.TextInput(attrs={'class': 'w-full px-4 py-2 border rounded'}),
@@ -47,7 +50,13 @@ class SchemeForm(forms.ModelForm):
             'province': forms.Select(attrs={'class': 'w-full px-4 py-2 border rounded'}),
             'postal_code': forms.TextInput(attrs={'class': 'w-full px-4 py-2 border rounded'}),
             'allow_auto_policy_number': forms.CheckboxInput(attrs={'class': 'form-checkbox h-5 w-5 text-blue-600'}),
+            'bypass_otp': forms.CheckboxInput(attrs={'class': 'form-checkbox h-5 w-5 text-orange-600'}),
             'allow_direct_retail_pricing': forms.CheckboxInput(attrs={'class': 'form-checkbox h-5 w-5 text-emerald-600'}),
+            'allow_eft': forms.CheckboxInput(attrs={'class': 'form-checkbox h-5 w-5 text-blue-600'}),
+            'allow_easypay': forms.CheckboxInput(attrs={'class': 'form-checkbox h-5 w-5 text-blue-600'}),
+            'allow_debit_order': forms.CheckboxInput(attrs={'class': 'form-checkbox h-5 w-5 text-blue-600'}),
+            'allow_payfast': forms.CheckboxInput(attrs={'class': 'form-checkbox h-5 w-5 text-emerald-600'}),
+            'billing_paid_by_branch': forms.CheckboxInput(attrs={'class': 'form-checkbox h-5 w-5 text-amber-600'}),
             'active': forms.CheckboxInput(attrs={'class': 'form-checkbox h-5 w-5 text-blue-600'}),
             'bank': forms.Select(attrs={'class': 'w-full px-4 py-2 border rounded'}),
             'branch_code': forms.TextInput(attrs={'class': 'w-full px-4 py-2 border rounded', 'readonly': True}),
